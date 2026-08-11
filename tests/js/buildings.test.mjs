@@ -1,0 +1,133 @@
+/**
+ * Self-check for the structure geometry. Run with:
+ *   node tests/js/buildings.test.mjs
+ *
+ * This exists because the geometry is the one part of the game I cannot see
+ * rendered in a headless environment — so the shapes are asserted as data.
+ */
+import assert from 'node:assert/strict';
+import { describe, heightOf, KINDS, PALETTE, rng, seedFor } from '../../resources/js/game/buildings.js';
+
+const finite = (n) => Number.isFinite(n);
+
+/* ── every kind produces well-formed primitives ───────────────────────── */
+{
+    assert.deepEqual(
+        KINDS,
+        ['road', 'channel', 'housing', 'well', 'souk', 'watchtower', 'hakim', 'mosque'],
+        'the eight placeables all have geometry',
+    );
+
+    for (const kind of KINDS) {
+        const prims = describe(kind, { x: 3, y: 4, watered: true });
+        assert.ok(prims.length > 0, `${kind} produced no geometry`);
+
+        for (const p of prims) {
+            assert.ok(['box', 'cyl', 'dome'].includes(p.t), `${kind}: bad primitive type ${p.t}`);
+            assert.ok(finite(p.x) && finite(p.y) && finite(p.z), `${kind}: non-finite position`);
+            assert.ok(Number.isInteger(p.color), `${kind}: colour must be a hex int`);
+            assert.ok(p.y >= 0, `${kind}: primitive sits below ground at y=${p.y}`);
+
+            const size = p.t === 'box' ? [p.w, p.h, p.d] : p.t === 'cyl' ? [p.r, p.h] : [p.r];
+            assert.ok(size.every((n) => finite(n) && n > 0), `${kind}: non-positive dimension`);
+        }
+    }
+}
+
+/* ── nothing spills outside its own cell footprint ────────────────────── */
+{
+    // A structure wider than one cell would visibly overlap its neighbour,
+    // since placement is strictly snap-to-grid one cell at a time.
+    for (const kind of KINDS) {
+        for (const p of describe(kind, { x: 1, y: 1 })) {
+            const halfX = p.t === 'box' ? p.w / 2 : p.r;
+            const halfZ = p.t === 'box' ? p.d / 2 : p.r;
+            assert.ok(
+                Math.abs(p.x) + halfX <= 0.5001 && Math.abs(p.z) + halfZ <= 0.5001,
+                `${kind}: primitive escapes the cell (x=${p.x} z=${p.z})`,
+            );
+        }
+    }
+}
+
+/* ── shapes are stable across rebuilds, and vary between cells ────────── */
+{
+    // Every placement triggers a full scene rebuild, so a house must describe
+    // itself identically each time or the town would reshuffle constantly.
+    const a = describe('housing', { x: 7, y: 9, watered: true });
+    const b = describe('housing', { x: 7, y: 9, watered: true });
+    assert.deepEqual(a, b, 'same cell must yield identical geometry');
+
+    const others = [[8, 9], [7, 10], [2, 2], [15, 3]]
+        .map(([x, y]) => JSON.stringify(describe('housing', { x, y, watered: true })));
+    assert.ok(new Set(others).size > 1, 'different cells should not all look identical');
+}
+
+/* ── a dry house reads as abandoned, not merely recoloured ────────────── */
+{
+    const wet = describe('housing', { x: 5, y: 5, watered: true });
+    const dry = describe('housing', { x: 5, y: 5, watered: false });
+
+    const plaster = [0xecdcba, 0xe3d0ac, 0xd9c49f, 0xcbb188];
+    const faded = [0xb3a082, 0xa5927a, 0xbcaa8d];
+
+    assert.ok(plaster.includes(wet[0].color), 'a fed house uses the plaster palette');
+    assert.ok(faded.includes(dry[0].color), 'a dry house uses the faded palette');
+
+    // Roof life is rolled at random, so compare over a sample rather than one
+    // cell: a fed house may legitimately roll no props at all.
+    let wetWithLife = 0;
+    for (let x = 0; x < 24; x++) {
+        for (let y = 0; y < 20; y++) {
+            const fed = describe('housing', { x, y, watered: true });
+            const parched = describe('housing', { x, y, watered: false });
+
+            assert.ok(parched.length <= fed.length, `dry house at ${x},${y} gained geometry`);
+            assert.ok(
+                !parched.some((p) => p.t === 'dome' || p.color === PALETTE.terra || p.color === PALETTE.indigo),
+                `dry house at ${x},${y} still has roof life on it`,
+            );
+            if (fed.some((p) => p.t === 'dome' || p.color === PALETTE.terra)) wetWithLife++;
+        }
+    }
+    assert.ok(wetWithLife > 20, `fed houses should mostly show roof life, saw ${wetWithLife}`);
+}
+
+/* ── a dry channel silts up ───────────────────────────────────────────── */
+{
+    const wet = describe('channel', { x: 2, y: 2, watered: true });
+    const dry = describe('channel', { x: 2, y: 2, watered: false });
+
+    assert.equal(wet[1].color, PALETTE.water, 'a fed channel shows water');
+    assert.equal(dry[1].color, PALETTE.silt, 'an unfed channel shows silt');
+}
+
+/* ── the landmarks carry their signature forms ────────────────────────── */
+{
+    const mosque = describe('mosque', { x: 0, y: 0 });
+    assert.ok(mosque.some((p) => p.t === 'dome'), 'the mosque needs its dome');
+    assert.ok(mosque.some((p) => p.color === PALETTE.gold), 'the mosque needs its gold finial');
+    assert.ok(heightOf('mosque') > 2.5, 'the minaret should tower over the houses');
+
+    const tower = describe('watchtower', { x: 0, y: 0 });
+    const crenellations = tower.filter((p) => p.t === 'box' && p.y > 4.5 && p.w === 0.12);
+    assert.equal(crenellations.length, 8, 'the watchtower has eight crenellations');
+    assert.ok(heightOf('watchtower') > 5, 'the watchtower is the tallest thing in town');
+
+    assert.ok(heightOf('watchtower') > heightOf('housing'), 'a tower outranks a house');
+    assert.ok(heightOf('road') < 0.1, 'a road is flat');
+}
+
+/* ── the seeded rng is deterministic and in range ─────────────────────── */
+{
+    const a = rng(seedFor(4, 8));
+    const b = rng(seedFor(4, 8));
+    for (let i = 0; i < 50; i++) {
+        const v = a();
+        assert.equal(v, b(), 'same seed must yield the same stream');
+        assert.ok(v >= 0 && v < 1, 'rng must stay in [0,1)');
+    }
+    assert.notEqual(seedFor(4, 8), seedFor(8, 4), 'seed must not be symmetric in x/y');
+}
+
+console.log('buildings self-check passed');

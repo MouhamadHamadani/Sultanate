@@ -1,0 +1,40 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+/* Palette and type lifted from the Claude Design mockup (Sultanate.dc.html). */
+@theme {
+    --font-sans: 'Archivo', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Amiri', ui-serif, Georgia, serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+    --color-ink: #100d09;
+    --color-panel: #0b0906;
+    --color-hairline: #241d14;
+    --color-edge: #2c2317;
+    --color-parchment: #ece0c8;
+    --color-parchment-bright: #f4ead4;
+    --color-muted: #8a7a5e;
+    --color-dim: #7d6c51;
+    --color-gold: #c9a24a;
+    --color-gold-bright: #e6c479;
+    --color-rust: #c96a52;
+    --color-nile: #5b9bc4;
+}
+
+@layer base {
+    body {
+        background: var(--color-ink);
+        color: var(--color-parchment);
+    }
+}
+
+/* Shared bits of chrome the Livewire screens all reuse. */
+@utility label-mono {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    color: var(--color-dim);
+    text-transform: uppercase;
+}

@@ -1,0 +1,44 @@
+<div class="mx-auto max-w-3xl px-8 py-14">
+
+    <h1 class="mb-1 font-display text-[30px] text-parchment-bright">Your towns</h1>
+    <p class="mb-10 text-[13px] text-muted">Ticks run while you have the town open. Progress autosaves.</p>
+
+    @if ($towns->isEmpty())
+        <p class="mb-8 border border-edge bg-panel px-5 py-6 text-sm text-muted">
+            Nothing founded yet. Name a town and the desert is yours.
+        </p>
+    @else
+        <ul class="mb-12 divide-y divide-hairline border border-edge bg-panel">
+            @foreach ($towns as $town)
+                <li class="flex items-center gap-5 px-5 py-4">
+                    <div class="flex-1">
+                        <a href="{{ route('play', $town) }}" class="font-display text-lg text-parchment hover:text-gold">
+                            {{ $town->name }}
+                        </a>
+                        <div class="label-mono mt-1">
+                            Day {{ $town->tick_count }} ·
+                            Pop {{ number_format($town->population) }} ·
+                            Treasury {{ number_format($town->treasury) }} ·
+                            Order {{ $town->order_level }}
+                        </div>
+                    </div>
+                    <a href="{{ route('play', $town) }}"
+                       class="border border-edge px-4 py-2 text-xs text-parchment hover:border-gold hover:text-gold">Enter</a>
+                    <button wire:click="abandon({{ $town->id }})"
+                            wire:confirm="Abandon {{ $town->name }}? Every tile is lost."
+                            class="text-xs text-dim hover:text-rust">Abandon</button>
+                </li>
+            @endforeach
+        </ul>
+    @endif
+
+    <form wire:submit="found" class="flex items-end gap-3">
+        <label class="flex flex-1 flex-col gap-2">
+            <span class="label-mono">Found a new town</span>
+            <input type="text" wire:model="name" placeholder="Qasr al-Malih"
+                   class="border border-edge bg-ink px-3.5 py-3 text-sm text-parchment outline-none focus:border-gold">
+        </label>
+        <button class="bg-gold px-6 py-3 text-sm font-semibold text-ink hover:bg-gold-bright">Found</button>
+    </form>
+    @error('name') <p class="mt-2 text-xs text-rust">{{ $message }}</p> @enderror
+</div>

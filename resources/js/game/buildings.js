@@ -1,0 +1,261 @@
+/**
+ * Structure geometry, as plain data.
+ *
+ * Every placeable is described as a list of primitives — box, cylinder, dome —
+ * in cell-local space: the cell centre is (0,0) in X/Z, the ground is y=0, and
+ * `y` on a primitive is its BASE, not its centre. scene.js turns these into
+ * meshes; nothing here imports Three.js, so it runs (and is tested) under node.
+ *
+ * Forms and palette follow the Claude Design mockup's canvas renderer — the
+ * parapets, setback upper storeys, dome-on-drum and minaret are what make the
+ * town read as Sultanate rather than a box field.
+ */
+
+/* ── palette, lifted from the design ──────────────────────────────────── */
+
+export const PALETTE = {
+    ground: 0xd6c39a,
+    road: 0xc2a87d,
+    plaza: 0xcec2a2,
+    parapet: 0xf0e3c3,
+    wood: 0x6f4e33,
+    dark: 0x3b2c20,
+    stone: 0xcfc3a6,
+    dome: 0xe8d7b2,
+    gold: 0xc9a24a,
+    indigo: 0x2f4d72,
+    terra: 0xad5330,
+    cream: 0xe6d6b6,
+    water: 0x2f7fae,
+    silt: 0x9c8869,
+    trough: 0xb6a684,
+    rubble: 0xa08e77,
+    palmTrunk: 0x7a5b3a,
+    palmLeaf: 0x6f7c46,
+    herb: 0x6f7c46,
+};
+
+const PLASTER = [0xecdcba, 0xe3d0ac, 0xd9c49f, 0xcbb188];
+const FADED = [0xb3a082, 0xa5927a, 0xbcaa8d];
+
+/* ── deterministic per-cell randomness ────────────────────────────────── */
+
+/**
+ * mulberry32. Seeded from the cell so a house keeps its shape across the full
+ * scene rebuild that follows every placement — otherwise the town would
+ * reshuffle itself every time you laid a road.
+ */
+export function rng(seed) {
+    let a = seed | 0;
+    return function () {
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+export const seedFor = (x, y) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) | 0;
+
+const pick = (r, list) => list[Math.floor(r() * list.length)];
+
+/* ── primitive constructors ───────────────────────────────────────────── */
+
+const box = (x, y, z, w, h, d, color) => ({ t: 'box', x, y, z, w, h, d, color });
+const cyl = (x, y, z, r, h, color) => ({ t: 'cyl', x, y, z, r, h, color });
+const dome = (x, y, z, r, color) => ({ t: 'dome', x, y, z, r, color });
+
+/* ── the structures ───────────────────────────────────────────────────── */
+
+/** Flat-roofed mudbrick house with a parapet, per the design. */
+function house(r, dry) {
+    const out = [];
+    const pal = dry ? FADED : PLASTER;
+    const w = 0.86;
+    const d = 0.86;
+    const stories = r() < 0.34 ? 2 : 1;
+    const h = stories * 0.92 + r() * 0.12;
+
+    out.push(box(0, 0, 0, w, h, d, pick(r, pal)));
+
+    // Parapet: four thin walls ringing the roof. This silhouette is most of
+    // what makes the roofline read as North African rather than suburban.
+    const pc = dry ? FADED[2] : PALETTE.parapet;
+    const t = 0.1;
+    out.push(box(0, h, -(d - t) / 2, w, 0.2, t, pc));
+    out.push(box(0, h, (d - t) / 2, w, 0.2, t, pc));
+    out.push(box(-(w - t) / 2, h, 0, t, 0.2, d, pc));
+    out.push(box((w - t) / 2, h, 0, t, 0.2, d, pc));
+
+    // Setback upper volume on some two-storey houses.
+    if (stories === 2 && r() < 0.6) {
+        const uw = w * (0.45 + r() * 0.2);
+        const ud = d * (0.5 + r() * 0.25);
+        out.push(box((r() - 0.5) * (w - uw), h + 0.2, (r() - 0.5) * (d - ud), uw, 0.7, ud, pick(r, pal)));
+    }
+
+    // Door and windows as shallow dark insets on the outward faces.
+    out.push(box(0, 0, d / 2, w * 0.24, 0.5, 0.04, PALETTE.dark));
+    out.push(box(w / 2, 0.55, (r() - 0.5) * (d - 0.4), 0.04, 0.22, 0.18, PALETTE.dark));
+    if (r() < 0.6) {
+        out.push(box((r() - 0.5) * (w - 0.4), 0.55, -d / 2, 0.18, 0.22, 0.04, PALETTE.dark));
+    }
+
+    // A dry house is a house people are leaving — no roof life on it.
+    if (dry) return out;
+
+    const prop = r();
+    if (prop < 0.4) {
+        out.push(cyl((r() - 0.5) * 0.5, h + 0.2, (r() - 0.5) * 0.5, 0.09, 0.17, PALETTE.terra));
+    } else if (prop < 0.62) {
+        // Laundry line: two posts and a hanging sheet.
+        out.push(box(-0.28, h + 0.2, 0, 0.04, 0.42, 0.04, PALETTE.wood));
+        out.push(box(0.28, h + 0.2, 0, 0.04, 0.42, 0.04, PALETTE.wood));
+        out.push(box(0, h + 0.44, 0, 0.24, 0.16, 0.02, r() < 0.5 ? PALETTE.indigo : PALETTE.terra));
+    }
+    if (r() < 0.12) out.push(dome(0, h + 0.2, 0, 0.26, PALETTE.dome));
+
+    return out;
+}
+
+/** Stone well head: apron, ring, water, and the beam the bucket hangs from. */
+function well() {
+    return [
+        box(0, 0, 0, 0.98, 0.04, 0.98, PALETTE.stone),
+        cyl(0, 0.04, 0, 0.3, 0.34, PALETTE.stone),
+        cyl(0, 0.38, 0, 0.25, 0.02, 0x123f5c),
+        box(-0.3, 0, 0, 0.06, 1.1, 0.06, PALETTE.wood),
+        box(0.3, 0, 0, 0.06, 1.1, 0.06, PALETTE.wood),
+        box(0, 1.1, 0, 0.66, 0.06, 0.06, PALETTE.wood),
+        box(0, 0.78, 0, 0.09, 0.14, 0.09, PALETTE.wood),
+    ];
+}
+
+/** Souk stall: counter, goods, four posts and a bright awning. */
+function souk(r) {
+    const cloth = [PALETTE.indigo, PALETTE.terra, PALETTE.cream][Math.floor(r() * 3)];
+    const out = [
+        box(0, 0, 0, 0.9, 0.02, 0.9, PALETTE.plaza),
+        box(0, 0.02, -0.12, 0.62, 0.24, 0.36, PALETTE.wood),
+        box(0, 0.26, -0.12, 0.62, 0.07, 0.3, [PALETTE.terra, PALETTE.gold, PALETTE.indigo][Math.floor(r() * 3)]),
+    ];
+    for (const [ox, oz] of [[-0.29, -0.28], [0.29, -0.28], [-0.29, 0.24], [0.29, 0.24]]) {
+        out.push(box(ox, 0, oz, 0.04, 0.62, 0.04, PALETTE.wood));
+    }
+    out.push(box(0, 0.62, -0.02, 0.72, 0.05, 0.68, cloth));
+    for (let i = 0; i < 2 + Math.floor(r() * 2); i++) {
+        out.push(box((r() - 0.5) * 0.5, 0, 0.3 + r() * 0.1, 0.16, 0.14, 0.16, i % 2 ? PALETTE.wood : PALETTE.stone));
+    }
+    return out;
+}
+
+/** Watchtower: tapering shaft, gallery, crenellations, banner. */
+function watchtower() {
+    const out = [
+        cyl(0, 0, 0, 0.4, 4.6, PLASTER[2]),
+        cyl(0, 2.6, 0, 0.44, 0.16, PALETTE.parapet),
+        cyl(0, 4.6, 0, 0.5, 0.3, PALETTE.parapet),
+    ];
+    for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        out.push(box(Math.cos(a) * 0.44, 4.9, Math.sin(a) * 0.44, 0.12, 0.24, 0.12, PALETTE.parapet));
+    }
+    out.push(box(0, 0, 0.38, 0.2, 0.5, 0.05, PALETTE.dark));
+    out.push(box(0, 5.14, 0, 0.04, 0.6, 0.04, PALETTE.wood));
+    out.push(box(0.16, 5.5, 0, 0.3, 0.2, 0.03, PALETTE.terra));
+    return out;
+}
+
+/** Friday mosque: hall, dome on a drum, gold finial, and a minaret beside it. */
+function mosque() {
+    return [
+        box(-0.08, 0, 0, 0.72, 0.9, 0.86, PLASTER[0]),
+        box(-0.08, 0.9, -0.38, 0.72, 0.16, 0.1, PALETTE.parapet),
+        box(-0.08, 0.9, 0.38, 0.72, 0.16, 0.1, PALETTE.parapet),
+        box(-0.4, 0.9, 0, 0.1, 0.16, 0.86, PALETTE.parapet),
+        box(0.24, 0.9, 0, 0.1, 0.16, 0.86, PALETTE.parapet),
+        cyl(-0.08, 1.06, 0, 0.26, 0.14, PALETTE.parapet),
+        dome(-0.08, 1.2, 0, 0.26, PALETTE.dome),
+        cyl(-0.08, 1.46, 0, 0.03, 0.18, PALETTE.gold),
+        box(-0.08, 0, 0.46, 0.5, 0.1, 0.06, PALETTE.stone),
+        // Minaret — tall, not wide, so it stays inside the cell footprint.
+        // The balcony is the widest part, so it sets how far out it can sit.
+        cyl(0.33, 0, 0.3, 0.12, 0.12, PALETTE.stone),
+        cyl(0.33, 0.12, 0.3, 0.09, 2.5, PLASTER[1]),
+        cyl(0.33, 2.5, 0.3, 0.14, 0.1, PALETTE.parapet),
+        dome(0.33, 2.6, 0.3, 0.1, PALETTE.dome),
+    ];
+}
+
+/**
+ * Hakim's house. Invented — the design has no clinic building — so it borrows
+ * the domestic vocabulary and marks itself with a herb awning and a small dome.
+ */
+function hakim() {
+    return [
+        box(0, 0, 0, 0.8, 0.86, 0.8, PLASTER[1]),
+        box(0, 0.86, -0.35, 0.8, 0.16, 0.1, PALETTE.parapet),
+        box(0, 0.86, 0.35, 0.8, 0.16, 0.1, PALETTE.parapet),
+        cyl(0, 1.02, 0, 0.22, 0.1, PALETTE.parapet),
+        dome(0, 1.12, 0, 0.22, PALETTE.dome),
+        box(0, 0, 0.4, 0.22, 0.5, 0.04, PALETTE.dark),
+        // Awning stays inside the cell — neighbours butt straight up against it.
+        box(-0.3, 0.5, 0.4, 0.06, 0.06, 0.1, PALETTE.wood),
+        box(0.3, 0.5, 0.4, 0.06, 0.06, 0.1, PALETTE.wood),
+        box(0, 0.56, 0.4, 0.7, 0.04, 0.18, PALETTE.herb),
+        cyl(-0.28, 0, 0.3, 0.07, 0.16, PALETTE.terra),
+        cyl(0.28, 0, 0.3, 0.07, 0.16, PALETTE.terra),
+    ];
+}
+
+/** Dirt road: a flat pad just clear of the ground plane. */
+function road() {
+    return [box(0, 0, 0, 1, 0.03, 1, PALETTE.road)];
+}
+
+/**
+ * Irrigation channel: a trough with water sitting inside it. When the channel
+ * is out of a well's reach it silts up, which is the whole point of the game.
+ */
+function channel(wet) {
+    return [
+        box(0, 0, 0, 1, 0.06, 1, wet ? PALETTE.trough : 0xa8926f),
+        box(0, 0.04, 0, 0.62, 0.04, 0.62, wet ? PALETTE.water : PALETTE.silt),
+    ];
+}
+
+/* ── entry point ──────────────────────────────────────────────────────── */
+
+const BUILDERS = {
+    road: () => road(),
+    channel: (r, wet) => channel(wet),
+    housing: (r, wet) => house(r, !wet),
+    well: () => well(),
+    souk: (r) => souk(r),
+    watchtower: () => watchtower(),
+    hakim: () => hakim(),
+    mosque: () => mosque(),
+};
+
+/**
+ * Describe one structure as primitives.
+ *
+ * @param {string} kind  a key of BUILDERS
+ * @param {{x:number, y:number, watered:boolean}} cell
+ * @returns {Array<object>} primitives in cell-local space, empty if unknown
+ */
+export function describe(kind, { x = 0, y = 0, watered = true } = {}) {
+    const builder = BUILDERS[kind];
+    if (!builder) return [];
+    return builder(rng(seedFor(x, y)), watered);
+}
+
+export const KINDS = Object.keys(BUILDERS);
+
+/** Tallest point of a structure — used for the placement ghost. */
+export function heightOf(kind) {
+    return describe(kind, { x: 0, y: 0 }).reduce(
+        (max, p) => Math.max(max, p.y + (p.t === 'dome' ? p.r : p.h)),
+        0,
+    );
+}

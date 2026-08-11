@@ -1,0 +1,130 @@
+{{--
+    The game canvas. This page is deliberately NOT a Livewire component and must
+    never become one: it runs a continuous requestAnimationFrame loop, which
+    Livewire's DOM diffing cannot coexist with.
+
+    Everything dynamic below is driven by resources/js/game/*.js via plain DOM.
+--}}
+<!DOCTYPE html>
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>{{ $town->name }} — Sultanate</title>
+    @vite(['resources/css/app.css'])
+
+    {{-- Three.js from a CDN, not npm. Vite marks `three` external so the game
+         bundle keeps the bare specifier and this map resolves it. --}}
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="application/json" id="sultanate-boot">@json($boot)</script>
+
+    @vite(['resources/js/game/main.js'])
+</head>
+<body class="overflow-hidden bg-ink font-sans text-parchment">
+
+<div class="flex h-screen flex-col">
+
+    <div class="relative min-h-0 flex-1">
+
+        {{-- Three.js mounts its canvas here. The sky is this element's CSS
+             gradient showing through a transparent clear colour. --}}
+        <div id="stage" class="absolute inset-0"
+             style="background:linear-gradient(#a9c8dd 0%, #c9d6d5 34%, #d9cfb4 62%, #ddcaa4 100%)"></div>
+
+        {{-- ── top resource bar ───────────────────────────────────────── --}}
+        <div class="absolute inset-x-0 top-0 flex h-14 items-stretch border-b border-edge bg-panel/95 backdrop-blur">
+            <div class="flex items-center gap-2.5 border-r border-hairline px-4">
+                <a href="{{ route('dashboard') }}"
+                   class="flex size-6.5 items-center justify-center rounded-full border border-gold font-display text-[13px] text-gold">S</a>
+                <div>
+                    <div class="font-display text-sm leading-tight text-parchment">{{ $town->name }}</div>
+                    <div class="label-mono" data-hud="clock">DAY {{ $town->tick_count }}</div>
+                </div>
+            </div>
+
+            <div class="flex flex-1 items-center gap-7 px-6">
+                @foreach ([
+                    ['treasury', 'TREASURY', 'var(--color-gold)'],
+                    ['water', 'WATER', 'var(--color-nile)'],
+                    ['order', 'ORDER', '#c2a37e'],
+                    ['population', 'POPULATION', 'var(--color-parchment)'],
+                ] as [$key, $label, $color])
+                    <div class="flex min-w-22 flex-col gap-1">
+                        <div class="label-mono">{{ $label }}</div>
+                        <div class="flex items-baseline gap-2">
+                            <span class="font-mono text-[17px]" style="color:{{ $color }}" data-hud="{{ $key }}">—</span>
+                            <span class="text-[10px]" data-hud="{{ $key }}-delta"></span>
+                        </div>
+                        <div class="h-0.5 overflow-hidden rounded-sm bg-hairline">
+                            <div class="h-full w-0" style="background:{{ $color }}" data-hud="{{ $key }}-bar"></div>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+
+            <div class="flex items-center gap-1.5 border-l border-hairline px-4" data-hud="speeds">
+                @foreach (['⏸' => 0, '▶' => 1, '▶▶' => 3, '▶▶▶' => 8] as $glyph => $rate)
+                    <button data-speed="{{ $rate }}"
+                            class="border border-edge px-2 py-1 text-[10px] text-dim hover:border-gold">{{ $glyph }}</button>
+                @endforeach
+            </div>
+        </div>
+
+        {{-- ── build panel ────────────────────────────────────────────── --}}
+        <div class="absolute left-3.5 top-[70px] w-58 border border-edge bg-panel/95 backdrop-blur">
+            <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
+                <span class="label-mono">Build</span>
+                <button data-hud="clear-tool" class="text-[11px] text-[#4a3d29] hover:text-parchment">clear</button>
+            </div>
+
+            @foreach (config('sultanate.placeables') as $id => $p)
+                <button data-tool="{{ $id }}"
+                        class="flex w-full items-center gap-3 border-b border-[#1a150e] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
+                    <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
+                          data-part="glyph">{{ $p['glyph'] }}</span>
+                    <span class="flex-1">
+                        <span class="block text-[13px] leading-tight font-medium text-parchment">{{ $p['label'] }}</span>
+                        <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ $p['desc'] }}</span>
+                    </span>
+                    <span class="font-mono text-[11px] whitespace-nowrap text-gold">{{ $p['cost'] }}</span>
+                </button>
+            @endforeach
+
+            <div class="border-t border-hairline px-3.5 py-2.5 text-[11px] leading-snug text-muted" data-hud="hint">
+                Pick a structure to preview it on the map.
+            </div>
+        </div>
+
+        {{-- ── inspector ──────────────────────────────────────────────── --}}
+        <div class="absolute right-3.5 top-[70px] w-72 border border-edge bg-panel/95 backdrop-blur" data-hud="inspector">
+            <div class="p-4">
+                <div class="label-mono mb-2">Nothing selected</div>
+                <p class="text-xs leading-relaxed text-muted">
+                    Click any tile to read its water, order and tax figures.
+                    Coverage radius is drawn on the ground.
+                </p>
+            </div>
+        </div>
+
+        {{-- ── status bar ─────────────────────────────────────────────── --}}
+        <div class="absolute inset-x-0 bottom-0 flex h-9 items-center gap-5 border-t border-hairline bg-panel/95 px-4 backdrop-blur">
+            <span class="font-mono text-[10px] tracking-[.12em] text-dim" data-hud="status">READY</span>
+            <span class="font-mono text-[10px] tracking-[.12em] text-dim" data-hud="save">—</span>
+            <span class="ml-auto flex gap-4 text-[11px] text-[#6a5c46]">
+                <span>Drag — orbit</span><span>Scroll — zoom</span><span>Click — place / select</span>
+            </span>
+        </div>
+    </div>
+</div>
+
+</body>
+</html>
