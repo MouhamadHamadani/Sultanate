@@ -11,7 +11,7 @@ import { Scene } from './scene.js';
 import { createSaver } from './save.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
-const { placeables, tick: K } = boot;
+const { placeables, sizes, tick: K } = boot;
 
 const MS_PER_TICK = 2000; // at speed 1; the ▶▶ buttons multiply this
 
@@ -22,6 +22,7 @@ const grid = new Grid({
     h: boot.town.grid_h,
     tiles: boot.tiles,
     placeables,
+    sizes,
 });
 
 const stats = {
@@ -36,6 +37,7 @@ const stats = {
 let derived = tick(grid, stats, K);
 let deltas = { water: null, order: null, population: null };
 let tool = null;
+let size = 'medium';
 let speed = 1;
 let selected = null;
 
@@ -163,6 +165,7 @@ function paintInspector() {
 
     const home = cell.type === 'residential';
     const ruined = home && cell.decay >= K.ruined_at;
+    const built = grid.placeableAt(cell);
     const label = ruined ? 'Abandoned house' : (p ? p.label : cell.type);
 
     // Name the state rather than print a raw number — "Cracking" tells you to
@@ -173,11 +176,18 @@ function paintInspector() {
                 : cell.decay < K.ruined_at / 2 ? 'Cracking'
                     : 'Failing';
 
+    // Reach is size-scaled, so read it off the grid rather than off the catalog.
+    const reach = p ? grid.sources(p.role).find((s) => s.x === x && s.y === y)?.radius : null;
+
     const rows = [
         ['Cell', `${x}, ${y}`],
         ['Type', ruined ? 'ruin' : cell.type],
+        ['Size', built?.sizes ? (sizes[cell.size]?.label ?? cell.size) : '—'],
         ['Water', home ? (cell.watered ? 'Connected' : 'Not connected') : '—'],
-        [home ? 'Condition' : 'Coverage', home ? condition : (p?.radius ? `${p.radius} cells` : '—')],
+        // A house needs a road as much as it needs water, so the inspector has
+        // to name it — otherwise a fed house earning nothing is a mystery.
+        ['Road', home ? (cell.roaded ? 'Connected' : 'Not connected') : '—'],
+        [home ? 'Condition' : 'Coverage', home ? condition : (reach ? `${reach} cells` : '—')],
     ];
 
     box.innerHTML = `
@@ -196,10 +206,44 @@ function paintInspector() {
         </button>`;
 
     hud('demolish').addEventListener('click', () => demolish(x, y));
-    scene.showCoverage(x, y, p?.radius ?? 0);
+    scene.showCoverage(x, y, reach ?? 0);
 }
 
 /* ── actions ──────────────────────────────────────────────────────────── */
+
+/** A tier is available once the town is big enough to justify it. */
+const unlocked = (id) => stats.population >= (sizes[id]?.min_pop ?? 0);
+
+function paintSizes() {
+    const sizable = Boolean(tool && placeables[tool]?.sizes);
+    hud('sizes').classList.toggle('hidden', !sizable);
+
+    hud('sizes').querySelectorAll('[data-size]').forEach((btn) => {
+        const id = btn.dataset.size;
+        const open = unlocked(id);
+        const on = sizable && open && id === size;
+
+        btn.disabled = !open;
+        btn.title = open ? '' : `Unlocks at ${sizes[id].min_pop} population`;
+        btn.classList.toggle('border-gold', on);
+        btn.classList.toggle('text-gold', on);
+        btn.classList.toggle('border-edge', !on);
+        btn.classList.toggle('text-dim', !on && open);
+        btn.classList.toggle('opacity-35', !open);
+        btn.querySelector('[data-part="price"]').textContent =
+            sizable ? grid.costOf(tool, id) : '';
+    });
+}
+
+function selectSize(id) {
+    if (!unlocked(id)) {
+        status(`${sizes[id].label.toLowerCase()} unlocks at ${sizes[id].min_pop} population`);
+        return;
+    }
+    size = id;
+    paintSizes();
+    if (tool) status(`placing ${size} ${tool}`);
+}
 
 function selectTool(id) {
     tool = tool === id ? null : id;
@@ -214,6 +258,9 @@ function selectTool(id) {
     });
 
     scene.setGhost(tool, placeables);
+    scene.showWaterPreview(null);
+    paintSizes();
+
     hud('hint').textContent = tool
         ? 'Move over the map for a placement preview. Amber footprint means the cell is free.'
         : 'Pick a structure to preview it on the map.';
@@ -232,21 +279,25 @@ function refreshAfterEdit() {
     saver.touch();
     paint();
     paintAlert();
+    // A tier can unlock as the town grows, and the price shown must follow the
+    // selected tool.
+    paintSizes();
 }
 
 function place(x, y) {
     const p = placeables[tool];
+    const cost = grid.costOf(tool, size);
 
-    if (stats.treasury < p.cost) {
-        status(`treasury short — ${p.label} costs ${p.cost}`);
+    if (stats.treasury < cost) {
+        status(`treasury short — ${p.label} costs ${cost}`);
         return;
     }
-    if (!grid.place(x, y, tool)) {
+    if (!grid.place(x, y, tool, size)) {
         status('cell occupied');
         return;
     }
 
-    stats.treasury -= p.cost;
+    stats.treasury -= cost;
     refreshAfterEdit();
     status(`${p.label} placed at ${x}, ${y}`);
 }
@@ -267,6 +318,20 @@ scene.onPick = ([x, y], shift) => {
     paintInspector();
 };
 
+/**
+ * Water-reach preview. Only the two placeables that move water raise it — for
+ * anything else the ghost footprint already says everything there is to say.
+ */
+scene.onHover = (cell) => {
+    const p = tool && placeables[tool];
+    const movesWater = p && (p.tile === 'water' || p.role === 'water');
+
+    scene.showWaterPreview(
+        cell && movesWater ? grid.previewWater(cell[0], cell[1], tool) : null,
+        grid.wet,
+    );
+};
+
 /* ── wiring ───────────────────────────────────────────────────────────── */
 
 document.querySelectorAll('[data-tool]').forEach((btn) => {
@@ -274,6 +339,10 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
 });
 
 hud('clear-tool').addEventListener('click', () => selectTool(null));
+
+hud('sizes').querySelectorAll('[data-size]').forEach((btn) => {
+    btn.addEventListener('click', () => selectSize(btn.dataset.size));
+});
 
 hud('speeds').querySelectorAll('[data-speed]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -326,6 +395,7 @@ function frame(now) {
             saver.touch();
             paint();
             paintAlert();
+            paintSizes();
 
             // Only redraw the town when a house actually falls — a full mesh
             // rebuild every tick would be wasted work on a stable town.
@@ -340,6 +410,7 @@ function frame(now) {
 }
 
 selectTool(null);
+paintSizes();
 hud('speeds').querySelector('[data-speed="1"]').click();
 paint();
 paintInspector();

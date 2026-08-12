@@ -100,7 +100,10 @@ class DatabaseSeeder extends Seeder
 
         $put(7, 14, 'mosque');
         $put(22, 14, 'watchtower');
-        $put(8, 8, 'hakim');
+        // South of the channel rather than in the northern lane: a service
+        // building standing in the lane would take the one road side the house
+        // behind it has.
+        $put(11, 13, 'hakim');
 
         // Souks sit on the channel bank, spaced four apart rather than
         // clustered. Their radius is only 4, so overlapping stalls collect the
@@ -110,11 +113,28 @@ class DatabaseSeeder extends Seeder
             $put($x, $y, 'souk');
         }
 
+        // A service lane behind the northern housing row. The design's street
+        // plan leaves this strip blank, but a house now needs a road on one of
+        // its four sides as well as water — without the lane the whole northern
+        // row is fed, standing, and earning nothing.
+        for ($x = 3; $x <= 17; $x++) {
+            $put($x, 8, 'road');
+        }
+
         // Fed housing: the rows immediately above and below the channel, which
-        // is what "orthogonally adjacent to water" buys you.
+        // is what "orthogonally adjacent to water" buys you. The northern row
+        // backs onto the lane above, the southern row onto the long street at
+        // y=12 — every one of them touches both a channel and a road.
         for ($x = 3; $x <= 17; $x++) {
             $put($x, 9, 'housing');
             $put($x, 11, 'housing');
+        }
+
+        // Palm gardens: two in the dead ground between the streets, two in the
+        // failing north-east so the quarter's problem reads as thirst rather
+        // than a pile-up of every failure at once.
+        foreach ([[9, 13], [13, 13], [22, 3], [20, 6]] as [$x, $y]) {
+            $put($x, $y, 'garden');
         }
 
         // The north-east quarter — beyond every channel and outside the
@@ -123,8 +143,10 @@ class DatabaseSeeder extends Seeder
             $put($x, $y, 'housing');
         }
 
-        // Runs at +59/day: enough that the loop visibly works from the first
+        // Runs at +51/day: enough that the loop visibly works from the first
         // tick, not so much that the player never has to think about money.
+        // (250/day in from 25 served houses, 199/day out — the gardens are the
+        // 8/day difference from the pre-addendum layout.)
         $town->update(['treasury' => 2400, 'population' => 40, 'tick_count' => 0]);
 
         $this->command?->info("  Qasr al-Malih laid out: {$town->tiles()->where('type', '!=', 'empty')->count()} tiles placed.");

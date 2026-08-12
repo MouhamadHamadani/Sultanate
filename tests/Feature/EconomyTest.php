@@ -94,6 +94,59 @@ class EconomyTest extends TestCase
         }
     }
 
+    public function test_a_small_house_is_not_simply_a_cheaper_full_house(): void
+    {
+        // The bug this stands for: scaling only cost and upkeep while tax stayed
+        // a flat per-house figure. A small house then paid the same tax for half
+        // the outlay, so the optimum was to build nothing else, and the tier
+        // system became a strictly-dominant button rather than a trade.
+        $sizes = config('sultanate.sizes');
+        $tax = config('sultanate.tick.tax_per_watered_home');
+        $house = $this->placeables()['housing'];
+
+        $perDay = [];
+        foreach ($sizes as $id => $s) {
+            $income = round($tax * $s['households']);
+            $cost = round($house['cost'] * $s['cost']);
+            $upkeep = round($house['upkeep'] * $s['upkeep']);
+
+            $this->assertGreaterThan($upkeep, $income, "[{$id}] housing must out-earn its own upkeep");
+            $perDay[$id] = $cost / ($income - $upkeep);
+        }
+
+        // Payback must land in the same band for every tier — what a bigger
+        // house buys is land, not a better return.
+        $this->assertLessThan(
+            2.5,
+            max($perDay) - min($perDay),
+            'one housing tier pays back far faster than the others: '.json_encode($perDay),
+        );
+    }
+
+    public function test_every_size_tier_scales_the_whole_bill(): void
+    {
+        $sizes = config('sultanate.sizes');
+
+        $this->assertSame(['small', 'medium', 'large'], array_keys($sizes));
+        $this->assertSame(1.0, $sizes['medium']['cost'], 'medium is the catalog price, unscaled');
+
+        $prev = null;
+        foreach ($sizes as $id => $s) {
+            foreach (['households', 'cost', 'upkeep', 'radius', 'min_pop', 'scale', 'lift'] as $key) {
+                $this->assertArrayHasKey($key, $s, "[{$id}] is missing [{$key}]");
+            }
+
+            // A tier that held more people without costing more to run would
+            // make every smaller tier pointless.
+            if ($prev) {
+                foreach (['households', 'cost', 'upkeep', 'radius'] as $key) {
+                    $this->assertGreaterThan($prev[$key], $s[$key], "[{$id}] must scale [{$key}] upward");
+                }
+            }
+            $prev = $s;
+        }
+    }
+
     public function test_the_client_and_server_share_one_catalog(): void
     {
         // game.blade.php serialises this config straight into the boot payload,
@@ -101,7 +154,7 @@ class EconomyTest extends TestCase
         $ids = array_keys($this->placeables());
 
         $this->assertSame(
-            ['road', 'housing', 'channel', 'well', 'souk', 'watchtower', 'hakim', 'mosque'],
+            ['road', 'housing', 'channel', 'well', 'souk', 'watchtower', 'hakim', 'mosque', 'garden'],
             $ids,
         );
 

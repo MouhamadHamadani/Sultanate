@@ -31,41 +31,53 @@ class SeededTownTest extends TestCase
     private function upkeep(): int
     {
         $placeables = collect(config('sultanate.placeables'));
+        $sizes = config('sultanate.sizes');
 
         return $this->town->tiles()->where('type', '!=', 'empty')->with('building')->get()
-            ->sum(function (Tile $t) use ($placeables) {
+            ->sum(function (Tile $t) use ($placeables, $sizes) {
                 $p = $t->building
                     ? $placeables->firstWhere('building', $t->building->building_type)
                     : $placeables->firstWhere('tile', $t->type);
 
-                return $p['upkeep'] ?? 0;
+                $scale = ($p['sizes'] ?? false) ? $sizes[$t->size]['upkeep'] : 1;
+
+                return (int) round(($p['upkeep'] ?? 0) * $scale);
             });
     }
 
+    /** Tiles of `$type` (or carrying `$building`) keyed "x:y". */
+    private function lookup(iterable $tiles, callable $matches): \Illuminate\Support\Collection
+    {
+        return collect($tiles)->filter($matches)->map(fn (Tile $t) => "{$t->x}:{$t->y}")->flip();
+    }
+
+    private function touches(Tile $t, \Illuminate\Support\Collection $set): bool
+    {
+        foreach ([[1, 0], [-1, 0], [0, 1], [0, -1]] as [$dx, $dy]) {
+            if ($set->has(($t->x + $dx).':'.($t->y + $dy))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
-     * Houses that both touch water and sit inside a souk's reach — the only
-     * ones that actually pay tax.
+     * Houses that touch water, touch a road, and sit inside a souk's reach —
+     * the only ones that actually pay tax.
      */
     private function earningHouses(): int
     {
         $tiles = $this->town->tiles()->where('type', '!=', 'empty')->with('building')->get();
 
-        $water = $tiles->filter(fn (Tile $t) => $t->type === 'water' || $t->building?->building_type === 'well')
-            ->map(fn (Tile $t) => "{$t->x}:{$t->y}")->flip();
+        $water = $this->lookup($tiles, fn (Tile $t) => $t->type === 'water' || $t->building?->building_type === 'well');
+        $roads = $this->lookup($tiles, fn (Tile $t) => $t->type === 'road');
 
         $souks = $tiles->filter(fn (Tile $t) => $t->building?->building_type === 'souk');
         $radius = config('sultanate.placeables.souk.radius');
 
         return $tiles->filter(fn (Tile $t) => $t->type === 'residential')
-            ->filter(function (Tile $t) use ($water) {
-                foreach ([[1, 0], [-1, 0], [0, 1], [0, -1]] as [$dx, $dy]) {
-                    if ($water->has(($t->x + $dx).':'.($t->y + $dy))) {
-                        return true;
-                    }
-                }
-
-                return false;
-            })
+            ->filter(fn (Tile $t) => $this->touches($t, $water) && $this->touches($t, $roads))
             ->filter(fn (Tile $t) => $souks->contains(
                 fn (Tile $s) => (($s->x - $t->x) ** 2) + (($s->y - $t->y) ** 2) <= $radius ** 2
             ))
@@ -105,12 +117,32 @@ class SeededTownTest extends TestCase
         );
     }
 
+    public function test_every_watered_house_also_touches_a_road(): void
+    {
+        // The road requirement shipped after this street plan was drawn, and
+        // the plan leaves the strip behind the northern housing row blank. Left
+        // alone, half the town would be watered, standing and earning nothing —
+        // which reads as a broken game, not as a lesson.
+        $tiles = $this->town->tiles()->where('type', '!=', 'empty')->with('building')->get();
+
+        $water = $this->lookup($tiles, fn (Tile $t) => $t->type === 'water' || $t->building?->building_type === 'well');
+        $roads = $this->lookup($tiles, fn (Tile $t) => $t->type === 'road');
+
+        $stranded = $tiles->filter(fn (Tile $t) => $t->type === 'residential')
+            ->filter(fn (Tile $t) => $this->touches($t, $water) && ! $this->touches($t, $roads))
+            ->map(fn (Tile $t) => "{$t->x},{$t->y}")
+            ->values()
+            ->all();
+
+        $this->assertSame([], $stranded, 'watered houses with no road beside them: '.implode(' · ', $stranded));
+    }
+
     public function test_the_town_shows_every_structure_the_game_has(): void
     {
         $placed = $this->town->buildings()->pluck('building_type')->unique()->sort()->values()->all();
         $tileKinds = $this->town->tiles()->where('type', '!=', 'empty')->distinct()->pluck('type')->sort()->values()->all();
 
-        $this->assertSame(['hakim', 'mosque', 'souk', 'watchtower', 'well'], $placed);
+        $this->assertSame(['garden', 'hakim', 'mosque', 'souk', 'watchtower', 'well'], $placed);
         $this->assertSame(['residential', 'road', 'service', 'water'], $tileKinds);
     }
 

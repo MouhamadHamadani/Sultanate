@@ -102,6 +102,65 @@ class TownSaveTest extends TestCase
         $this->assertSame(12, $town->tiles()->where(['x' => 4, 'y' => 3])->value('decay'));
     }
 
+    public function test_it_persists_road_connection_and_building_size(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([
+                ['x' => 2, 'y' => 2, 'type' => 'residential', 'connected_to_water' => true,
+                    'connected_to_road' => true, 'building' => null, 'size' => 'large'],
+                ['x' => 3, 'y' => 2, 'type' => 'residential', 'connected_to_water' => true,
+                    'connected_to_road' => false, 'building' => null, 'size' => 'small'],
+                ['x' => 4, 'y' => 2, 'type' => 'service', 'connected_to_water' => false,
+                    'connected_to_road' => true, 'building' => 'mosque', 'size' => 'large'],
+            ]))
+            ->assertOk();
+
+        $tile = fn ($x) => $town->tiles()->where(['x' => $x, 'y' => 2])->first();
+
+        $this->assertTrue($tile(2)->connected_to_road);
+        $this->assertSame('large', $tile(2)->size);
+        $this->assertFalse($tile(3)->connected_to_road);
+        $this->assertSame('small', $tile(3)->size);
+
+        // Coverage is server-owned at the tier too: a large mosque's reach comes
+        // from the catalog times the size table, never from the request.
+        $this->assertSame(15, Building::first()->coverage_radius);
+    }
+
+    public function test_clearing_a_tile_resets_its_size(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([
+                ['x' => 6, 'y' => 6, 'type' => 'residential', 'connected_to_water' => true,
+                    'connected_to_road' => true, 'building' => null, 'size' => 'large'],
+            ]))->assertOk();
+
+        // Demolishing must not leave a large plot behind for whatever is built
+        // there next — the same trap decay had.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([]))->assertOk();
+
+        $tile = $town->tiles()->where(['x' => 6, 'y' => 6])->first();
+        $this->assertSame('medium', $tile->size);
+        $this->assertFalse($tile->connected_to_road);
+    }
+
+    public function test_it_rejects_an_unknown_size(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([
+                ['x' => 1, 'y' => 1, 'type' => 'residential', 'connected_to_water' => true,
+                    'connected_to_road' => true, 'building' => null, 'size' => 'palatial'],
+            ]))
+            ->assertUnprocessable();
+    }
+
     public function test_a_client_that_predates_decay_can_still_save(): void
     {
         $town = $this->town();
@@ -299,7 +358,7 @@ class TownSaveTest extends TestCase
 
         // Every HUD slot main.js writes into has to exist in the markup.
         foreach ([
-            'clock', 'status', 'save', 'hint', 'inspector', 'alert', 'speeds', 'clear-tool', 'takeover',
+            'clock', 'status', 'save', 'hint', 'inspector', 'alert', 'speeds', 'clear-tool', 'takeover', 'sizes',
             'treasury', 'treasury-delta', 'treasury-bar',
             'water', 'water-delta', 'water-bar',
             'order', 'order-delta', 'order-bar',
@@ -332,5 +391,16 @@ class TownSaveTest extends TestCase
         $this->assertSame(route('towns.save', $town), $boot['saveUrl']);
         $this->assertArrayHasKey('well', $boot['placeables']);
         $this->assertSame(9, $boot['placeables']['well']['radius']);
+
+        // The size table crosses the boundary in the same payload as the
+        // catalog, so the client cannot price a tier the server does not know.
+        $this->assertSame(['small', 'medium', 'large'], array_keys($boot['sizes']));
+        $this->assertSame(1.75, $boot['sizes']['large']['households']);
+
+        // One button per tier, each with a slot for its scaled price.
+        foreach (['small', 'medium', 'large'] as $id) {
+            $this->assertStringContainsString("data-size=\"{$id}\"", $html);
+        }
+        $this->assertStringContainsString('data-part="price"', $html);
     }
 }

@@ -29,7 +29,7 @@ Route::middleware('auth')->group(function () {
         $tiles = $town->tiles()
             ->where('type', '!=', 'empty')
             ->with('building:id,tile_id,building_type')
-            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'decay']);
+            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size']);
 
         return view('game', [
             'town' => $town,
@@ -43,11 +43,16 @@ Route::middleware('auth')->group(function () {
                     'x' => $t->x,
                     'y' => $t->y,
                     'type' => $t->type,
+                    // Sent for completeness; the client recomputes both from the
+                    // grid on boot rather than trusting stored connectivity.
                     'connected_to_water' => $t->connected_to_water,
+                    'connected_to_road' => $t->connected_to_road,
                     'building' => $t->building?->building_type,
                     'decay' => $t->decay,
+                    'size' => $t->size,
                 ]),
                 'placeables' => config('sultanate.placeables'),
+                'sizes' => config('sultanate.sizes'),
                 'tick' => config('sultanate.tick'),
                 'saveUrl' => route('towns.save', $town),
             ],

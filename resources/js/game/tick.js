@@ -65,12 +65,22 @@ export function tick(grid, stats, K) {
     let income = 0;
     let uncovered = 0;
     let fed = 0;
+    let served = 0;
+    let capacity = 0;
 
     for (const h of homes) {
         const i = grid.idx(h.x, h.y);
         if (h.watered) fed++;
-        // A fed home only pays tax when a souk is close enough to collect it.
-        if (h.watered && taxable[i]) income += K.tax_per_watered_home;
+        if (!h.served) continue;
+
+        // Water AND a road on one of its four sides. A house the carts cannot
+        // reach houses nobody, whatever the channel does.
+        served++;
+        capacity += Math.round(K.residents_per_home * h.households);
+
+        // A served home only pays tax when a souk is close enough to collect
+        // it, and pays in proportion to how many households it holds.
+        if (taxable[i]) income += Math.round(K.tax_per_watered_home * h.households);
     }
 
     // Blight counts against order whether the house is standing or fallen.
@@ -82,14 +92,14 @@ export function tick(grid, stats, K) {
 
     const orderLevel = clamp(100 - K.order_penalty_per_uncovered * uncovered, 0, 100);
 
-    // A home grows when it is fed and the town is orderly enough; every other
-    // home bleeds people at the same flat rate.
-    const growing = orderLevel > K.order_floor_for_growth ? fed : 0;
+    // A home grows when it is served and the town is orderly enough; every
+    // other home bleeds people at the same flat rate.
+    const growing = orderLevel > K.order_floor_for_growth ? served : 0;
 
     // Ruins bleed too — otherwise a town of pure rubble has nothing shrinking
     // and its population freezes instead of emptying.
     const shrinking = all.length - growing;
-    const capacity = growing * K.residents_per_home;
+    if (!growing) capacity = 0;
 
     // Growth stops at what the fed houses hold, but loss is never instant: the
     // ceiling is not applied downward, so when capacity collapses the town
@@ -113,6 +123,10 @@ export function tick(grid, stats, K) {
         upkeep,
         capacity,
         uncovered,
+        served,
+        // Fed but cut off from the road network: earns nothing, grows nothing,
+        // and is the failure the player is least likely to guess at.
+        stranded: homes.filter((h) => h.watered && !h.roaded).length,
         ruined: all.length - homes.length,
         // Measured against every plot, ruins included — a collapsed house is
         // not a served household, so a dead town must not read as 100% watered.
@@ -133,27 +147,32 @@ export function diagnose(grid, K) {
     const halfW = grid.w / 2;
     const halfH = grid.h / 2;
 
-    const tally = QUARTERS.map((quarter) => ({ quarter, homes: 0, dry: 0, unpatrolled: 0, ruined: 0 }));
+    const tally = QUARTERS.map((quarter) => ({ quarter, homes: 0, dry: 0, stranded: 0, unpatrolled: 0, ruined: 0 }));
 
     for (const h of grid.homes(K.ruined_at)) {
         const q = tally[(h.y < halfH ? 0 : 2) + (h.x < halfW ? 0 : 1)];
         q.homes++;
         if (h.ruined) q.ruined++;
         else if (!h.watered) q.dry++;
+        else if (!h.roaded) q.stranded++;
         if (!ordered[grid.idx(h.x, h.y)]) q.unpatrolled++;
     }
 
-    // Houses already lost weigh heaviest, then thirst, then disorder.
-    const score = (q) => q.ruined * 3 + q.dry * 2 + q.unpatrolled;
+    // Houses already lost weigh heaviest, then thirst, then isolation, then
+    // disorder. A stranded house is between the two: it is not dying, but it is
+    // earning nothing and the player has no way to see that from the map.
+    const score = (q) => q.ruined * 3 + q.dry * 2 + q.stranded * 2 + q.unpatrolled;
     const worst = tally.filter((q) => score(q) > 0).sort((a, b) => score(b) - score(a))[0];
 
     if (!worst) return null;
 
-    const { dry, unpatrolled, ruined, homes } = worst;
+    const { dry, stranded, unpatrolled, ruined, homes } = worst;
     let message;
 
     if (ruined) {
         message = `${ruined} of ${homes} houses have collapsed. Rubble does not mend — clear the plots and build again, once water reaches them.`;
+    } else if (stranded && !dry) {
+        message = `${stranded} of ${homes} houses have water but no road on any side. Nothing reaches them to collect tax and nobody moves in. One road tile alongside is the whole fix.`;
     } else if (dry && unpatrolled) {
         message = `${dry} of ${homes} households sit beyond the channels, and no watchtower, mosque or hakim reaches them. It will not recover on its own.`;
     } else if (dry) {

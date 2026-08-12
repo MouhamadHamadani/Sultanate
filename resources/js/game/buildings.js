@@ -95,8 +95,14 @@ function ruin(r) {
     return out;
 }
 
-/** Flat-roofed mudbrick house with a parapet, per the design. */
-function house(r, dry) {
+/**
+ * Flat-roofed mudbrick house with a parapet, per the design.
+ *
+ * @param {number} wear 0..1 — how far through its decay the house is. Losing
+ *        water bleaches it at once (that is the alarm), but the cracks arrive
+ *        gradually, so decline reads as a process rather than a state flip.
+ */
+function house(r, dry, wear = 0) {
     const out = [];
     const pal = dry ? FADED : PLASTER;
     const w = 0.86;
@@ -127,6 +133,18 @@ function house(r, dry) {
     out.push(box(w / 2, 0.55, (r() - 0.5) * (d - 0.4), 0.04, 0.22, 0.18, PALETTE.dark));
     if (r() < 0.6) {
         out.push(box((r() - 0.5) * (w - 0.4), 0.55, -d / 2, 0.18, 0.22, 0.04, PALETTE.dark));
+    }
+
+    // Past halfway the render starts to fail visibly: render falls off the
+    // walls in patches, and the parapet loses teeth. Not a number in a panel —
+    // the point is that a quarter in trouble looks wrong from across the map.
+    if (wear >= 0.5) {
+        const n = wear >= 0.8 ? 4 : 2;
+        for (let i = 0; i < n; i++) {
+            const hi = 0.18 + r() * (h - 0.3);
+            out.push(box((r() - 0.5) * (w - 0.3), hi, d / 2, 0.1 + r() * 0.14, 0.1 + r() * 0.2, 0.03, FADED[i % 3]));
+        }
+        out.push(box((r() - 0.5) * (w - 0.24), h, (d - t) / 2, 0.16, 0.2, t * 1.02, PALETTE.rubble));
     }
 
     // A dry house is a house people are leaving — no roof life on it.
@@ -236,6 +254,37 @@ function hakim() {
     ];
 }
 
+/**
+ * Palm garden: a low wall, two or three date palms and some herb beds.
+ *
+ * Needs no water and no road — it is the one thing that can be dropped into
+ * dead ground, which is exactly what makes it useful filler between quarters.
+ */
+function garden(r) {
+    const out = [
+        box(0, 0, 0, 0.96, 0.03, 0.96, PALETTE.plaza),
+        box(0, 0, -0.46, 0.96, 0.14, 0.04, PALETTE.stone),
+        box(0, 0, 0.46, 0.96, 0.14, 0.04, PALETTE.stone),
+    ];
+
+    for (let i = 0; i < 2 + Math.floor(r() * 2); i++) {
+        const px = (r() - 0.5) * 0.5;
+        const pz = (r() - 0.5) * 0.5;
+        const trunk = 0.7 + r() * 0.5;
+
+        out.push(cyl(px, 0, pz, 0.05, trunk, PALETTE.palmTrunk));
+        // Fronds: a squashed dome reads as a canopy from the game's camera
+        // angle and costs one primitive instead of eight leaf boxes.
+        out.push(dome(px, trunk, pz, 0.2 + r() * 0.05, PALETTE.palmLeaf));
+    }
+
+    for (let i = 0; i < 3; i++) {
+        out.push(box((r() - 0.5) * 0.6, 0.03, 0.28 + r() * 0.12, 0.18, 0.07, 0.14, PALETTE.herb));
+    }
+
+    return out;
+}
+
 /** Dirt road: a flat pad just clear of the ground plane. */
 function road() {
     return [box(0, 0, 0, 1, 0.03, 1, PALETTE.road)];
@@ -244,38 +293,66 @@ function road() {
 /**
  * Irrigation channel: a trough with water sitting inside it. When the channel
  * is out of a well's reach it silts up, which is the whole point of the game.
+ *
+ * Autotiled. Rather than a lookup table of 16 hand-authored variants, the mask
+ * drives one arm per connected side out of a shared hub — which produces the
+ * straight run, corner, T and cross for free, and the isolated basin too.
+ *
+ * @param {number} mask bitmask from Grid#autotileMask: 1 south, 2 east, 4 north, 8 west
  */
-function channel(wet) {
-    return [
-        box(0, 0, 0, 1, 0.06, 1, wet ? PALETTE.trough : 0xa8926f),
-        box(0, 0.04, 0, 0.62, 0.04, 0.62, wet ? PALETTE.water : PALETTE.silt),
+function channel(wet, mask = 0) {
+    const lip = wet ? PALETTE.trough : 0xa8926f;
+    const fill = wet ? PALETTE.water : PALETTE.silt;
+
+    const HUB = 0.5;      // the basin, and the width of every arm
+    const INNER = 0.3;    // the water running down the middle
+
+    const out = [
+        box(0, 0, 0, HUB, 0.06, HUB, lip),
+        box(0, 0.04, 0, INNER, 0.04, INNER, fill),
     ];
+
+    // SIDES order: south (+z), east (+x), north (−z), west (−x). Each arm runs
+    // from the cell centre out to the cell edge, so it always meets both the
+    // hub and the neighbour's arm without a seam to line up.
+    [[0, 1], [1, 0], [0, -1], [-1, 0]].forEach(([dx, dz], bit) => {
+        if (!(mask & (1 << bit))) return;
+
+        out.push(box(dx * 0.25, 0, dz * 0.25, dx ? 0.5 : HUB, 0.06, dz ? 0.5 : HUB, lip));
+        out.push(box(dx * 0.25, 0.04, dz * 0.25, dx ? 0.5 : INNER, 0.04, dz ? 0.5 : INNER, fill));
+    });
+
+    return out;
 }
 
 /* ── entry point ──────────────────────────────────────────────────────── */
 
 const BUILDERS = {
     road: () => road(),
-    channel: (r, wet) => channel(wet),
-    housing: (r, wet, ruined) => (ruined ? ruin(r) : house(r, !wet)),
+    channel: (r, c) => channel(c.watered, c.mask),
+    housing: (r, c) => (c.ruined ? ruin(r) : house(r, !c.watered, c.wear)),
     well: () => well(),
     souk: (r) => souk(r),
     watchtower: () => watchtower(),
     hakim: () => hakim(),
     mosque: () => mosque(),
+    garden: (r) => garden(r),
 };
 
 /**
  * Describe one structure as primitives.
  *
  * @param {string} kind  a key of BUILDERS
- * @param {{x:number, y:number, watered:boolean, ruined:boolean}} cell
+ * @param {{x:number, y:number, watered:boolean, ruined:boolean, wear:number, mask:number}} cell
  * @returns {Array<object>} primitives in cell-local space, empty if unknown
  */
-export function describe(kind, { x = 0, y = 0, watered = true, ruined = false } = {}) {
+export function describe(kind, cell = {}) {
     const builder = BUILDERS[kind];
     if (!builder) return [];
-    return builder(rng(seedFor(x, y)), watered, ruined);
+
+    const { x = 0, y = 0, watered = true, ruined = false, wear = 0, mask = 0 } = cell;
+
+    return builder(rng(seedFor(x, y)), { watered, ruined, wear, mask });
 }
 
 export const KINDS = Object.keys(BUILDERS);

@@ -41,6 +41,12 @@ class TownSaveController extends Controller
             // is still mid-session and must keep saving rather than start 422ing.
             'tiles.*.decay' => 'sometimes|nullable|integer|between:0,255',
 
+            // Same transitional looseness, same reason — both shipped after
+            // there were live sessions to break.
+            // ponytail: make both `required` once no pre-v2 clients can be open.
+            'tiles.*.connected_to_road' => 'sometimes|nullable|boolean',
+            'tiles.*.size' => ['sometimes', 'nullable', Rule::in(array_keys(config('sultanate.sizes')))],
+
             // `sometimes` for the same reason as decay: a tab loaded before
             // versioning shipped keeps saving unguarded rather than losing the
             // player's session outright.
@@ -90,7 +96,13 @@ class TownSaveController extends Controller
             // Reset then re-apply. Cheaper and far less error-prone than
             // diffing, and the whole grid is only grid_w * grid_h rows.
             Building::whereIn('tile_id', $town->tiles()->select('id'))->delete();
-            $town->tiles()->update(['type' => 'empty', 'connected_to_water' => false, 'decay' => 0]);
+            $town->tiles()->update([
+                'type' => 'empty',
+                'connected_to_water' => false,
+                'connected_to_road' => false,
+                'decay' => 0,
+                'size' => 'medium',
+            ]);
 
             if ($tiles->isEmpty()) {
                 return;
@@ -103,10 +115,12 @@ class TownSaveController extends Controller
                     'y' => $t['y'],
                     'type' => $t['type'],
                     'connected_to_water' => $t['connected_to_water'],
+                    'connected_to_road' => $t['connected_to_road'] ?? false,
                     'decay' => $t['decay'] ?? 0,
+                    'size' => $t['size'] ?? 'medium',
                 ])->values()->all(),
                 ['town_id', 'x', 'y'],
-                ['type', 'connected_to_water', 'decay'],
+                ['type', 'connected_to_water', 'connected_to_road', 'decay', 'size'],
             );
 
             $built = $tiles->filter(fn ($t) => ! empty($t['building']));
@@ -117,12 +131,22 @@ class TownSaveController extends Controller
 
             $ids = $town->tiles()->get(['id', 'x', 'y'])->keyBy(fn ($t) => $t->x.':'.$t->y);
 
-            Building::insert($built->map(fn ($t, $key) => [
-                'tile_id' => $ids[$key]->id,
-                'building_type' => $t['building'],
-                // Radius is server-owned. Never trust a client-sent coverage value.
-                'coverage_radius' => $placeables->firstWhere('building', $t['building'])['radius'],
-            ])->values()->all());
+            $sizes = config('sultanate.sizes');
+
+            Building::insert($built->map(function ($t, $key) use ($ids, $placeables, $sizes) {
+                $p = $placeables->firstWhere('building', $t['building']);
+                // Radius is server-owned: it is derived from the catalog and the
+                // tier, never read off the request.
+                $scale = ($p['sizes'] ?? false)
+                    ? $sizes[$t['size'] ?? 'medium']['radius']
+                    : 1;
+
+                return [
+                    'tile_id' => $ids[$key]->id,
+                    'building_type' => $t['building'],
+                    'coverage_radius' => (int) round($p['radius'] * $scale),
+                ];
+            })->values()->all());
         });
 
         if ($conflict) {

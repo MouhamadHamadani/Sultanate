@@ -34,6 +34,16 @@ function kindOf(cell) {
     return null;
 }
 
+const UNIT_PLATE = new THREE.PlaneGeometry(0.86, 0.86);
+
+/** Flat overlay tiles for the water-reach preview. */
+const PREVIEW_GAINED = new THREE.MeshBasicMaterial({
+    color: 0x62d0ff, transparent: true, opacity: 0.4, side: THREE.DoubleSide,
+});
+const PREVIEW_HELD = new THREE.MeshBasicMaterial({
+    color: 0x2f7fae, transparent: true, opacity: 0.22, side: THREE.DoubleSide,
+});
+
 export class Scene {
     /**
      * @param {HTMLElement} mount
@@ -46,6 +56,7 @@ export class Scene {
         this.hero = hero;
         this.ruinedAt = ruinedAt;
         this.onPick = () => {};
+        this.onHover = () => {};
 
         // Transparent clear: the sky is a CSS gradient on #stage, which is a
         // gradient for free instead of a skybox shader.
@@ -122,6 +133,9 @@ export class Scene {
         this.structures = new THREE.Group();
         this.scene.add(this.structures);
 
+        this.preview = new THREE.Group();
+        this.scene.add(this.preview);
+
         this.ghost = new THREE.Mesh(
             UNIT_BOX,
             new THREE.MeshBasicMaterial({ color: 0xf2dca8, transparent: true, opacity: 0.45 }),
@@ -157,7 +171,9 @@ export class Scene {
      * by (colour, primitive) before optimising anything else.
      */
     rebuild() {
-        for (const child of this.structures.children) child.geometry.dispose?.();
+        // No dispose pass: every mesh shares one of the three unit geometries,
+        // so disposing them here only forced a re-upload of the whole town on
+        // the very next frame.
         this.structures.clear();
 
         for (let y = 0; y < this.grid.h; y++) {
@@ -171,31 +187,56 @@ export class Scene {
                     y,
                     watered: cell.watered,
                     ruined: cell.decay >= this.ruinedAt,
+                    wear: Math.min(1, cell.decay / this.ruinedAt),
+                    // Channels merge with their neighbours. The mask is a pure
+                    // neighbour lookup, so nothing about it is stored.
+                    mask: cell.type === 'water'
+                        ? this.grid.autotileMask(x, y, (n) => n.type === 'water')
+                        : 0,
                 });
 
+                const { scale = 1, lift = 1 } = this.grid.sizeOf(cell);
+                const turn = (cell.rotation * Math.PI) / 180;
+
                 for (const p of shape) {
-                    this.structures.add(this._mesh(p, x, y));
+                    this.structures.add(this._mesh(p, x, y, turn, scale, lift));
                 }
             }
         }
     }
 
-    /** One primitive → one mesh, positioned in world space. */
-    _mesh(p, cellX, cellY) {
+    /**
+     * One primitive → one mesh, positioned in world space.
+     *
+     * @param {number} turn  radians about Y — the door side, from Grid#recompute
+     * @param {number} s     footprint multiplier from the size variant
+     * @param {number} lift  height multiplier from the size variant
+     */
+    _mesh(p, cellX, cellY, turn = 0, s = 1, lift = 1) {
         let mesh;
 
         if (p.t === 'box') {
             mesh = new THREE.Mesh(UNIT_BOX, materialFor(p.color));
-            mesh.scale.set(p.w, p.h, p.d);
-            mesh.position.set(p.x, p.y + p.h / 2, p.z);
+            mesh.scale.set(p.w * s, p.h * lift, p.d * s);
+            mesh.position.set(p.x * s, (p.y + p.h / 2) * lift, p.z * s);
         } else if (p.t === 'cyl') {
             mesh = new THREE.Mesh(UNIT_CYL, materialFor(p.color));
-            mesh.scale.set(p.r, p.h, p.r);
-            mesh.position.set(p.x, p.y + p.h / 2, p.z);
+            mesh.scale.set(p.r * s, p.h * lift, p.r * s);
+            mesh.position.set(p.x * s, (p.y + p.h / 2) * lift, p.z * s);
         } else {
             mesh = new THREE.Mesh(UNIT_DOME, materialFor(p.color));
-            mesh.scale.setScalar(p.r);
-            mesh.position.set(p.x, p.y, p.z);
+            mesh.scale.set(p.r * s, p.r * lift, p.r * s);
+            mesh.position.set(p.x * s, p.y * lift, p.z * s);
+        }
+
+        // Spin the primitive about the cell centre so the whole structure turns
+        // as one — the door has to end up on the road side, not just the mesh.
+        if (turn) {
+            const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+            const { x, z } = mesh.position;
+            mesh.position.x = x * cos + z * sin;
+            mesh.position.z = -x * sin + z * cos;
+            mesh.rotation.y = turn;
         }
 
         // Cell-local → world. Cell (x,y) spans [x, x+1] on the ground plane.
@@ -216,6 +257,37 @@ export class Scene {
         const p = placeables[toolId];
         const kind = p.building ?? toolId;
         this.ghostHeight = Math.max(0.3, heightOf(kind));
+    }
+
+    /**
+     * Light up which cells a water source would actually reach.
+     *
+     * Water only connects orthogonally along channels, so a house one diagonal
+     * step from a channel is genuinely dry — correct, but impossible to see.
+     * This shows the reach before the money is spent instead of relaxing the
+     * rule into diagonals, which would make the whole routing puzzle mush.
+     *
+     * @param {Uint8Array|null} after  wet mask if the tool were placed here
+     * @param {Uint8Array|null} before the current wet mask
+     */
+    showWaterPreview(after, before) {
+        // Nothing to dispose: every plate shares UNIT_PLATE and the two
+        // preview materials.
+        this.preview.clear();
+
+        if (!after) return;
+
+        for (let i = 0; i < after.length; i++) {
+            if (!after[i]) continue;
+
+            const plate = new THREE.Mesh(
+                UNIT_PLATE,
+                before?.[i] ? PREVIEW_HELD : PREVIEW_GAINED,
+            );
+            plate.rotation.x = -Math.PI / 2;
+            plate.position.set((i % this.grid.w) + 0.5, 0.05, Math.floor(i / this.grid.w) + 0.5);
+            this.preview.add(plate);
+        }
     }
 
     /** Draw the coverage circle for a selected building, or hide it. */
@@ -262,16 +334,26 @@ export class Scene {
         el.addEventListener('pointerleave', () => {
             this.hover = null;
             this.ghost.visible = false;
+            this.onHover(null);
         });
     }
 
     _updateHover() {
+        const was = this.hover;
+        // Only tell the listener when the cell under the pointer actually
+        // changes — the preview is a full grid walk, not something to redo on
+        // every pixel of mouse movement.
+        const changed = (next) => {
+            if (String(was) !== String(next)) this.onHover(next);
+        };
+
         this.raycaster.setFromCamera(this.pointer, this.camera);
         const hit = this.raycaster.intersectObject(this.ground)[0];
 
         if (!hit) {
             this.hover = null;
             this.ghost.visible = false;
+            changed(null);
             return;
         }
 
@@ -281,10 +363,12 @@ export class Scene {
         if (!this.grid.inBounds(x, y)) {
             this.hover = null;
             this.ghost.visible = false;
+            changed(null);
             return;
         }
 
         this.hover = [x, y];
+        changed(this.hover);
 
         if (!this.ghostTool) {
             this.ghost.visible = false;

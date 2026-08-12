@@ -14,12 +14,12 @@ const finite = (n) => Number.isFinite(n);
 {
     assert.deepEqual(
         KINDS,
-        ['road', 'channel', 'housing', 'well', 'souk', 'watchtower', 'hakim', 'mosque'],
-        'the eight placeables all have geometry',
+        ['road', 'channel', 'housing', 'well', 'souk', 'watchtower', 'hakim', 'mosque', 'garden'],
+        'the nine placeables all have geometry',
     );
 
     for (const kind of KINDS) {
-        const prims = describe(kind, { x: 3, y: 4, watered: true });
+        const prims = describe(kind, { x: 3, y: 4, watered: true, mask: 0b1111, wear: 1 });
         assert.ok(prims.length > 0, `${kind} produced no geometry`);
 
         for (const p of prims) {
@@ -42,6 +42,10 @@ const finite = (n) => Number.isFinite(n);
         [kind, { x: 1, y: 1 }],
         [kind, { x: 1, y: 1, watered: false }],
         [`${kind} (ruined)`, { x: 1, y: 1, ruined: true }],
+        // Every autotile variant and every stage of wear has to stay inside the
+        // cell too — an arm or a crack that overhangs is the same bug.
+        ...[0, 0b0001, 0b0011, 0b0111, 0b1111, 0b1010].map((mask) => [`${kind} (mask ${mask})`, { x: 1, y: 1, mask }]),
+        ...[0.5, 0.8, 1].map((wear) => [`${kind} (wear ${wear})`, { x: 1, y: 1, watered: false, wear }]),
     ]);
 
     for (const [name, opts] of variants) {
@@ -134,6 +138,62 @@ const finite = (n) => Number.isFinite(n);
 
     assert.equal(wet[1].color, PALETTE.water, 'a fed channel shows water');
     assert.equal(dry[1].color, PALETTE.silt, 'an unfed channel shows silt');
+}
+
+/* ── a channel grows one arm per connected side ───────────────────────── */
+{
+    const at = (mask) => describe('channel', { x: 2, y: 2, watered: true, mask });
+
+    const basin = at(0);
+    assert.equal(basin.length, 2, 'an isolated channel is just the basin');
+
+    // Two primitives per arm — the lip and the water in it.
+    for (const [mask, arms] of [[0b0001, 1], [0b0011, 2], [0b0111, 3], [0b1111, 4]]) {
+        assert.equal(at(mask).length, 2 + arms * 2, `mask ${mask} should draw ${arms} arms`);
+    }
+
+    // A straight run and a corner are the same arm count but not the same shape:
+    // the variant has to come from the mask, not from the number of neighbours.
+    assert.notDeepEqual(at(0b0101), at(0b0011), 'a straight run must not draw as a corner');
+    assert.deepEqual(at(0b1111), at(0b1111), 'and the same mask always draws the same tile');
+
+    // Every arm must reach the cell edge, or neighbouring tiles show a seam.
+    for (const p of at(0b1111).slice(2)) {
+        const reach = Math.max(Math.abs(p.x) + p.w / 2, Math.abs(p.z) + p.d / 2);
+        assert.ok(reach > 0.49, `an arm stops short of the cell edge at ${reach}`);
+    }
+}
+
+/* ── a house cracks as it decays, rather than flipping to a ruin ──────── */
+{
+    const sound = describe('housing', { x: 6, y: 6, watered: false, wear: 0 });
+    const cracking = describe('housing', { x: 6, y: 6, watered: false, wear: 0.6 });
+    const failing = describe('housing', { x: 6, y: 6, watered: false, wear: 0.95 });
+
+    assert.ok(cracking.length > sound.length, 'decay has to be visible on the walls');
+    assert.ok(failing.length > cracking.length, 'and get worse, not merely appear');
+    assert.ok(
+        failing.some((p) => p.color === PALETTE.rubble),
+        'the parapet loses teeth before the house falls',
+    );
+
+    // Still a house, though: the ruin is a different silhouette entirely.
+    assert.ok(failing.some((p) => p.h > 0.8), 'a failing house is still standing');
+    assert.notDeepEqual(failing, describe('housing', { x: 6, y: 6, ruined: true }));
+}
+
+/* ── a garden is green, low, and needs nothing ────────────────────────── */
+{
+    const g = describe('garden', { x: 3, y: 7 });
+
+    assert.ok(g.some((p) => p.color === PALETTE.palmLeaf), 'palms');
+    assert.ok(g.some((p) => p.color === PALETTE.herb), 'and herb beds');
+    assert.ok(heightOf('garden') < 1.6, 'a garden is planting, not a landmark');
+    assert.ok(heightOf('garden') < heightOf('mosque'), 'the skyline still belongs to the mosque');
+
+    // Water and roads are the whole game; a garden is the one thing that reads
+    // the same wherever it is dropped.
+    assert.deepEqual(g, describe('garden', { x: 3, y: 7, watered: false }));
 }
 
 /* ── the landmarks carry their signature forms ────────────────────────── */

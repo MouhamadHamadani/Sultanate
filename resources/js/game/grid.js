@@ -7,11 +7,22 @@ export const EMPTY = 'empty';
 
 const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
+/**
+ * Autotile sides, in bit order, and the rotation that faces each one.
+ *
+ * y=0 is north and +z is south, so a mesh drawn facing south needs no rotation
+ * at all — which is why south is bit 0 and the preferred door side.
+ */
+const SIDES = [[0, 1, 'south'], [1, 0, 'east'], [0, -1, 'north'], [-1, 0, 'west']];
+
+const SIZE_DEFAULT = { households: 1, cost: 1, upkeep: 1, radius: 1, min_pop: 0 };
+
 export class Grid {
-    constructor({ w, h, tiles = [], placeables }) {
+    constructor({ w, h, tiles = [], placeables, sizes = {} }) {
         this.w = w;
         this.h = h;
         this.placeables = placeables;
+        this.sizes = sizes;
 
         // Buildings are stored by their building_type; the BUILD panel keys by
         // tool id. They happen to match today, so map explicitly rather than
@@ -30,6 +41,9 @@ export class Grid {
             type: EMPTY,
             building: null,
             watered: false,
+            roaded: false,
+            rotation: 0,
+            size: 'medium',
             decay: 0,
         }));
 
@@ -39,9 +53,32 @@ export class Grid {
             c.type = t.type;
             c.building = t.building ?? null;
             c.decay = t.decay ?? 0;
+            c.size = t.size ?? 'medium';
         }
 
-        this.recomputeWater();
+        this.recompute();
+    }
+
+    /** The placeable a cell was built from, or null. */
+    placeableAt(cell) {
+        return (cell.building ? this.byBuilding[cell.building] : this.byTile[cell.type]) ?? null;
+    }
+
+    /**
+     * Size multipliers for a cell. Anything whose placeable has no size
+     * variants reads as 1x whatever the stored value says, so a doctored save
+     * cannot make a well large.
+     */
+    sizeOf(cell) {
+        return this.placeableAt(cell)?.sizes ? (this.sizes[cell.size] ?? SIZE_DEFAULT) : SIZE_DEFAULT;
+    }
+
+    /** What a placeable costs to build at this size. */
+    costOf(toolId, size = 'medium') {
+        const p = this.placeables[toolId];
+        if (!p) return Infinity;
+
+        return Math.round(p.cost * (p.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).cost : 1));
     }
 
     idx(x, y) { return y * this.w + x; }
@@ -56,7 +93,7 @@ export class Grid {
             .filter(([nx, ny]) => this.inBounds(nx, ny));
     }
 
-    place(x, y, toolId) {
+    place(x, y, toolId, size = 'medium') {
         const p = this.placeables[toolId];
         const c = this.at(x, y);
         if (!p || !c || c.type !== EMPTY) return false;
@@ -64,7 +101,8 @@ export class Grid {
         c.type = p.tile;
         c.building = p.building ?? null;
         c.decay = 0;
-        this.recomputeWater();
+        c.size = p.sizes ? size : 'medium';
+        this.recompute();
         return true;
     }
 
@@ -75,8 +113,28 @@ export class Grid {
         c.type = EMPTY;
         c.building = null;
         c.decay = 0;
-        this.recomputeWater();
+        c.size = 'medium';
+        this.recompute();
         return true;
+    }
+
+    /**
+     * Bitmask of which orthogonal neighbours satisfy `matches`, in SIDES order
+     * (1 south, 2 east, 4 north, 8 west).
+     *
+     * Deliberately not water-specific: roads want exactly the same treatment,
+     * and so will walls. Pass a predicate, get a 0-15 variant key back.
+     *
+     * @param {(cell: object, x: number, y: number) => boolean} matches
+     */
+    autotileMask(x, y, matches) {
+        let mask = 0;
+        SIDES.forEach(([dx, dy], bit) => {
+            const n = this.at(x + dx, y + dy);
+            if (n && matches(n, x + dx, y + dy)) mask |= 1 << bit;
+        });
+
+        return mask;
     }
 
     /** Every placed building whose config role matches, with its radius. */
@@ -86,7 +144,9 @@ export class Grid {
             for (let x = 0; x < this.w; x++) {
                 const c = this.at(x, y);
                 const p = c.building && this.byBuilding[c.building];
-                if (p && p.role === role) out.push({ x, y, radius: p.radius });
+                if (p && p.role === role) {
+                    out.push({ x, y, radius: Math.round(p.radius * this.sizeOf(c).radius) });
+                }
             }
         }
         return out;
@@ -94,10 +154,12 @@ export class Grid {
 
     /**
      * Water is a routing puzzle, not a radius check. It floods out of each well
-     * along channel tiles only, spending at most `radius` steps, and a home
-     * counts as fed when it touches a wet tile.
+     * along channel tiles only, spending at most `radius` steps.
+     *
+     * Pure over the current cell types, which is what lets previewWater() run it
+     * against a hypothetical grid.
      */
-    recomputeWater() {
+    floodWater() {
         const wet = new Uint8Array(this.w * this.h);
 
         for (const src of this.sources('water')) {
@@ -118,14 +180,67 @@ export class Grid {
             }
         }
 
+        return wet;
+    }
+
+    /**
+     * The wet mask this grid *would* have if `toolId` were placed at (x,y).
+     *
+     * Water connects orthogonally and only along channels, which is correct but
+     * invisible — a house one diagonal step from a channel is dry and looks
+     * connected. Rather than soften the rule, show the reach before the player
+     * commits. Nothing is written: the cell is restored before returning.
+     *
+     * @returns {Uint8Array|null} null when the cell cannot take this placeable
+     */
+    previewWater(x, y, toolId) {
+        const p = this.placeables[toolId];
+        const c = this.at(x, y);
+        if (!p || !c || c.type !== EMPTY) return null;
+
+        const was = { type: c.type, building: c.building };
+        c.type = p.tile;
+        c.building = p.building ?? null;
+
+        const wet = this.floodWater();
+        Object.assign(c, was);
+
+        return wet;
+    }
+
+    /**
+     * Every derived tile flag in one pass: water reach, road adjacency, and the
+     * side a house faces. All three are pure functions of the grid, so they are
+     * recomputed together after any edit rather than patched incrementally.
+     */
+    recompute() {
+        const wet = this.floodWater();
         this.wet = wet;
 
         for (let y = 0; y < this.h; y++) {
             for (let x = 0; x < this.w; x++) {
                 const i = this.idx(x, y);
-                this.cells[i].watered = this.cells[i].type === 'residential'
+                const c = this.cells[i];
+                const home = c.type === 'residential';
+
+                c.watered = home
                     ? this.neighbours(x, y).some(([nx, ny]) => wet[this.idx(nx, ny)])
                     : Boolean(wet[i]);
+
+                if (!home) {
+                    c.roaded = false;
+                    c.rotation = 0;
+                    continue;
+                }
+
+                // One orthogonal neighbour check — no pathfinding, no route to
+                // the centre. Touching a road is the whole requirement.
+                const roads = this.autotileMask(x, y, (n) => n.type === 'road');
+                c.roaded = roads !== 0;
+                // Door faces the first road side in SIDES order (south, east,
+                // north, west), so a corner house picks deterministically and
+                // stops rotating every time a neighbour changes.
+                c.rotation = roads === 0 ? 0 : 90 * Math.log2(roads & -roads);
             }
         }
     }
@@ -157,7 +272,18 @@ export class Grid {
             for (let x = 0; x < this.w; x++) {
                 const c = this.at(x, y);
                 if (c.type === 'residential') {
-                    out.push({ x, y, watered: c.watered, decay: c.decay, ruined: c.decay >= ruinedAt });
+                    out.push({
+                        x,
+                        y,
+                        watered: c.watered,
+                        roaded: c.roaded,
+                        // A house is only functionally connected when it has
+                        // both. Everything that pays or grows keys off this.
+                        served: c.watered && c.roaded,
+                        households: this.sizeOf(c).households,
+                        decay: c.decay,
+                        ruined: c.decay >= ruinedAt,
+                    });
                 }
             }
         }
@@ -176,8 +302,8 @@ export class Grid {
             if (c.type === EMPTY) continue;
             if (c.type === 'residential' && c.decay >= ruinedAt) continue;
 
-            const p = c.building ? this.byBuilding[c.building] : this.byTile[c.type];
-            if (p) total += p.upkeep ?? 0;
+            const p = this.placeableAt(c);
+            if (p) total += Math.round((p.upkeep ?? 0) * this.sizeOf(c).upkeep);
         }
         return total;
     }
@@ -194,8 +320,12 @@ export class Grid {
                     y,
                     type: c.type,
                     connected_to_water: c.watered,
+                    connected_to_road: c.roaded,
                     building: c.building,
                     decay: c.decay,
+                    // Rotation is not sent: it is a pure function of the road
+                    // neighbours, so it comes back for free on load.
+                    size: c.size,
                 });
             }
         }

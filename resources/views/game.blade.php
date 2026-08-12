@@ -99,6 +99,21 @@
                 </button>
             @endforeach
 
+            {{-- Shown only while a placeable with size variants is selected;
+                 main.js fills in each tier's price and greys the locked ones. --}}
+            <div class="hidden border-t border-hairline px-3.5 py-2.5" data-hud="sizes">
+                <div class="label-mono mb-2">Size</div>
+                <div class="flex gap-1.5">
+                    @foreach (config('sultanate.sizes') as $id => $s)
+                        <button data-size="{{ $id }}"
+                                class="flex-1 border border-edge px-1.5 py-1 text-center text-dim hover:border-gold">
+                            <span class="block text-[11px] leading-tight">{{ $s['label'] }}</span>
+                            <span class="block font-mono text-[10px] leading-tight" data-part="price"></span>
+                        </button>
+                    @endforeach
+                </div>
+            </div>
+
             <div class="border-t border-hairline px-3.5 py-2.5 text-[11px] leading-snug text-muted" data-hud="hint">
                 Pick a structure to preview it on the map.
             </div>

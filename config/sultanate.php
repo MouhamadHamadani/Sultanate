@@ -21,6 +21,7 @@ return [
      *   radius   - coverage radius in cells, null for non-service placeables
      *   role     - what the tick does with it: water | tax | order | null
      *   upkeep   - charged every tick for as long as it stands
+     *   sizes    - true when the small/medium/large variants below apply
      *
      * ── how these numbers were chosen ────────────────────────────────────
      *
@@ -60,8 +61,9 @@ return [
             'role' => null,
             'cost' => 60,
             'upkeep' => 2,
+            'sizes' => true,
             'glyph' => '⌂',
-            'desc' => 'Twelve residents when fed',
+            'desc' => 'Needs water and a road',
         ],
         'channel' => [
             'label' => 'Water channel',
@@ -93,6 +95,7 @@ return [
             'role' => 'tax',
             'cost' => 220,
             'upkeep' => 5,
+            'sizes' => true,
             'glyph' => '▤',
             'desc' => 'Taxes nearby footfall',
         ],
@@ -104,6 +107,7 @@ return [
             'role' => 'order',
             'cost' => 480,
             'upkeep' => 24,
+            'sizes' => true,
             'glyph' => '▲',
             'desc' => 'Order across eight cells',
         ],
@@ -117,6 +121,7 @@ return [
             'role' => 'order',
             'cost' => 300,
             'upkeep' => 16,
+            'sizes' => true,
             'glyph' => '☾',
             'desc' => 'Health across six cells',
         ],
@@ -128,8 +133,62 @@ return [
             'role' => 'order',
             'cost' => 850,
             'upkeep' => 38,
+            'sizes' => true,
             'glyph' => '☪',
             'desc' => 'Order across eleven cells',
+        ],
+        'garden' => [
+            'label' => 'Palm garden',
+            'tile' => 'service',
+            'building' => 'garden',
+            // Cheap to build, cheap to run, and reaches almost nothing. Priced
+            // so carpeting the map in gardens costs more upkeep AND more land
+            // than four hakims covering the same ground — a garden is for the
+            // corner a real order building cannot justify, not a substitute.
+            'radius' => 2,
+            'role' => 'order',
+            'cost' => 45,
+            'upkeep' => 2,
+            'glyph' => '❈',
+            'desc' => 'Shade, and a little calm',
+        ],
+    ],
+
+    /*
+     * Size variants. The footprint stays 1x1 — size scales what a structure is
+     * worth, not the ground it takes.
+     *
+     *   households - scales both residents held and tax paid, so a small house
+     *                is not simply a cheaper way to buy the same flat tax
+     *   radius     - scales a service building's reach instead
+     *   min_pop    - population needed before the tier unlocks
+     *   scale/lift - rendering only: footprint and height multipliers
+     *
+     * Deliberately near-neutral on money per head — large costs 1.9x for 1.75x
+     * the households — because the thing large actually buys is land, and land
+     * next to a channel is the scarce resource in this game.
+     */
+    'sizes' => [
+        'small' => [
+            'label' => 'Small',
+            'households' => 0.5, 'cost' => 0.55, 'upkeep' => 0.5, 'radius' => 0.7,
+            'min_pop' => 0,
+            'scale' => 0.72, 'lift' => 0.8,
+        ],
+        'medium' => [
+            'label' => 'Medium',
+            'households' => 1.0, 'cost' => 1.0, 'upkeep' => 1.0, 'radius' => 1.0,
+            'min_pop' => 0,
+            'scale' => 0.88, 'lift' => 1.0,
+        ],
+        'large' => [
+            'label' => 'Large',
+            'households' => 1.75, 'cost' => 1.9, 'upkeep' => 1.9, 'radius' => 1.35,
+            // A souk only becomes a covered market once there is a town to
+            // serve. Client-side gate: this is a single-player economy the
+            // player already owns outright, so it is an affordance, not a lock.
+            'min_pop' => 600,
+            'scale' => 1.0, 'lift' => 1.2,
         ],
     ],
 

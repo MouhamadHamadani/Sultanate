@@ -11,11 +11,17 @@ import { tick, diagnose, advanceDecay } from '../../resources/js/game/tick.js';
 // Trimmed mirror of config/sultanate.php.
 const P = {
     road: { tile: 'road', building: null, radius: null, role: null, cost: 10, upkeep: 0 },
-    housing: { tile: 'residential', building: null, radius: null, role: null, cost: 60, upkeep: 2 },
+    housing: { tile: 'residential', building: null, radius: null, role: null, cost: 60, upkeep: 2, sizes: true },
     channel: { tile: 'water', building: null, radius: null, role: null, cost: 25, upkeep: 1 },
     well: { tile: 'service', building: 'well', radius: 9, role: 'water', cost: 350, upkeep: 10 },
-    souk: { tile: 'service', building: 'souk', radius: 4, role: 'tax', cost: 220, upkeep: 5 },
-    watchtower: { tile: 'service', building: 'watchtower', radius: 8, role: 'order', cost: 480, upkeep: 24 },
+    souk: { tile: 'service', building: 'souk', radius: 4, role: 'tax', cost: 220, upkeep: 5, sizes: true },
+    watchtower: { tile: 'service', building: 'watchtower', radius: 8, role: 'order', cost: 480, upkeep: 24, sizes: true },
+};
+
+const SIZES = {
+    small: { households: 0.5, cost: 0.55, upkeep: 0.5, radius: 0.7, min_pop: 0 },
+    medium: { households: 1, cost: 1, upkeep: 1, radius: 1, min_pop: 0 },
+    large: { households: 1.75, cost: 1.9, upkeep: 1.9, radius: 1.35, min_pop: 600 },
 };
 
 const K = {
@@ -30,7 +36,13 @@ const K = {
     ruined_at: 240,
 };
 
-const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P });
+const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P, sizes: SIZES });
+
+/** A house that is fed AND on a road, which is what the tick actually pays. */
+const served = (g, x, y, size = 'medium') => {
+    g.place(x, y, 'housing', size);
+    g.place(x + 1, y, 'road');
+};
 
 /* ── water routes along channels, and only along channels ─────────────── */
 {
@@ -72,8 +84,35 @@ const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P });
     assert.equal(g.at(4, 0).watered, false, 'beyond radius the channel runs dry');
 }
 
-/* ── tick: a fed, covered, souk-adjacent home earns tax and grows ─────── */
+/* ── tick: a fed, roaded, souk-adjacent home earns tax and grows ──────── */
 {
+    const g = build();
+    g.place(0, 0, 'well');
+    g.place(1, 0, 'channel');
+    g.place(1, 1, 'housing');
+    g.place(2, 1, 'road');
+    g.place(2, 2, 'souk');
+    g.place(3, 3, 'watchtower');
+
+    const out = tick(g, { treasury: 1000, population: 0, order_level: 100, tick_count: 7 }, K);
+
+    assert.equal(g.at(1, 1).watered, true);
+    assert.equal(g.at(1, 1).roaded, true);
+    assert.equal(out.income, 10, 'one served home inside a souk radius yields one unit of tax');
+    // Everything standing bills: well 10 + channel 1 + house 2 + road 0 + souk 5 + tower 24.
+    assert.equal(out.upkeep, 42, 'upkeep covers tiles as well as buildings');
+    assert.equal(out.treasury, 1000 + 10 - 42);
+    assert.equal(out.order_level, 100, 'the only home sits inside the tower radius');
+    assert.equal(out.population, 1, '+1 per served home per tick');
+    assert.equal(out.capacity, 12);
+    assert.equal(out.water_pct, 100);
+    assert.equal(out.tick_count, 8);
+}
+
+/* ── a house with water but no road earns nothing and grows nothing ───── */
+{
+    // No pathfinding, no route to the centre: one road on one of the four
+    // sides is the entire requirement, and without it the house is inert.
     const g = build();
     g.place(0, 0, 'well');
     g.place(1, 0, 'channel');
@@ -81,18 +120,150 @@ const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P });
     g.place(2, 2, 'souk');
     g.place(3, 3, 'watchtower');
 
-    const out = tick(g, { treasury: 1000, population: 0, order_level: 100, tick_count: 7 }, K);
+    const dry = tick(g, { treasury: 0, population: 5, order_level: 100, tick_count: 0 }, K);
 
-    assert.equal(g.at(1, 1).watered, true);
-    assert.equal(out.income, 10, 'one fed home inside a souk radius yields one unit of tax');
-    // Everything standing bills: well 10 + channel 1 + house 2 + souk 5 + tower 24.
-    assert.equal(out.upkeep, 42, 'upkeep covers tiles as well as buildings');
-    assert.equal(out.treasury, 1000 + 10 - 42);
-    assert.equal(out.order_level, 100, 'the only home sits inside the tower radius');
-    assert.equal(out.population, 1, '+1 per fed home per tick');
-    assert.equal(out.capacity, 12);
-    assert.equal(out.water_pct, 100);
-    assert.equal(out.tick_count, 8);
+    assert.equal(g.at(1, 1).watered, true, 'the channel still reaches it');
+    assert.equal(g.at(1, 1).roaded, false);
+    assert.equal(dry.income, 0, 'nothing reaches it to collect tax');
+    assert.equal(dry.capacity, 0, 'and nobody moves in');
+    assert.equal(dry.stranded, 1);
+    assert.equal(dry.population, 4, 'a house the carts cannot reach bleeds like an unfed one');
+
+    // Water alone is still water: the house does not rot for want of a road.
+    for (let i = 0; i < 40; i++) advanceDecay(g, K);
+    assert.equal(g.at(1, 1).decay, 0, 'thirst rots a house, isolation does not');
+
+    // One road tile is the whole fix.
+    g.place(1, 2, 'road');
+    const fixed = tick(g, { treasury: 0, population: 5, order_level: 100, tick_count: 0 }, K);
+    assert.equal(fixed.income, 10);
+    assert.equal(fixed.capacity, 12);
+    assert.equal(fixed.stranded, 0);
+    assert.equal(fixed.population, 6, 'and the same house starts filling');
+}
+
+/* ── the door turns to face the road, deterministically ───────────────── */
+{
+    const g = build();
+    g.place(5, 5, 'housing');
+    assert.equal(g.at(5, 5).rotation, 0, 'a house with no road faces south by default');
+
+    // 0 south, 90 east, 180 north, 270 west — and south wins ties, so a house
+    // on a corner does not spin every time a neighbour changes.
+    g.place(5, 4, 'road');                       // north
+    assert.equal(g.at(5, 5).rotation, 180);
+
+    g.place(6, 5, 'road');                       // east as well — east outranks north
+    assert.equal(g.at(5, 5).rotation, 90);
+
+    g.place(5, 6, 'road');                       // south as well — south outranks all
+    assert.equal(g.at(5, 5).rotation, 0);
+
+    g.clear(5, 6);
+    assert.equal(g.at(5, 5).rotation, 90, 'losing the south road falls back to east');
+
+    // A road on the diagonal is not a road on a side.
+    const corner = build();
+    corner.place(2, 2, 'housing');
+    corner.place(3, 3, 'road');
+    assert.equal(corner.at(2, 2).roaded, false, 'diagonals do not count, for roads either');
+    assert.equal(corner.at(2, 2).rotation, 0);
+}
+
+/* ── autotiling is a neighbour lookup, and it is not water-specific ───── */
+{
+    const g = build();
+    for (const [x, y] of [[4, 4], [5, 4], [6, 4], [5, 3], [5, 5]]) g.place(x, y, 'channel');
+
+    const water = (n) => n.type === 'water';
+
+    // Bit order is south 1, east 2, north 4, west 8.
+    assert.equal(g.autotileMask(5, 4, water), 0b1111, 'a cross connects on all four sides');
+    assert.equal(g.autotileMask(4, 4, water), 0b0010, 'the west end connects east only');
+    assert.equal(g.autotileMask(6, 4, water), 0b1000, 'the east end connects west only');
+    assert.equal(g.autotileMask(5, 3, water), 0b0001, 'the north end connects south only');
+
+    g.place(7, 7, 'channel');
+    assert.equal(g.autotileMask(7, 7, water), 0, 'an isolated tile connects to nothing');
+
+    // Corners and tees fall out of the same mask, with no variant table.
+    const bend = build();
+    bend.place(1, 1, 'channel');
+    bend.place(1, 2, 'channel');
+    bend.place(2, 2, 'channel');
+    assert.equal(bend.autotileMask(1, 2, water), 0b0110, 'a corner is north + east');
+
+    // The same call answers for roads, which is the point of taking a predicate.
+    const streets = build();
+    streets.place(3, 3, 'road');
+    streets.place(3, 4, 'road');
+    assert.equal(streets.autotileMask(3, 3, (n) => n.type === 'road'), 0b0001);
+    assert.equal(streets.autotileMask(3, 3, water), 0, 'and it does not confuse the two');
+}
+
+/* ── the water preview shows the reach without committing to it ───────── */
+{
+    const g = build();
+    g.place(0, 0, 'well');
+    g.place(1, 0, 'channel');
+    g.place(2, 0, 'channel');
+
+    const before = g.wet.slice();
+    const after = g.previewWater(3, 0, 'channel');
+
+    assert.equal(after[g.idx(3, 0)], 1, 'the previewed tile would be wet');
+    assert.equal(g.at(3, 0).type, 'empty', 'but nothing was actually placed');
+    assert.deepEqual(g.wet, before, 'and the live water map is untouched');
+
+    // A channel that connects to nothing floods nothing — which is exactly the
+    // mistake the preview exists to show before the money is spent.
+    const orphan = g.previewWater(8, 8, 'channel');
+    assert.equal(orphan[g.idx(8, 8)], 0, 'an unconnected channel stays dry');
+
+    // Diagonals do not connect, and the preview must say so rather than the
+    // player finding out after paying.
+    const diag = g.previewWater(3, 1, 'channel');
+    assert.equal(diag[g.idx(3, 1)], 0, 'a channel diagonal to the run is not reached');
+
+    assert.equal(g.previewWater(0, 0, 'channel'), null, 'an occupied cell previews nothing');
+}
+
+/* ── size scales the whole bill, not just the payout ──────────────────── */
+{
+    const g = build();
+    g.place(0, 0, 'well');
+    g.place(1, 0, 'channel');
+    g.place(2, 0, 'channel');
+    g.place(1, 1, 'housing', 'large');
+    g.place(2, 1, 'housing', 'small');
+    g.place(1, 2, 'road');
+    g.place(2, 2, 'road');
+    g.place(3, 1, 'souk');
+
+    const out = tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K);
+
+    assert.equal(out.capacity, 21 + 6, 'a large house holds 1.75x and a small one half');
+    assert.equal(out.income, 18 + 5, 'and pays tax in the same proportion');
+    // well 10 + 2 channels 2 + large house 4 + small house 1 + souk 5.
+    assert.equal(out.upkeep, 22, 'upkeep scales with the tier too');
+    assert.equal(out.population, 2, 'growth is still one household a day per house');
+
+    // Cost is catalog x tier, rounded once.
+    assert.equal(g.costOf('housing', 'small'), 33);
+    assert.equal(g.costOf('housing', 'medium'), 60);
+    assert.equal(g.costOf('housing', 'large'), 114);
+    assert.equal(g.costOf('channel', 'large'), 25, 'a placeable with no tiers ignores the size');
+
+    // Reach scales for service buildings instead of households.
+    const wide = build();
+    wide.place(4, 4, 'watchtower', 'large');
+    assert.equal(wide.sources('order')[0].radius, 11, '8 x 1.35, rounded');
+
+    // A tier cannot be smuggled onto something that has no tiers.
+    const forged = build();
+    forged.place(6, 6, 'well', 'large');
+    assert.equal(forged.at(6, 6).size, 'medium');
+    assert.equal(forged.sources('water')[0].radius, 9);
 }
 
 /* ── tick: an uncovered home drags order down and bleeds people ───────── */
@@ -115,15 +286,24 @@ const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P });
 {
     const g = build();
     g.place(4, 4, 'well');
-    g.place(4, 5, 'housing');
+    g.place(4, 5, 'housing', 'large');
+    g.place(5, 5, 'road');
 
     const rows = g.serialize();
-    assert.equal(rows.length, 2, 'only non-empty tiles are sent');
+    assert.equal(rows.length, 3, 'only non-empty tiles are sent');
     assert.deepEqual(
         rows.find((r) => r.x === 4 && r.y === 4),
-        { x: 4, y: 4, type: 'service', connected_to_water: true, building: 'well', decay: 0 },
+        {
+            x: 4, y: 4, type: 'service', connected_to_water: true, connected_to_road: false,
+            building: 'well', decay: 0, size: 'medium',
+        },
     );
-    assert.equal(rows.find((r) => r.y === 5).building, null, 'housing carries no building row');
+
+    const home = rows.find((r) => r.x === 4 && r.y === 5);
+    assert.equal(home.building, null, 'housing carries no building row');
+    assert.equal(home.connected_to_road, true);
+    assert.equal(home.size, 'large');
+    assert.ok(!('rotation' in home), 'rotation is derived on load, not sent');
 }
 
 /* ── diagnose: names the quarter that is actually failing ─────────────── */
@@ -133,8 +313,9 @@ const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P });
     ok.place(0, 0, 'well');
     ok.place(1, 0, 'channel');
     ok.place(1, 1, 'housing');
+    ok.place(2, 1, 'road');
     ok.place(2, 2, 'watchtower');
-    assert.equal(diagnose(ok, K), null, 'a fed, patrolled town has nothing to report');
+    assert.equal(diagnose(ok, K), null, 'a fed, roaded, patrolled town has nothing to report');
 
     // 12x12 grid: north-east is x>=6, y<6.
     const g = build();
@@ -170,12 +351,32 @@ const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P });
     g.place(8, 1, 'well');
     g.place(8, 2, 'channel');
     g.place(8, 3, 'housing');
+    g.place(9, 3, 'road');
 
     const worst = diagnose(g, K);
     assert.equal(worst.quarter, 'north-east');
     assert.equal(worst.dry, 0, 'the house is fed');
+    assert.equal(worst.stranded, 0, 'and it is on a road');
     assert.equal(worst.unpatrolled, 1);
     assert.match(worst.message, /outside every patrol/);
+}
+
+/* ── a fed quarter with no roads is named as such ─────────────────────── */
+{
+    // The failure a player is least likely to guess at: everything looks
+    // watered and nothing is dying, but the quarter earns nothing.
+    const g = build();
+    g.place(8, 1, 'well');
+    g.place(8, 2, 'channel');
+    g.place(8, 3, 'housing');
+    g.place(7, 2, 'housing');
+    g.place(9, 2, 'watchtower');
+
+    const worst = diagnose(g, K);
+    assert.equal(worst.quarter, 'north-east');
+    assert.equal(worst.dry, 0);
+    assert.equal(worst.stranded, 2);
+    assert.match(worst.message, /no road on any side/);
 }
 
 /* ── decay: a dry house rots, a fed one mends ─────────────────────────── */
@@ -268,7 +469,8 @@ const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P });
     const g = build();
     g.place(0, 0, 'well');
     g.place(1, 0, 'channel');
-    g.place(1, 1, 'housing');    // fed, will survive
+    g.place(1, 1, 'housing');    // fed and roaded, will survive
+    g.place(2, 1, 'road');
     g.place(2, 2, 'souk');
     g.place(3, 3, 'watchtower');
     g.place(11, 11, 'housing');  // dry, far outside every radius
@@ -302,6 +504,7 @@ const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P });
     g.place(0, 0, 'well');
     for (let x = 1; x <= 6; x++) g.place(x, 0, 'channel');
     for (let x = 1; x <= 6; x++) g.place(x, 1, 'housing');
+    for (let x = 1; x <= 6; x++) g.place(x, 2, 'road');   // the street they front onto
     g.place(0, 2, 'watchtower');
 
     let s = { treasury: 0, population: 0, order_level: 100, tick_count: 0 };
