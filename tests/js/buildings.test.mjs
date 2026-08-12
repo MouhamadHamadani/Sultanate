@@ -38,16 +38,50 @@ const finite = (n) => Number.isFinite(n);
 {
     // A structure wider than one cell would visibly overlap its neighbour,
     // since placement is strictly snap-to-grid one cell at a time.
-    for (const kind of KINDS) {
-        for (const p of describe(kind, { x: 1, y: 1 })) {
-            const halfX = p.t === 'box' ? p.w / 2 : p.r;
-            const halfZ = p.t === 'box' ? p.d / 2 : p.r;
-            assert.ok(
-                Math.abs(p.x) + halfX <= 0.5001 && Math.abs(p.z) + halfZ <= 0.5001,
-                `${kind}: primitive escapes the cell (x=${p.x} z=${p.z})`,
-            );
+    const variants = KINDS.flatMap((kind) => [
+        [kind, { x: 1, y: 1 }],
+        [kind, { x: 1, y: 1, watered: false }],
+        [`${kind} (ruined)`, { x: 1, y: 1, ruined: true }],
+    ]);
+
+    for (const [name, opts] of variants) {
+        const kind = name.split(' ')[0];
+        // Sweep several cells: the rubble scatter is seeded per cell, so one
+        // sample would not exercise the extremes of the random offsets.
+        for (let x = 0; x < 24; x++) {
+            for (const p of describe(kind, { ...opts, x })) {
+                const halfX = p.t === 'box' ? p.w / 2 : p.r;
+                const halfZ = p.t === 'box' ? p.d / 2 : p.r;
+                assert.ok(
+                    Math.abs(p.x) + halfX <= 0.5001 && Math.abs(p.z) + halfZ <= 0.5001,
+                    `${name}: primitive escapes the cell (x=${p.x} z=${p.z})`,
+                );
+            }
         }
     }
+}
+
+/* ── a ruin reads as gone, not as a house ─────────────────────────────── */
+{
+    const standing = describe('housing', { x: 4, y: 4, watered: true });
+    const rubble = describe('housing', { x: 4, y: 4, ruined: true });
+
+    assert.notDeepEqual(rubble, standing, 'a ruin must not draw as a house');
+    assert.ok(rubble.length >= 7, 'three wall stubs plus scattered rubble');
+
+    const tallest = rubble.reduce((m, p) => Math.max(m, p.y + (p.t === 'dome' ? p.r : p.h)), 0);
+    assert.ok(tallest < 1.1, `nothing stands tall on a ruin, saw ${tallest}`);
+    assert.ok(
+        rubble.every((p) => p.t === 'box'),
+        'no domes, cylinders or roof pots survive a collapse',
+    );
+    assert.ok(
+        rubble.some((p) => p.color === PALETTE.rubble),
+        'the scatter uses the rubble colour',
+    );
+
+    // Ruins are seeded per cell too, so they must be stable across rebuilds.
+    assert.deepEqual(rubble, describe('housing', { x: 4, y: 4, ruined: true }));
 }
 
 /* ── shapes are stable across rebuilds, and vary between cells ────────── */

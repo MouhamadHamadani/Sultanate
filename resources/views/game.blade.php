@@ -104,14 +104,37 @@
             </div>
         </div>
 
-        {{-- ── inspector ──────────────────────────────────────────────── --}}
-        <div class="absolute right-3.5 top-[70px] w-72 border border-edge bg-panel/95 backdrop-blur" data-hud="inspector">
-            <div class="p-4">
-                <div class="label-mono mb-2">Nothing selected</div>
-                <p class="text-xs leading-relaxed text-muted">
-                    Click any tile to read its water, order and tax figures.
-                    Coverage radius is drawn on the ground.
+        {{-- ── inspector, with the decline alert pinned below it ──────── --}}
+        <div class="pointer-events-none absolute right-3.5 top-[70px] bottom-12 flex w-72 flex-col gap-3">
+            <div class="pointer-events-auto border border-edge bg-panel/95 backdrop-blur" data-hud="inspector">
+                <div class="p-4">
+                    <div class="label-mono mb-2">Nothing selected</div>
+                    <p class="text-xs leading-relaxed text-muted">
+                        Click any tile to read its water, order and tax figures.
+                        Coverage radius is drawn on the ground. Shift-click to demolish.
+                    </p>
+                </div>
+            </div>
+
+            {{-- Filled by main.js from diagnose(); hidden while the town is well. --}}
+            <div class="pointer-events-auto mt-auto hidden border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-[#1a0f0a]/95 backdrop-blur"
+                 data-hud="alert"></div>
+        </div>
+
+        {{-- ── another session took this town over ────────────────────── --}}
+        <div class="absolute inset-0 z-10 hidden items-center justify-center bg-ink/80 backdrop-blur-sm"
+             data-hud="takeover">
+            <div class="max-w-md border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-panel p-6">
+                <div class="label-mono mb-3 text-rust">Saving stopped</div>
+                <p class="mb-5 text-sm leading-relaxed text-parchment" data-part="message"></p>
+                <p class="mb-5 text-xs leading-relaxed text-muted">
+                    Nothing has been lost in the other session. This one has been paused so it
+                    cannot write over it.
                 </p>
+                <button onclick="location.reload()"
+                        class="bg-gold px-5 py-2.5 text-sm font-semibold text-ink hover:bg-gold-bright">
+                    Reload the town
+                </button>
             </div>
         </div>
 

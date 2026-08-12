@@ -35,8 +35,16 @@ function kindOf(cell) {
 }
 
 export class Scene {
-    constructor(mount, grid) {
+    /**
+     * @param {HTMLElement} mount
+     * @param {import('./grid.js').Grid} grid
+     * @param {{hero?: boolean}} opts  hero = decorative backdrop for the
+     *        landing and sign-in screens: slow auto-orbit, nothing clickable.
+     */
+    constructor(mount, grid, { hero = false, ruinedAt = Infinity } = {}) {
         this.grid = grid;
+        this.hero = hero;
+        this.ruinedAt = ruinedAt;
         this.onPick = () => {};
 
         // Transparent clear: the sky is a CSS gradient on #stage, which is a
@@ -52,7 +60,11 @@ export class Scene {
         this.scene.fog = new THREE.Fog(0xd9cfb4, 45, 110);
 
         this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 250);
-        this.camera.position.set(grid.w * 0.75, grid.w * 0.62, grid.h * 1.05);
+        this.camera.position.set(
+            grid.w * 0.75,
+            hero ? grid.w * 0.34 : grid.w * 0.62,   // hero sits low, near the horizon
+            grid.h * 1.05,
+        );
 
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
         this.controls.target.set(grid.w / 2, 0, grid.h / 2);
@@ -60,6 +72,17 @@ export class Scene {
         this.controls.maxPolarAngle = Math.PI / 2.2;
         this.controls.minDistance = 6;
         this.controls.maxDistance = 80;
+
+        if (hero) {
+            // OrbitControls already knows how to orbit on its own — no bespoke
+            // yaw loop needed. Each input is disabled by its own flag rather
+            // than via `enabled`, whose effect on autoRotate varies by version.
+            this.controls.autoRotate = true;
+            this.controls.autoRotateSpeed = 0.35;
+            this.controls.enableZoom = false;
+            this.controls.enablePan = false;
+            this.controls.enableRotate = false;
+        }
 
         this.scene.add(new THREE.HemisphereLight(0xcfe2ef, 0xb2a07c, 1.5));
 
@@ -85,11 +108,16 @@ export class Scene {
         this.scene.add(ground);
         this.ground = ground;
 
-        const helper = new THREE.GridHelper(Math.max(grid.w, grid.h), Math.max(grid.w, grid.h), 0xb9a684, 0xc4ad82);
-        helper.position.set(grid.w / 2, 0.012, grid.h / 2);
-        helper.material.opacity = 0.25;
-        helper.material.transparent = true;
-        this.scene.add(helper);
+        // The build grid is a tool, not scenery — the hero screens omit it.
+        if (!hero) {
+            const helper = new THREE.GridHelper(
+                Math.max(grid.w, grid.h), Math.max(grid.w, grid.h), 0xb9a684, 0xc4ad82,
+            );
+            helper.position.set(grid.w / 2, 0.012, grid.h / 2);
+            helper.material.opacity = 0.25;
+            helper.material.transparent = true;
+            this.scene.add(helper);
+        }
 
         this.structures = new THREE.Group();
         this.scene.add(this.structures);
@@ -138,7 +166,14 @@ export class Scene {
                 const kind = kindOf(cell);
                 if (!kind) continue;
 
-                for (const p of describe(kind, { x, y, watered: cell.watered })) {
+                const shape = describe(kind, {
+                    x,
+                    y,
+                    watered: cell.watered,
+                    ruined: cell.decay >= this.ruinedAt,
+                });
+
+                for (const p of shape) {
                     this.structures.add(this._mesh(p, x, y));
                 }
             }
@@ -196,6 +231,14 @@ export class Scene {
     }
 
     _bind(mount) {
+        this.mount = mount;
+        this._ro = new ResizeObserver(() => this.resize());
+        this._ro.observe(mount);
+
+        // A hero backdrop takes no input at all, so it wires up no pointer
+        // handlers — clicks fall through to the copy sitting on top of it.
+        if (this.hero) return;
+
         const el = this.renderer.domElement;
         let downAt = null;
 
@@ -220,10 +263,6 @@ export class Scene {
             this.hover = null;
             this.ghost.visible = false;
         });
-
-        this._ro = new ResizeObserver(() => this.resize());
-        this._ro.observe(mount);
-        this.mount = mount;
     }
 
     _updateHover() {

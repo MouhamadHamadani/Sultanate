@@ -17,14 +17,20 @@ export class Grid {
         // tool id. They happen to match today, so map explicitly rather than
         // rely on that holding.
         this.byBuilding = {};
+        this.byTile = {};
         for (const p of Object.values(placeables)) {
             if (p.building) this.byBuilding[p.building] = p;
+            // Roads, housing and channels carry no Building row, so their only
+            // route back to a placeable — and therefore to an upkeep cost — is
+            // the tile type they produce.
+            else this.byTile[p.tile] = p;
         }
 
         this.cells = Array.from({ length: w * h }, () => ({
             type: EMPTY,
             building: null,
             watered: false,
+            decay: 0,
         }));
 
         for (const t of tiles) {
@@ -32,6 +38,7 @@ export class Grid {
             if (!c) continue;
             c.type = t.type;
             c.building = t.building ?? null;
+            c.decay = t.decay ?? 0;
         }
 
         this.recomputeWater();
@@ -56,6 +63,7 @@ export class Grid {
 
         c.type = p.tile;
         c.building = p.building ?? null;
+        c.decay = 0;
         this.recomputeWater();
         return true;
     }
@@ -66,6 +74,7 @@ export class Grid {
 
         c.type = EMPTY;
         c.building = null;
+        c.decay = 0;
         this.recomputeWater();
         return true;
     }
@@ -139,21 +148,35 @@ export class Grid {
         return mask;
     }
 
-    homes() {
+    /**
+     * @param {number} ruinedAt decay value at which a dwelling counts collapsed
+     */
+    homes(ruinedAt = Infinity) {
         const out = [];
         for (let y = 0; y < this.h; y++) {
             for (let x = 0; x < this.w; x++) {
                 const c = this.at(x, y);
-                if (c.type === 'residential') out.push({ x, y, watered: c.watered });
+                if (c.type === 'residential') {
+                    out.push({ x, y, watered: c.watered, decay: c.decay, ruined: c.decay >= ruinedAt });
+                }
             }
         }
         return out;
     }
 
-    upkeep() {
+    /**
+     * Daily running cost of everything standing.
+     *
+     * @param {number} ruinedAt decay at which a dwelling counts collapsed —
+     *        nobody maintains rubble, so ruins cost nothing (and earn nothing).
+     */
+    upkeep(ruinedAt = Infinity) {
         let total = 0;
         for (const c of this.cells) {
-            const p = c.building && this.byBuilding[c.building];
+            if (c.type === EMPTY) continue;
+            if (c.type === 'residential' && c.decay >= ruinedAt) continue;
+
+            const p = c.building ? this.byBuilding[c.building] : this.byTile[c.type];
             if (p) total += p.upkeep ?? 0;
         }
         return total;
@@ -172,6 +195,7 @@ export class Grid {
                     type: c.type,
                     connected_to_water: c.watered,
                     building: c.building,
+                    decay: c.decay,
                 });
             }
         }

@@ -8,7 +8,12 @@ export default defineConfig({
         laravel({
             // app.* is the Livewire/Tailwind side. game/main.js is the render
             // loop and never touches Livewire.
-            input: ['resources/css/app.css', 'resources/js/app.js', 'resources/js/game/main.js'],
+            input: [
+                'resources/css/app.css',
+                'resources/js/app.js',
+                'resources/js/game/main.js',  // the game canvas
+                'resources/js/game/hero.js',  // landing / sign-in backdrop
+            ],
             refresh: true,
             fonts: [
                 bunny('Amiri', { weights: [400, 700], italics: true }),

@@ -48,6 +48,26 @@ class AuthTest extends TestCase
         $this->assertStringContainsString('wire:submit="register"', $html);
     }
 
+    public function test_the_hero_screens_carry_the_import_map_and_a_mount(): void
+    {
+        $html = $this->get(route('landing'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('id="hero"', $html);
+        $this->assertStringContainsString('"three": "https://unpkg.com/three@', $html);
+        // Phones get the CSS gradient instead of ~600 kB of renderer.
+        $this->assertStringContainsString('data-hero-min-width="768"', $html);
+    }
+
+    public function test_pages_without_a_hero_still_ship_no_mount(): void
+    {
+        // hero.js is on every page but must stay inert without a #hero element,
+        // so the dashboard never pulls the renderer down.
+        $html = $this->actingAs($this->user())->get(route('dashboard'))->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('id="hero"', $html);
+        $this->assertStringContainsString('hero', $html, 'the hero bundle is still loaded, just inert');
+    }
+
     /* ── register ────────────────────────────────────────────────────── */
 
     public function test_a_visitor_can_register_and_lands_on_the_dashboard(): void

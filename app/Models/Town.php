@@ -11,8 +11,25 @@ class Town extends Model
 {
     protected $fillable = [
         'user_id', 'name', 'era', 'grid_w', 'grid_h',
-        'treasury', 'population', 'order_level', 'tick_count', 'last_saved_at',
+        'treasury', 'population', 'peak_population', 'order_level', 'tick_count',
+        'last_saved_at', 'save_version',
     ];
+
+    /** Mirrors the column defaults so a freshly made town is never null here. */
+    protected $attributes = [
+        'save_version' => 0,
+        'peak_population' => 0,
+    ];
+
+    /**
+     * A town with nobody left in it has fallen. It keeps its record on the
+     * size board but drops off the survival board — otherwise the best way to
+     * top "longest surviving" would be to abandon a town and leave it running.
+     */
+    public function scopeStanding($query)
+    {
+        return $query->where('population', '>', 0);
+    }
 
     protected function casts(): array
     {

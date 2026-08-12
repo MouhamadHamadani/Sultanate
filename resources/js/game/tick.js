@@ -8,10 +8,59 @@
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
+/* Quarter order is NW, NE, SW, SE — y=0 is north, +x is east, matching the
+ * design's road map where the failing quarter sits top-right. */
+const QUARTERS = ['north-west', 'north-east', 'south-west', 'south-east'];
+
+/**
+ * Rot the dry houses and mend the wet ones. Mutates the grid, so it is kept
+ * apart from tick(): tick() is pure and gets called to refresh the HUD after
+ * every placement, and advancing decay there would age the town each time you
+ * laid a road.
+ *
+ * Rubble does not heal. Once a house is down the player has to clear the plot
+ * and pay to build again — which is what stops neglect from being free.
+ */
+export function advanceDecay(grid, K) {
+    let collapsed = 0;
+
+    for (let y = 0; y < grid.h; y++) {
+        for (let x = 0; x < grid.w; x++) {
+            const cell = grid.at(x, y);
+            if (cell.type !== 'residential' || cell.decay >= K.ruined_at) continue;
+
+            if (cell.watered) {
+                cell.decay = Math.max(0, cell.decay - K.repair_per_wet_tick);
+                continue;
+            }
+
+            cell.decay = Math.min(K.ruined_at, cell.decay + dryRate(x, y, K));
+            if (cell.decay >= K.ruined_at) collapsed++;
+        }
+    }
+
+    return { collapsed };
+}
+
+/**
+ * Per-house rot rate, 0.5x to 1.5x the base and stable for a given cell.
+ *
+ * Without the jitter every house in a quarter goes dry on the same tick and so
+ * collapses on the same tick — a whole district flattening in one frame. The
+ * design promises decline "one household at a time", and this is what buys it.
+ */
+function dryRate(x, y, K) {
+    const hash = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) >>> 0;
+    return Math.max(1, Math.round(K.decay_per_dry_tick * (0.5 + ((hash % 256) / 255))));
+}
+
 export function tick(grid, stats, K) {
     const taxable = grid.coverage('tax');
     const ordered = grid.coverage('order');
-    const homes = grid.homes();
+    const all = grid.homes(K.ruined_at);
+
+    // Rubble houses nobody, pays nothing, and cannot be blamed for disorder.
+    const homes = all.filter((h) => !h.ruined);
 
     let income = 0;
     let uncovered = 0;
@@ -19,29 +68,38 @@ export function tick(grid, stats, K) {
 
     for (const h of homes) {
         const i = grid.idx(h.x, h.y);
-        if (!ordered[i]) uncovered++;
         if (h.watered) fed++;
         // A fed home only pays tax when a souk is close enough to collect it.
         if (h.watered && taxable[i]) income += K.tax_per_watered_home;
+    }
+
+    // Blight counts against order whether the house is standing or fallen.
+    // Excluding ruins here would mean a collapse *raised* your order score,
+    // making neglect a strategy. Clearing the rubble is what fixes it.
+    for (const h of all) {
+        if (!ordered[grid.idx(h.x, h.y)]) uncovered++;
     }
 
     const orderLevel = clamp(100 - K.order_penalty_per_uncovered * uncovered, 0, 100);
 
     // A home grows when it is fed and the town is orderly enough; every other
     // home bleeds people at the same flat rate.
-    const growing = orderLevel > K.order_floor_for_growth
-        ? homes.filter((h) => h.watered).length
-        : 0;
-    const shrinking = homes.length - growing;
+    const growing = orderLevel > K.order_floor_for_growth ? fed : 0;
+
+    // Ruins bleed too — otherwise a town of pure rubble has nothing shrinking
+    // and its population freezes instead of emptying.
+    const shrinking = all.length - growing;
     const capacity = growing * K.residents_per_home;
 
-    const population = clamp(
-        stats.population + K.growth_per_tick * growing - K.decline_per_tick * shrinking,
-        0,
-        capacity,
-    );
+    // Growth stops at what the fed houses hold, but loss is never instant: the
+    // ceiling is not applied downward, so when capacity collapses the town
+    // empties at the decline rate, household by household, rather than
+    // evaporating in the tick the last well fails.
+    let population = stats.population + K.growth_per_tick * growing - K.decline_per_tick * shrinking;
+    if (population > stats.population) population = Math.min(population, capacity);
+    population = Math.max(0, population);
 
-    const upkeep = grid.upkeep();
+    const upkeep = grid.upkeep(K.ruined_at);
 
     return {
         // persisted
@@ -55,6 +113,54 @@ export function tick(grid, stats, K) {
         upkeep,
         capacity,
         uncovered,
-        water_pct: homes.length ? Math.round((100 * fed) / homes.length) : 100,
+        ruined: all.length - homes.length,
+        // Measured against every plot, ruins included — a collapsed house is
+        // not a served household, so a dead town must not read as 100% watered.
+        water_pct: all.length ? Math.round((100 * fed) / all.length) : 100,
     };
+}
+
+/**
+ * Find the quarter of town in the worst trouble, for the alert panel.
+ *
+ * Aggregate stats say the town is declining; they never say *where*. This
+ * answers that, which is the whole loop: read the warning, go look, dig.
+ *
+ * @returns {null|{quarter:string, homes:number, dry:number, unpatrolled:number, message:string}}
+ */
+export function diagnose(grid, K) {
+    const ordered = grid.coverage('order');
+    const halfW = grid.w / 2;
+    const halfH = grid.h / 2;
+
+    const tally = QUARTERS.map((quarter) => ({ quarter, homes: 0, dry: 0, unpatrolled: 0, ruined: 0 }));
+
+    for (const h of grid.homes(K.ruined_at)) {
+        const q = tally[(h.y < halfH ? 0 : 2) + (h.x < halfW ? 0 : 1)];
+        q.homes++;
+        if (h.ruined) q.ruined++;
+        else if (!h.watered) q.dry++;
+        if (!ordered[grid.idx(h.x, h.y)]) q.unpatrolled++;
+    }
+
+    // Houses already lost weigh heaviest, then thirst, then disorder.
+    const score = (q) => q.ruined * 3 + q.dry * 2 + q.unpatrolled;
+    const worst = tally.filter((q) => score(q) > 0).sort((a, b) => score(b) - score(a))[0];
+
+    if (!worst) return null;
+
+    const { dry, unpatrolled, ruined, homes } = worst;
+    let message;
+
+    if (ruined) {
+        message = `${ruined} of ${homes} houses have collapsed. Rubble does not mend — clear the plots and build again, once water reaches them.`;
+    } else if (dry && unpatrolled) {
+        message = `${dry} of ${homes} households sit beyond the channels, and no watchtower, mosque or hakim reaches them. It will not recover on its own.`;
+    } else if (dry) {
+        message = `${dry} of ${homes} households have no channel within reach. They are packing.`;
+    } else {
+        message = `${unpatrolled} of ${homes} households sit outside every patrol. Order is bleeding here first.`;
+    }
+
+    return { ...worst, message };
 }

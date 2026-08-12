@@ -6,7 +6,7 @@
  * DOM diffing and a continuous rAF loop cannot share a page.
  */
 import { Grid } from './grid.js';
-import { tick } from './tick.js';
+import { tick, diagnose, advanceDecay } from './tick.js';
 import { Scene } from './scene.js';
 import { createSaver } from './save.js';
 
@@ -34,6 +34,7 @@ const stats = {
 // Seed the HUD's derived figures without advancing anything — only the
 // water/capacity/income fields are read from this first call.
 let derived = tick(grid, stats, K);
+let deltas = { water: null, order: null, population: null };
 let tool = null;
 let speed = 1;
 let selected = null;
@@ -42,7 +43,7 @@ let selected = null;
 // remote desktops and machines with the GPU disabled hit this.
 let scene;
 try {
-    scene = new Scene(document.getElementById('stage'), grid);
+    scene = new Scene(document.getElementById('stage'), grid, { ruinedAt: K.ruined_at });
 } catch (e) {
     document.getElementById('stage').innerHTML =
         '<div class="flex h-full items-center justify-center p-8 text-center text-sm text-rust">'
@@ -53,12 +54,21 @@ try {
 
 const saver = createSaver({
     url: boot.saveUrl,
+    version: boot.town.save_version ?? 0,
     payload: () => ({ ...stats, tiles: grid.serialize() }),
     onStatus: ({ ok, at, error }) => {
         hud('save').textContent = ok
             ? `SAVED ${new Date(at).toLocaleTimeString()}`
             : `SAVE FAILED — ${error}`;
         hud('save').style.color = ok ? '' : 'var(--color-rust)';
+    },
+    onConflict: ({ message }) => {
+        // Stop the clock too. Letting the sim run on in a session that can no
+        // longer save just piles up progress that is guaranteed to be lost.
+        speed = 0;
+        hud('save').textContent = 'SAVING STOPPED';
+        hud('save').style.color = 'var(--color-rust)';
+        showTakeover(message);
     },
 });
 
@@ -88,16 +98,51 @@ function paint() {
     bar('treasury', (stats.treasury / 10000) * 100);
 
     hud('water').textContent = `${derived.water_pct}%`;
-    delta('water', null);
+    delta('water', deltas.water);
     bar('water', derived.water_pct);
 
     hud('order').textContent = stats.order_level;
-    delta('order', null);
+    delta('order', deltas.order);
     bar('order', stats.order_level);
 
     hud('population').textContent = stats.population.toLocaleString();
     bar('population', derived.capacity ? (stats.population / derived.capacity) * 100 : 0);
-    delta('population', null);
+    delta('population', deltas.population);
+}
+
+/**
+ * Another tab has taken this town over. Say so plainly and offer the only
+ * useful action — reloading — rather than leaving the player building into a
+ * session whose work can never be written.
+ */
+function showTakeover(message) {
+    const box = hud('takeover');
+    box.querySelector('[data-part="message"]').textContent = message;
+    // `hidden` off, `flex` on — the panel centres its card with flexbox, so
+    // simply dropping `hidden` would leave it display:block and off-centre.
+    box.classList.remove('hidden');
+    box.classList.add('flex');
+}
+
+/** The design's decline card: names the quarter that is failing, or hides. */
+function paintAlert() {
+    const box = hud('alert');
+    const worst = diagnose(grid, K);
+
+    if (!worst) {
+        box.classList.add('hidden');
+        return;
+    }
+
+    box.classList.remove('hidden');
+    box.innerHTML = `
+        <div class="px-4 py-3">
+            <div class="mb-1.5 flex items-center gap-2">
+                <span class="size-1.5 animate-decline bg-rust"></span>
+                <span class="font-mono text-[9px] tracking-[.15em] text-rust uppercase">${worst.quarter} quarter</span>
+            </div>
+            <p class="text-xs leading-relaxed text-[#d3b9a8]">${worst.message}</p>
+        </div>`;
 }
 
 function paintInspector() {
@@ -115,24 +160,35 @@ function paintInspector() {
     const [x, y] = selected;
     const cell = grid.at(x, y);
     const p = cell.building ? grid.byBuilding[cell.building] : null;
-    const label = p ? p.label : cell.type;
+
+    const home = cell.type === 'residential';
+    const ruined = home && cell.decay >= K.ruined_at;
+    const label = ruined ? 'Abandoned house' : (p ? p.label : cell.type);
+
+    // Name the state rather than print a raw number — "Cracking" tells you to
+    // act, "62" does not.
+    const condition = !home ? '—'
+        : ruined ? 'Collapsed'
+            : cell.decay === 0 ? 'Sound'
+                : cell.decay < K.ruined_at / 2 ? 'Cracking'
+                    : 'Failing';
 
     const rows = [
         ['Cell', `${x}, ${y}`],
-        ['Type', cell.type],
-        ['Water', cell.type === 'residential' ? (cell.watered ? 'Connected' : 'Not connected') : '—'],
-        ['Coverage', p?.radius ? `${p.radius} cells` : '—'],
+        ['Type', ruined ? 'ruin' : cell.type],
+        ['Water', home ? (cell.watered ? 'Connected' : 'Not connected') : '—'],
+        [home ? 'Condition' : 'Coverage', home ? condition : (p?.radius ? `${p.radius} cells` : '—')],
     ];
 
     box.innerHTML = `
         <div class="border-b border-hairline px-4 py-3">
-            <div class="label-mono mb-1">${cell.type}</div>
+            <div class="label-mono mb-1">${ruined ? 'ruin' : cell.type}</div>
             <div class="font-display text-xl text-parchment">${label}</div>
         </div>
         <div class="grid grid-cols-2 gap-px bg-hairline">
             ${rows.map(([k, v]) => `<div class="bg-panel px-3.5 py-2.5">
                 <div class="label-mono mb-1">${k}</div>
-                <div class="text-[13px] ${/not connected/i.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
+                <div class="text-[13px] ${/not connected|collapsed|failing/i.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
             </div>`).join('')}
         </div>
         <button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
@@ -164,6 +220,20 @@ function selectTool(id) {
     status(tool ? `placing ${tool}` : 'ready');
 }
 
+/**
+ * Recompute the derived figures after the grid changes, without advancing a
+ * day. Order is a pure function of coverage, so a watchtower has to register
+ * the instant it lands — waiting for the next tick reads as a broken button.
+ */
+function refreshAfterEdit() {
+    derived = tick(grid, stats, K);
+    stats.order_level = derived.order_level;
+    scene.rebuild();
+    saver.touch();
+    paint();
+    paintAlert();
+}
+
 function place(x, y) {
     const p = placeables[tool];
 
@@ -177,19 +247,15 @@ function place(x, y) {
     }
 
     stats.treasury -= p.cost;
-    scene.rebuild();
-    saver.touch();
-    paint();
+    refreshAfterEdit();
     status(`${p.label} placed at ${x}, ${y}`);
 }
 
 function demolish(x, y) {
     if (!grid.clear(x, y)) return;
     selected = null;
-    scene.rebuild();
-    saver.touch();
+    refreshAfterEdit();
     paintInspector();
-    paint();
     status(`cleared ${x}, ${y}`);
 }
 
@@ -238,13 +304,35 @@ function frame(now) {
         accumulator += dt * speed;
         while (accumulator >= MS_PER_TICK) {
             accumulator -= MS_PER_TICK;
+
+            const before = { water: derived.water_pct, order: stats.order_level, pop: stats.population };
+
+            // Houses rot before the day is counted, so a collapse shows up in
+            // the same tick that caused it.
+            const { collapsed } = advanceDecay(grid, K);
+
             derived = tick(grid, stats, K);
             stats.treasury = derived.treasury;
             stats.population = derived.population;
             stats.order_level = derived.order_level;
             stats.tick_count = derived.tick_count;
+
+            deltas = {
+                water: derived.water_pct - before.water,
+                order: stats.order_level - before.order,
+                population: stats.population - before.pop,
+            };
+
             saver.touch();
             paint();
+            paintAlert();
+
+            // Only redraw the town when a house actually falls — a full mesh
+            // rebuild every tick would be wasted work on a stable town.
+            if (collapsed) {
+                scene.rebuild();
+                status(`${collapsed} house${collapsed > 1 ? 's' : ''} collapsed`);
+            }
         }
     }
 
@@ -255,4 +343,5 @@ selectTool(null);
 hud('speeds').querySelector('[data-speed="1"]').click();
 paint();
 paintInspector();
+paintAlert();
 requestAnimationFrame(frame);

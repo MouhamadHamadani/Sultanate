@@ -6,6 +6,20 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ $title ?? 'Sultanate' }}</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+
+    {{-- An import map is only a mapping — it costs nothing on pages that never
+         import `three`, and hero.js only pulls the renderer in if #hero exists. --}}
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="application/json" id="hero-placeables">@json(config('sultanate.placeables'))</script>
+    @vite(['resources/js/game/hero.js'])
 </head>
 <body class="min-h-screen bg-ink font-sans text-parchment antialiased">
 

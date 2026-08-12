@@ -29,7 +29,7 @@ Route::middleware('auth')->group(function () {
         $tiles = $town->tiles()
             ->where('type', '!=', 'empty')
             ->with('building:id,tile_id,building_type')
-            ->get(['id', 'x', 'y', 'type', 'connected_to_water']);
+            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'decay']);
 
         return view('game', [
             'town' => $town,
@@ -37,7 +37,7 @@ Route::middleware('auth')->group(function () {
             'boot' => [
                 'town' => $town->only([
                     'id', 'name', 'grid_w', 'grid_h',
-                    'treasury', 'population', 'order_level', 'tick_count',
+                    'treasury', 'population', 'order_level', 'tick_count', 'save_version',
                 ]),
                 'tiles' => $tiles->map(fn (Tile $t) => [
                     'x' => $t->x,
@@ -45,6 +45,7 @@ Route::middleware('auth')->group(function () {
                     'type' => $t->type,
                     'connected_to_water' => $t->connected_to_water,
                     'building' => $t->building?->building_type,
+                    'decay' => $t->decay,
                 ]),
                 'placeables' => config('sultanate.placeables'),
                 'tick' => config('sultanate.tick'),

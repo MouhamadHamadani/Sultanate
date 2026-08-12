@@ -102,9 +102,11 @@ class DatabaseSeeder extends Seeder
         $put(22, 14, 'watchtower');
         $put(8, 8, 'hakim');
 
-        // Souks sit on the channel bank: their radius is only 4, so stalls far
-        // from fed housing would collect nothing.
-        foreach ([[12, 11], [14, 11], [16, 11]] as [$x, $y]) {
+        // Souks sit on the channel bank, spaced four apart rather than
+        // clustered. Their radius is only 4, so overlapping stalls collect the
+        // same houses twice and pay upkeep for the privilege — spreading them
+        // is the difference between this town earning and losing money.
+        foreach ([[5, 11], [9, 11], [13, 11], [17, 11]] as [$x, $y]) {
             $put($x, $y, 'souk');
         }
 
@@ -121,7 +123,9 @@ class DatabaseSeeder extends Seeder
             $put($x, $y, 'housing');
         }
 
-        $town->update(['treasury' => 3200, 'population' => 40, 'tick_count' => 0]);
+        // Runs at +59/day: enough that the loop visibly works from the first
+        // tick, not so much that the player never has to think about money.
+        $town->update(['treasury' => 2400, 'population' => 40, 'tick_count' => 0]);
 
         $this->command?->info("  Qasr al-Malih laid out: {$town->tiles()->where('type', '!=', 'empty')->count()} tiles placed.");
     }

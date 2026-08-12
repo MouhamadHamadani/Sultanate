@@ -10,7 +10,7 @@ class Tile extends Model
 {
     public $timestamps = false;
 
-    protected $fillable = ['town_id', 'x', 'y', 'type', 'connected_to_water'];
+    protected $fillable = ['town_id', 'x', 'y', 'type', 'connected_to_water', 'decay'];
 
     protected function casts(): array
     {

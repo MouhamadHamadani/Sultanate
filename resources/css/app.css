@@ -30,6 +30,16 @@
     }
 }
 
+/* The decline card's warning dot, straight from the design. */
+@keyframes decline-pulse {
+    0%, 100% { opacity: .35 }
+    50% { opacity: 1 }
+}
+
+@theme {
+    --animate-decline: decline-pulse 1.6s infinite;
+}
+
 /* Shared bits of chrome the Livewire screens all reuse. */
 @utility label-mono {
     font-family: var(--font-mono);

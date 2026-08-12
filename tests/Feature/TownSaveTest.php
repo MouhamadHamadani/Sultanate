@@ -87,6 +87,153 @@ class TownSaveTest extends TestCase
         $this->assertSame('empty', $town->tiles()->where(['x' => 5, 'y' => 5])->value('type'));
     }
 
+    public function test_it_persists_house_decay(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([
+                ['x' => 3, 'y' => 3, 'type' => 'residential', 'connected_to_water' => false, 'building' => null, 'decay' => 100],
+                ['x' => 4, 'y' => 3, 'type' => 'residential', 'connected_to_water' => true, 'building' => null, 'decay' => 12],
+            ]))
+            ->assertOk();
+
+        $this->assertSame(100, $town->tiles()->where(['x' => 3, 'y' => 3])->value('decay'));
+        $this->assertSame(12, $town->tiles()->where(['x' => 4, 'y' => 3])->value('decay'));
+    }
+
+    public function test_a_client_that_predates_decay_can_still_save(): void
+    {
+        $town = $this->town();
+
+        // A tab opened before decay shipped keeps posting the old payload
+        // shape. It must keep working rather than start failing validation
+        // and silently lose the player's progress.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([
+                ['x' => 3, 'y' => 3, 'type' => 'residential', 'connected_to_water' => true, 'building' => null],
+            ]))
+            ->assertOk();
+
+        $this->assertSame(0, $town->tiles()->where(['x' => 3, 'y' => 3])->value('decay'));
+    }
+
+    public function test_clearing_a_tile_resets_its_decay(): void
+    {
+        $town = $this->town();
+        $ruin = ['x' => 5, 'y' => 5, 'type' => 'residential', 'connected_to_water' => false, 'building' => null, 'decay' => 100];
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$ruin]))->assertOk();
+        $this->assertSame(100, $town->tiles()->where(['x' => 5, 'y' => 5])->value('decay'));
+
+        // Demolishing the plot must not leave the rot behind for whatever is
+        // built there next.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([]))->assertOk();
+
+        $this->assertSame(0, $town->tiles()->where(['x' => 5, 'y' => 5])->value('decay'));
+    }
+
+    public function test_peak_population_is_a_high_water_mark_the_client_cannot_set(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['population' => 400]))
+            ->assertOk();
+        $this->assertSame(400, $town->fresh()->peak_population);
+
+        // The town declines. The record must not decline with it.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['population' => 12]))
+            ->assertOk();
+
+        $town->refresh();
+        $this->assertSame(12, $town->population);
+        $this->assertSame(400, $town->peak_population, 'the peak never falls');
+
+        // And a doctored payload cannot inflate it — the server owns it.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), array_merge(
+                $this->payload([], ['population' => 12]),
+                ['peak_population' => 999999],
+            ))
+            ->assertOk();
+
+        $this->assertSame(400, $town->fresh()->peak_population, 'the client cannot set its own record');
+    }
+
+    public function test_each_accepted_save_bumps_the_version(): void
+    {
+        $town = $this->town();
+        $this->assertSame(0, $town->save_version);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['save_version' => 0]))
+            ->assertOk()
+            ->assertJsonPath('save_version', 1);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['save_version' => 1]))
+            ->assertOk()
+            ->assertJsonPath('save_version', 2);
+    }
+
+    public function test_a_stale_session_cannot_overwrite_a_newer_one(): void
+    {
+        $town = $this->town();
+
+        // Tab A saves a watchtower.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([
+                ['x' => 5, 'y' => 5, 'type' => 'service', 'connected_to_water' => false, 'building' => 'watchtower'],
+            ], ['save_version' => 0]))
+            ->assertOk();
+
+        // Tab B has been open since before that, still believes version 0, and
+        // posts a grid with no watchtower in it. Accepting this would silently
+        // destroy tab A's work.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['save_version' => 0]))
+            ->assertStatus(409)
+            ->assertJsonPath('save_version', 1);
+
+        $this->assertSame(1, Building::count(), 'the newer save survives untouched');
+        $this->assertSame('service', $town->tiles()->where(['x' => 5, 'y' => 5])->value('type'));
+    }
+
+    public function test_a_conflicted_save_changes_nothing_at_all(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['treasury' => 999, 'save_version' => 0]))
+            ->assertOk();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['treasury' => 5, 'tick_count' => 9999, 'save_version' => 0]))
+            ->assertStatus(409);
+
+        $town->refresh();
+        $this->assertSame(999, $town->treasury, 'the rejected stats were not written');
+        $this->assertSame(41, $town->tick_count);
+        $this->assertSame(1, $town->save_version, 'and a refused save does not burn a version');
+    }
+
+    public function test_a_client_that_predates_versioning_still_saves(): void
+    {
+        $town = $this->town();
+
+        // No save_version in the payload at all — a tab opened before this
+        // shipped. It keeps working rather than losing the player's session.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([]))
+            ->assertOk();
+
+        $this->assertSame(1, $town->fresh()->save_version, 'but it still advances the version');
+    }
+
     public function test_it_rejects_a_building_on_a_non_service_tile(): void
     {
         $town = $this->town();
@@ -150,11 +297,31 @@ class TownSaveTest extends TestCase
         $this->assertStringContainsString('id="sultanate-boot"', $html);
         $this->assertStringContainsString('csrf-token', $html);
 
+        // Every HUD slot main.js writes into has to exist in the markup.
+        foreach ([
+            'clock', 'status', 'save', 'hint', 'inspector', 'alert', 'speeds', 'clear-tool', 'takeover',
+            'treasury', 'treasury-delta', 'treasury-bar',
+            'water', 'water-delta', 'water-bar',
+            'order', 'order-delta', 'order-bar',
+            'population', 'population-delta', 'population-bar',
+        ] as $slot) {
+            $this->assertStringContainsString("data-hud=\"{$slot}\"", $html, "HUD slot [{$slot}] is missing");
+        }
+
         // @vite rewrites the source path, so match the emitted module tag.
         $this->assertMatchesRegularExpression('~<script type="module" src="[^"]*main[^"]*\.js"~', $html);
 
-        // A rAF loop and Livewire cannot share a page — keep this page clean.
-        $this->assertStringNotContainsString('livewire', strtolower($html));
+        // A rAF loop and Livewire cannot share a page. The invariant is that no
+        // Livewire *component* mounts here — every rendered component emits a
+        // wire:snapshot / wire:id pair, so their absence is the real check.
+        //
+        // Deliberately not asserting the page is free of the string "livewire":
+        // asset auto-injection keys off a process-global static, so whether the
+        // runtime script is present depends on whether an earlier test in the
+        // same process rendered a component. In production each request is a
+        // fresh bootstrap and nothing is injected here.
+        $this->assertStringNotContainsString('wire:snapshot', $html);
+        $this->assertStringNotContainsString('wire:id', $html);
 
         $boot = json_decode(
             preg_replace('/.*id="sultanate-boot">(.*?)<\/script>.*/s', '$1', $html),

@@ -67,6 +67,34 @@ const dome = (x, y, z, r, color) => ({ t: 'dome', x, y, z, r, color });
 
 /* ── the structures ───────────────────────────────────────────────────── */
 
+/**
+ * A collapsed house: three broken wall stubs and scattered rubble, following
+ * the design's ruin geometry. No roof, no door, nothing standing above waist
+ * height — it has to read as gone at a glance from across the map.
+ */
+function ruin(r) {
+    const out = [
+        box(0, 0, -0.36, 0.86, 0.75 + r() * 0.3, 0.14, FADED[1]),
+        box(-0.36, 0, 0.05, 0.14, 0.5 + r() * 0.3, 0.68, FADED[2]),
+        box(0.18, 0, 0.36, 0.43, 0.35, 0.14, FADED[0]),
+    ];
+
+    for (let i = 0; i < 4; i++) {
+        const w = 0.2 + r() * 0.18;
+        out.push(box(
+            (r() - 0.5) * (0.82 - w),
+            0,
+            (r() - 0.5) * (0.82 - w),
+            w,
+            0.1 + r() * 0.12,
+            w,
+            PALETTE.rubble,
+        ));
+    }
+
+    return out;
+}
+
 /** Flat-roofed mudbrick house with a parapet, per the design. */
 function house(r, dry) {
     const out = [];
@@ -229,7 +257,7 @@ function channel(wet) {
 const BUILDERS = {
     road: () => road(),
     channel: (r, wet) => channel(wet),
-    housing: (r, wet) => house(r, !wet),
+    housing: (r, wet, ruined) => (ruined ? ruin(r) : house(r, !wet)),
     well: () => well(),
     souk: (r) => souk(r),
     watchtower: () => watchtower(),
@@ -241,13 +269,13 @@ const BUILDERS = {
  * Describe one structure as primitives.
  *
  * @param {string} kind  a key of BUILDERS
- * @param {{x:number, y:number, watered:boolean}} cell
+ * @param {{x:number, y:number, watered:boolean, ruined:boolean}} cell
  * @returns {Array<object>} primitives in cell-local space, empty if unknown
  */
-export function describe(kind, { x = 0, y = 0, watered = true } = {}) {
+export function describe(kind, { x = 0, y = 0, watered = true, ruined = false } = {}) {
     const builder = BUILDERS[kind];
     if (!builder) return [];
-    return builder(rng(seedFor(x, y)), watered);
+    return builder(rng(seedFor(x, y)), watered, ruined);
 }
 
 export const KINDS = Object.keys(BUILDERS);

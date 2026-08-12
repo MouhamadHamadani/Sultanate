@@ -1,0 +1,115 @@
+<?php
+
+namespace Tests\Feature;
+
+use Tests\TestCase;
+
+/**
+ * Guards on the shape of the economy rather than on its exact numbers.
+ *
+ * The costs in config/sultanate.php are meant to be retuned freely; these are
+ * the properties that must survive the retuning, each one standing for a bug
+ * the balance pass actually fixed.
+ */
+class EconomyTest extends TestCase
+{
+    private function placeables(): array
+    {
+        return config('sultanate.placeables');
+    }
+
+    public function test_every_placeable_costs_something(): void
+    {
+        foreach ($this->placeables() as $id => $p) {
+            $this->assertGreaterThan(0, $p['cost'], "[{$id}] must cost something to build");
+            $this->assertGreaterThanOrEqual(0, $p['upkeep'], "[{$id}] cannot have negative upkeep");
+        }
+    }
+
+    public function test_no_service_building_is_free_to_run(): void
+    {
+        // The bug this stands for: the souk cost 95, had no upkeep, and
+        // multiplied tax over a radius — so the optimum was to carpet the map
+        // in them. A structure that only ever gives must cost something to keep.
+        foreach ($this->placeables() as $id => $p) {
+            if ($p['building'] === null) {
+                continue;
+            }
+            $this->assertGreaterThan(0, $p['upkeep'], "service building [{$id}] must have upkeep");
+        }
+    }
+
+    public function test_a_served_house_is_worth_building(): void
+    {
+        $tax = config('sultanate.tick.tax_per_watered_home');
+        $house = $this->placeables()['housing'];
+
+        $this->assertGreaterThan(
+            $house['upkeep'],
+            $tax,
+            'a fed, souk-covered house must earn more than it costs to run, or nothing is ever worth building',
+        );
+
+        // And it should pay for itself in a sensible span rather than instantly.
+        $payback = $house['cost'] / ($tax - $house['upkeep']);
+        $this->assertGreaterThanOrEqual(4, $payback, 'housing that repays instantly makes expansion a non-decision');
+        $this->assertLessThanOrEqual(30, $payback, 'housing that never repays makes growth pointless');
+    }
+
+    public function test_an_unserved_house_is_a_liability(): void
+    {
+        // Sprawl has to cost something. A house outside every souk earns
+        // nothing, so its upkeep is the entire price of building it badly.
+        $this->assertGreaterThan(0, $this->placeables()['housing']['upkeep']);
+    }
+
+    public function test_a_new_town_can_afford_to_start(): void
+    {
+        $p = $this->placeables();
+        $opening = $p['well']['cost'] + (3 * $p['channel']['cost']) + (5 * $p['housing']['cost']);
+
+        $this->assertGreaterThanOrEqual(
+            $opening,
+            config('sultanate.starting_treasury'),
+            'a new town must afford a well, a short channel and a few houses, or it cannot begin',
+        );
+    }
+
+    public function test_order_buildings_are_priced_by_their_reach(): void
+    {
+        $p = $this->placeables();
+        $order = array_filter($p, fn ($x) => $x['role'] === 'order');
+
+        // Sort by radius; cost and upkeep must both rise with it, otherwise one
+        // of them is strictly dominated and the choice is fake.
+        uasort($order, fn ($a, $b) => $a['radius'] <=> $b['radius']);
+
+        $prev = null;
+        foreach ($order as $id => $x) {
+            if ($prev) {
+                $this->assertGreaterThan($prev['cost'], $x['cost'], "[{$id}] reaches further so must cost more");
+                $this->assertGreaterThan($prev['upkeep'], $x['upkeep'], "[{$id}] reaches further so must cost more to run");
+            }
+            $prev = $x;
+        }
+    }
+
+    public function test_the_client_and_server_share_one_catalog(): void
+    {
+        // game.blade.php serialises this config straight into the boot payload,
+        // so the sim cannot drift from what the server validates against.
+        $ids = array_keys($this->placeables());
+
+        $this->assertSame(
+            ['road', 'housing', 'channel', 'well', 'souk', 'watchtower', 'hakim', 'mosque'],
+            $ids,
+        );
+
+        foreach ($this->placeables() as $id => $p) {
+            $this->assertArrayHasKey('tile', $p, "[{$id}] needs a tile type");
+            $this->assertArrayHasKey('role', $p, "[{$id}] needs a role");
+            $this->assertContains($p['tile'], ['road', 'residential', 'water', 'service']);
+            $this->assertContains($p['role'], ['water', 'tax', 'order', null]);
+        }
+    }
+}

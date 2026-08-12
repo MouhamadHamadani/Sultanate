@@ -36,6 +36,17 @@ class TownSaveController extends Controller
             'tiles.*.type' => ['required', Rule::in(['road', 'residential', 'service', 'water'])],
             'tiles.*.connected_to_water' => 'required|boolean',
             'tiles.*.building' => ['nullable', Rule::in($buildingTypes)],
+
+            // `sometimes`, not `required`: a client loaded before decay shipped
+            // is still mid-session and must keep saving rather than start 422ing.
+            'tiles.*.decay' => 'sometimes|nullable|integer|between:0,255',
+
+            // `sometimes` for the same reason as decay: a tab loaded before
+            // versioning shipped keeps saving unguarded rather than losing the
+            // player's session outright.
+            // ponytail: drop the `sometimes` — make it required — once no
+            // pre-versioning clients can still be open.
+            'save_version' => 'sometimes|integer|min:0',
         ]);
 
         // Dedupe by coordinate so a malformed payload cannot violate the
@@ -50,10 +61,27 @@ class TownSaveController extends Controller
             }
         }
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables) {
+        $conflict = null;
+
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, &$conflict) {
+            // Lock the row first. Checking the version outside the transaction
+            // would let two simultaneous saves both read the same value, both
+            // pass, and both write.
+            $current = Town::whereKey($town->getKey())->lockForUpdate()->first();
+
+            if (array_key_exists('save_version', $data) && $data['save_version'] !== $current->save_version) {
+                $conflict = $current;
+
+                return;
+            }
+
             $town->update([
+                'save_version' => $current->save_version + 1,
                 'treasury' => $data['treasury'],
                 'population' => $data['population'],
+                // Server-owned high-water mark. The client never sends this, so
+                // it cannot be inflated by a doctored payload.
+                'peak_population' => max($current->peak_population, $data['population']),
                 'order_level' => $data['order_level'],
                 'tick_count' => $data['tick_count'],
                 'last_saved_at' => now(),
@@ -62,7 +90,7 @@ class TownSaveController extends Controller
             // Reset then re-apply. Cheaper and far less error-prone than
             // diffing, and the whole grid is only grid_w * grid_h rows.
             Building::whereIn('tile_id', $town->tiles()->select('id'))->delete();
-            $town->tiles()->update(['type' => 'empty', 'connected_to_water' => false]);
+            $town->tiles()->update(['type' => 'empty', 'connected_to_water' => false, 'decay' => 0]);
 
             if ($tiles->isEmpty()) {
                 return;
@@ -75,9 +103,10 @@ class TownSaveController extends Controller
                     'y' => $t['y'],
                     'type' => $t['type'],
                     'connected_to_water' => $t['connected_to_water'],
+                    'decay' => $t['decay'] ?? 0,
                 ])->values()->all(),
                 ['town_id', 'x', 'y'],
-                ['type', 'connected_to_water'],
+                ['type', 'connected_to_water', 'decay'],
             );
 
             $built = $tiles->filter(fn ($t) => ! empty($t['building']));
@@ -96,8 +125,23 @@ class TownSaveController extends Controller
             ])->values()->all());
         });
 
+        if ($conflict) {
+            // 409, not 422: nothing is wrong with the payload — this town just
+            // belongs to a newer session now. The client stops saving rather
+            // than retrying forever over the top of it.
+            return response()->json([
+                'message' => 'This town has been saved from another session. Reload to pick up where it left off.',
+                'save_version' => $conflict->save_version,
+                'tick_count' => $conflict->tick_count,
+                'saved_at' => $conflict->last_saved_at?->toIso8601String(),
+            ], 409);
+        }
+
+        $town->refresh();
+
         return response()->json([
-            'saved_at' => $town->fresh()->last_saved_at?->toIso8601String(),
+            'saved_at' => $town->last_saved_at?->toIso8601String(),
+            'save_version' => $town->save_version,
         ]);
     }
 }
