@@ -66,12 +66,30 @@ class EconomyTest extends TestCase
     public function test_a_new_town_can_afford_to_start(): void
     {
         $p = $this->placeables();
-        $opening = $p['well']['cost'] + (3 * $p['channel']['cost']) + (5 * $p['housing']['cost']);
+
+        // The whole opening, not a fragment of it: a well, the channel to carry
+        // it somewhere, a souk to collect from, a short street, and enough
+        // houses to be worth collecting from. At 1,500 this bought the well and
+        // two houses, and the opening minutes were spent waiting for tax rather
+        // than building — which is the bug this figure now stands for.
+        $opening = $p['well']['cost']
+            + (4 * $p['channel']['cost'])
+            + $p['souk_dates']['cost']
+            + (8 * $p['road']['cost'])
+            + (6 * $p['housing']['cost']);
 
         $this->assertGreaterThanOrEqual(
             $opening,
             config('sultanate.starting_treasury'),
-            'a new town must afford a well, a short channel and a few houses, or it cannot begin',
+            'a new town must afford a well, a channel, a souk, a street and a few houses, or it cannot begin',
+        );
+
+        // And not so much that it never has to earn. Treasury is the pressure
+        // the whole economy runs on; four openings' worth removes it.
+        $this->assertLessThan(
+            $opening * 4,
+            config('sultanate.starting_treasury'),
+            'a town that opens rich never has to think about tax',
         );
     }
 
@@ -132,7 +150,7 @@ class EconomyTest extends TestCase
 
         $prev = null;
         foreach ($sizes as $id => $s) {
-            foreach (['households', 'cost', 'upkeep', 'radius', 'min_pop', 'scale', 'lift'] as $key) {
+            foreach (['households', 'cost', 'upkeep', 'radius', 'footprint', 'min_pop', 'scale', 'lift'] as $key) {
                 $this->assertArrayHasKey($key, $s, "[{$id}] is missing [{$key}]");
             }
 
@@ -142,9 +160,93 @@ class EconomyTest extends TestCase
                 foreach (['households', 'cost', 'upkeep', 'radius'] as $key) {
                     $this->assertGreaterThan($prev[$key], $s[$key], "[{$id}] must scale [{$key}] upward");
                 }
+
+                // Footprint is the one column that may hold flat — small and
+                // medium are both 1x1 — but it must never shrink, or a tier
+                // upgrade could not be placed where the tier below it fits.
+                $this->assertGreaterThanOrEqual(
+                    $prev['footprint'],
+                    $s['footprint'],
+                    "[{$id}] must not take less ground than the tier below it",
+                );
             }
+
+            $this->assertGreaterThanOrEqual(1, $s['footprint'], "[{$id}] must occupy at least one cell");
             $prev = $s;
         }
+    }
+
+    public function test_a_large_house_is_worth_the_four_cells_it_now_costs(): void
+    {
+        // The bug this stands for: large occupies a real 2x2 as of this batch,
+        // so the comparison that decides whether the tier is worth building is
+        // against four small houses on the same ground — not against one
+        // medium. Under the multipliers it inherited (1.75 households for 1.9x
+        // cost) it lost that comparison outright: fewer people AND less income,
+        // on four times the land. A tier nobody should ever choose is worse
+        // than no tier at all.
+        $sizes = config('sultanate.sizes');
+        $tax = config('sultanate.tick.tax_per_watered_home');
+        $house = $this->placeables()['housing'];
+
+        $span = $sizes['large']['footprint'];
+        $this->assertGreaterThan(1, $span, 'this comparison only means anything once large spans a block');
+
+        $plot = fn (string $id, int $n) => [
+            'cost' => $n * round($house['cost'] * $sizes[$id]['cost']),
+            'households' => $n * $sizes[$id]['households'],
+            'net' => $n * (round($tax * $sizes[$id]['households']) - round($house['upkeep'] * $sizes[$id]['upkeep'])),
+        ];
+
+        $large = $plot('large', 1);
+        $small = $plot('small', $span ** 2);
+
+        $this->assertGreaterThan($small['households'], $large['households'], 'a large house must hold more than the cottages it replaces');
+        $this->assertGreaterThan($small['net'], $large['net'], 'and out-earn them, or the land it eats buys nothing');
+
+        // It is not free, though, and both prices are deliberate: more money up
+        // front, and — since growth is one household a day per *house*, whatever
+        // its size — far longer to fill.
+        $this->assertGreaterThan($small['cost'], $large['cost'], 'density has to be paid for up front');
+
+        $residents = config('sultanate.tick.residents_per_home');
+        $growth = config('sultanate.tick.growth_per_tick');
+        $days = fn (float $households, int $houses) => ($households * $residents) / ($houses * $growth);
+
+        $this->assertGreaterThan(
+            $days($small['households'], $span ** 2),
+            $days($large['households'], 1),
+            'the whole trade is density against fill speed — if large also filled faster it would simply be better',
+        );
+
+        // And payback still lands in the band every other tier lands in.
+        $payback = $large['cost'] / $large['net'];
+        $this->assertGreaterThanOrEqual(4, $payback, 'housing that repays instantly makes expansion a non-decision');
+        $this->assertLessThanOrEqual(30, $payback, 'housing that never repays makes growth pointless');
+    }
+
+    public function test_a_large_service_building_is_not_priced_out_by_its_own_footprint(): void
+    {
+        // The same pass that raised large's cost for housing's sake hits every
+        // service building, which pays for reach rather than households. Reach
+        // is area, so it has to scale against cost by area: leaving radius at
+        // 1.35x while cost went to 2.67x would have made every large service a
+        // strictly worse buy than two mediums, on top of the 4 cells it eats.
+        $sizes = config('sultanate.sizes');
+
+        $area = $sizes['large']['radius'] ** 2;
+        $cost = $sizes['large']['cost'];
+
+        $this->assertGreaterThan(
+            $cost * 0.75,
+            $area,
+            'a large service building must not cost far more per covered cell than a medium one',
+        );
+        $this->assertLessThan(
+            $cost,
+            $area,
+            'nor less — the extra ground it takes has to be the price of the reach, not a bonus on top',
+        );
     }
 
     public function test_the_client_and_server_share_one_catalog(): void
@@ -167,7 +269,23 @@ class EconomyTest extends TestCase
             $this->assertArrayHasKey('role', $p, "[{$id}] needs a role");
             $this->assertContains($p['tile'], ['road', 'residential', 'water', 'service']);
             $this->assertContains($p['role'], ['water', 'tax', 'order', null]);
+
+            // game.blade.php groups the BUILD panel straight off this key, so a
+            // placeable without one renders under a blank heading.
+            $this->assertContains(
+                $p['group'] ?? null,
+                ['infrastructure', 'housing', 'trade', 'services'],
+                "[{$id}] needs a BUILD panel group",
+            );
         }
+
+        // `group` is the panel heading; `category` is the trade good a souk
+        // carries. Two different things that would collide on one key, which is
+        // why the second name exists — see the note in config/sultanate.php.
+        $this->assertSame(
+            ['meat', 'wool', 'dates'],
+            array_values(array_filter(array_column($this->placeables(), 'category'))),
+        );
     }
 
     /** The three souks, keyed by category. */

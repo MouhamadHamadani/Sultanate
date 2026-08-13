@@ -38,7 +38,16 @@ return [
     // mountain ring around it) cheap.
     'town_size_bounds' => ['min' => 12, 'max' => 60],
 
-    'starting_treasury' => 1500,
+    /*
+     * Enough to lay a real opening rather than a fragment of one: a well (350),
+     * one souk (220), a dozen road and channel tiles (~250) and six houses
+     * (360) comes to ~1,180, and the town still has room to make a mistake and
+     * dig again before tax arrives. At 1,500 the first well plus a couple of
+     * houses left nothing, and the opening minutes were spent waiting rather
+     * than building. EconomyTest::test_a_new_town_can_afford_to_start pins the
+     * shape of that opening so this cannot quietly drift back under it.
+     */
+    'starting_treasury' => 3000,
 
     /*
      * Every placeable the BUILD panel offers.
@@ -49,6 +58,13 @@ return [
      *   role     - what the tick does with it: water | tax | order | null
      *   upkeep   - charged every tick for as long as it stands
      *   sizes    - true when the small/medium/large variants below apply
+     *   group    - which BUILD panel heading it sits under. Named `group` and
+     *              not `category` because `category` is already taken, by the
+     *              souks, for the trade good they carry — two different things
+     *              that would otherwise collide on one key.
+     *   faces    - true when the structure has a front in its geometry that
+     *              should turn to face an adjacent road, the way housing
+     *              already does. See `Grid#recompute`.
      *
      * ── how these numbers were chosen ────────────────────────────────────
      *
@@ -75,6 +91,7 @@ return [
             'building' => null,
             'radius' => null,
             'role' => null,
+            'group' => 'infrastructure',
             'cost' => 10,
             'upkeep' => 0,
             'glyph' => '═',
@@ -86,6 +103,8 @@ return [
             'building' => null,
             'radius' => null,
             'role' => null,
+            'group' => 'housing',
+            'faces' => true,
             'cost' => 60,
             'upkeep' => 2,
             'sizes' => true,
@@ -98,6 +117,7 @@ return [
             'building' => null,
             'radius' => null,
             'role' => null,
+            'group' => 'infrastructure',
             'cost' => 25,
             'upkeep' => 1,
             'glyph' => '≈',
@@ -109,6 +129,9 @@ return [
             'building' => 'well',
             'radius' => 9,
             'role' => 'water',
+            'group' => 'infrastructure',
+            // No entrance and no front: a well head is the same from every side,
+            // so there is nothing for a rotation to put on the road.
             'cost' => 350,
             'upkeep' => 10,
             'glyph' => '◎',
@@ -135,6 +158,8 @@ return [
             'radius' => 4,
             'role' => 'tax',
             'category' => 'meat',
+            'group' => 'trade',
+            'faces' => true,
             'cost' => 220,
             'upkeep' => 5,
             'sizes' => true,
@@ -148,6 +173,8 @@ return [
             'radius' => 4,
             'role' => 'tax',
             'category' => 'wool',
+            'group' => 'trade',
+            'faces' => true,
             'cost' => 220,
             'upkeep' => 5,
             'sizes' => true,
@@ -161,6 +188,8 @@ return [
             'radius' => 4,
             'role' => 'tax',
             'category' => 'dates',
+            'group' => 'trade',
+            'faces' => true,
             'cost' => 220,
             'upkeep' => 5,
             'sizes' => true,
@@ -173,6 +202,12 @@ return [
             'building' => 'watchtower',
             'radius' => 8,
             'role' => 'order',
+            'group' => 'services',
+            // The shaft is a cylinder and reads the same from every angle, but
+            // the door at its foot does not — and because everything above the
+            // door is radially symmetric, turning the tower moves the door and
+            // nothing else. Free to rotate, so it rotates.
+            'faces' => true,
             'cost' => 480,
             'upkeep' => 24,
             'sizes' => true,
@@ -187,6 +222,8 @@ return [
             // order building, half the mosque's reach at a third of its cost.
             'radius' => 6,
             'role' => 'order',
+            'group' => 'services',
+            'faces' => true,
             'cost' => 300,
             'upkeep' => 16,
             'sizes' => true,
@@ -199,6 +236,8 @@ return [
             'building' => 'mosque',
             'radius' => 11,
             'role' => 'order',
+            'group' => 'services',
+            'faces' => true,
             'cost' => 850,
             'upkeep' => 38,
             'sizes' => true,
@@ -215,6 +254,9 @@ return [
             // corner a real order building cannot justify, not a substitute.
             'radius' => 2,
             'role' => 'order',
+            'group' => 'services',
+            // Palms and herb beds scattered inside a low wall — no entrance,
+            // nothing to point at a road.
             'cost' => 45,
             'upkeep' => 2,
             'glyph' => '❈',
@@ -223,40 +265,79 @@ return [
     ],
 
     /*
-     * Size variants. The footprint stays 1x1 — size scales what a structure is
-     * worth, not the ground it takes.
+     * Size variants.
      *
      *   households - scales both residents held and tax paid, so a small house
      *                is not simply a cheaper way to buy the same flat tax
      *   radius     - scales a service building's reach instead
+     *   footprint  - how many cells across, N of an NxN block. Large genuinely
+     *                occupies 2x2 cells; small and medium are 1x1
      *   min_pop    - population needed before the tier unlocks
      *   scale/lift - rendering only: footprint and height multipliers
      *
-     * Deliberately near-neutral on money per head — large costs 1.9x for 1.75x
-     * the households — because the thing large actually buys is land, and land
-     * next to a channel is the scarce resource in this game.
+     * ── why large costs what it costs ────────────────────────────────────
+     *
+     * Large used to be near-neutral on money per head (1.9x cost for 1.75x
+     * households) on the grounds that what it bought was land. Now that it
+     * *spends* land — 4 cells, not 1 — that reasoning inverts, and the old
+     * multipliers made it strictly dominated: four small houses on the same
+     * 2x2 held 2.0 households to its 1.75, earned 16/day to its 14, and filled
+     * in 6 days to its 21.
+     *
+     * Re-tuned against exactly that comparison, four smalls vs. one large on
+     * one 2x2 block:
+     *
+     *              cost   households  net/day   fills in   houses to patrol
+     *   4x small    132       2.0        16       6 days           4
+     *   1x large    160       2.5        20      30 days           1
+     *
+     * So large is now 21% dearer for 25% more people and 25% more income, and
+     * it drags order by one uncovered house instead of four — paid for by
+     * filling five times slower, since growth is per *house*, not per head. A
+     * player racing the leaderboard's peak-population metric still wants
+     * smalls; a player who wants a dense, orderly, cheap-to-patrol town wants
+     * larges. Neither is free.
+     *
+     * Payback stays inside the band EconomyTest guards: 8.25 / 7.5 / 8.0 days
+     * for small / medium / large. What a tier buys is still never a better
+     * return — only a different shape of town.
+     *
+     * `radius` moved with `cost` for the same reason. A large service building
+     * spends the same 4 cells, so leaving reach at 1.35x while cost went to
+     * 2.67x would have made every large service a strictly worse buy than two
+     * mediums. 1.6x reach is 2.56x the area for 2.67x the money: near enough
+     * to par, with the land it eats as the honest downside.
      */
     'sizes' => [
         'small' => [
             'label' => 'Small',
             'households' => 0.5, 'cost' => 0.55, 'upkeep' => 0.5, 'radius' => 0.7,
+            'footprint' => 1,
             'min_pop' => 0,
             'scale' => 0.72, 'lift' => 0.8,
         ],
         'medium' => [
             'label' => 'Medium',
             'households' => 1.0, 'cost' => 1.0, 'upkeep' => 1.0, 'radius' => 1.0,
+            'footprint' => 1,
             'min_pop' => 0,
             'scale' => 0.88, 'lift' => 1.0,
         ],
         'large' => [
             'label' => 'Large',
-            'households' => 1.75, 'cost' => 1.9, 'upkeep' => 1.9, 'radius' => 1.35,
+            'households' => 2.5, 'cost' => 2.67, 'upkeep' => 2.5, 'radius' => 1.6,
+            'footprint' => 2,
             // A souk only becomes a covered market once there is a town to
             // serve. Client-side gate: this is a single-player economy the
             // player already owns outright, so it is an affordance, not a lock.
             'min_pop' => 600,
-            'scale' => 1.0, 'lift' => 1.2,
+            // Deliberately short of 2.0, which would fill the 2x2 edge to edge
+            // and read as a rendering seam against its 1x1 neighbours rather
+            // than as one large building. At 1.6 the structure keeps a ~0.3
+            // cell set-back on every side — a courtyard, which reads as
+            // intentional. Roughly the same relative margin a medium keeps
+            // inside its own cell (15% vs 12% of the block).
+            'scale' => 1.6, 'lift' => 1.2,
         ],
     ],
 

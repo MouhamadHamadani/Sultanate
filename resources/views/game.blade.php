@@ -100,17 +100,32 @@
                  the panel — the platform default is a bright bar on near-black. --}}
             <div data-hud="build-body"
                  class="min-h-0 overflow-y-auto [scrollbar-color:var(--color-edge)_transparent] [scrollbar-width:thin]">
-                @foreach (config('sultanate.placeables') as $id => $p)
-                    <button data-tool="{{ $id }}"
-                            class="flex w-full items-center gap-3 border-b border-[#1a150e] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
-                        <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
-                              data-part="glyph">{{ $p['glyph'] }}</span>
-                        <span class="flex-1">
-                            <span class="block text-[13px] leading-tight font-medium text-parchment">{{ $p['label'] }}</span>
-                            <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ $p['desc'] }}</span>
-                        </span>
-                        <span class="font-mono text-[11px] whitespace-nowrap text-gold">{{ $p['cost'] }}</span>
-                    </button>
+                {{-- Grouped by the catalog's `group` key, in catalog order, so
+                     the headings need no second list to be kept in step with.
+                     No per-group collapse: the whole body already folds away
+                     with one button above, and four headings over eleven rows
+                     is not a list that needs two levels of hiding.
+
+                     main.js replaces each glyph with a live render of the
+                     structure once the thumbnails are ready — the glyph is what
+                     stays on a machine that cannot draw them. --}}
+                @foreach (collect(config('sultanate.placeables'))->groupBy('group', true) as $group => $items)
+                    <div class="sticky top-0 border-b border-[#1a150e] bg-[#150f0a] px-3.5 py-1.5">
+                        <span class="label-mono">{{ ucfirst($group) }}</span>
+                    </div>
+
+                    @foreach ($items as $id => $p)
+                        <button data-tool="{{ $id }}"
+                                class="flex w-full items-center gap-3 border-b border-[#1a150e] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
+                            <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
+                                  data-part="glyph">{{ $p['glyph'] }}</span>
+                            <span class="flex-1">
+                                <span class="block text-[13px] leading-tight font-medium text-parchment">{{ $p['label'] }}</span>
+                                <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ $p['desc'] }}</span>
+                            </span>
+                            <span class="font-mono text-[11px] whitespace-nowrap text-gold">{{ $p['cost'] }}</span>
+                        </button>
+                    @endforeach
                 @endforeach
 
                 {{-- Not a placeable: no cost, no size, and it rides the same

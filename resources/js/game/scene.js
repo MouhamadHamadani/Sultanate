@@ -41,6 +41,38 @@ const GRID_OPACITY = { idle: 0.25, building: 0.45 };
 
 const UNIT_PLATE = new THREE.PlaneGeometry(0.86, 0.86);
 
+/**
+ * One primitive from buildings.js into one mesh, in cell-local space.
+ *
+ * Exported so the build-panel thumbnails draw the town's own meshes rather
+ * than a second interpretation of the same descriptors that can drift from it.
+ *
+ * @param {number} s     footprint multiplier from the size variant
+ * @param {number} lift  height multiplier from the size variant
+ */
+export function primitiveMesh(p, s = 1, lift = 1) {
+    let mesh;
+
+    if (p.t === 'box') {
+        mesh = new THREE.Mesh(UNIT_BOX, materialFor(p.color));
+        mesh.scale.set(p.w * s, p.h * lift, p.d * s);
+        mesh.position.set(p.x * s, (p.y + p.h / 2) * lift, p.z * s);
+    } else if (p.t === 'cyl') {
+        mesh = new THREE.Mesh(UNIT_CYL, materialFor(p.color));
+        mesh.scale.set(p.r * s, p.h * lift, p.r * s);
+        mesh.position.set(p.x * s, (p.y + p.h / 2) * lift, p.z * s);
+    } else {
+        mesh = new THREE.Mesh(UNIT_DOME, materialFor(p.color));
+        mesh.scale.set(p.r * s, p.r * lift, p.r * s);
+        mesh.position.set(p.x * s, p.y * lift, p.z * s);
+    }
+
+    // Ground-hugging pads would only shadow-acne themselves.
+    mesh.castShadow = (p.h ?? p.r) > 0.12;
+    mesh.receiveShadow = true;
+    return mesh;
+}
+
 /** Flat overlay tiles for the water-reach preview. */
 const PREVIEW_GAINED = new THREE.MeshBasicMaterial({
     color: 0x62d0ff, transparent: true, opacity: 0.4, side: THREE.DoubleSide,
@@ -48,6 +80,17 @@ const PREVIEW_GAINED = new THREE.MeshBasicMaterial({
 const PREVIEW_HELD = new THREE.MeshBasicMaterial({
     color: 0x2f7fae, transparent: true, opacity: 0.22, side: THREE.DoubleSide,
 });
+
+// Per-cell footprint pads, drawn only under a multi-cell ghost. "This 2x2 will
+// not fit" is not a useful message on its own — the player needs to see which
+// of the four cells is the one in the way.
+const FOOTPRINT_FREE = new THREE.MeshBasicMaterial({
+    color: 0xf2dca8, transparent: true, opacity: 0.3, side: THREE.DoubleSide,
+});
+const FOOTPRINT_BLOCKED = new THREE.MeshBasicMaterial({
+    color: 0xb0574a, transparent: true, opacity: 0.5, side: THREE.DoubleSide,
+});
+const FOOTPRINT_PLATE = new THREE.PlaneGeometry(0.94, 0.94);
 
 export class Scene {
     /**
@@ -190,6 +233,11 @@ export class Scene {
         this.ghost.visible = false;
         this.scene.add(this.ghost);
 
+        // Empty for every 1x1 placeable, so the common case draws exactly what
+        // it drew before footprints existed.
+        this.ghostCells = new THREE.Group();
+        this.scene.add(this.ghostCells);
+
         this.ring = new THREE.Mesh(
             new THREE.RingGeometry(0.9, 1, 64),
             new THREE.MeshBasicMaterial({
@@ -307,6 +355,11 @@ export class Scene {
         for (let y = 0; y < this.grid.h; y++) {
             for (let x = 0; x < this.grid.w; x++) {
                 const cell = this.grid.at(x, y);
+                // A large building is drawn once, at its anchor. The cells it
+                // covers hold no type of their own, so kindOf() would already
+                // skip them — this says why out loud.
+                if (cell.anchor) continue;
+
                 const kind = kindOf(cell);
                 if (!kind) continue;
 
@@ -325,9 +378,10 @@ export class Scene {
 
                 const { scale = 1, lift = 1 } = this.grid.sizeOf(cell);
                 const turn = (cell.rotation * Math.PI) / 180;
+                const n = this.grid.footprintOf(cell);
 
                 for (const p of shape) {
-                    this.structures.add(this._mesh(p, x, y, turn, scale, lift));
+                    this.structures.add(this._mesh(p, x, y, turn, scale, lift, n));
                 }
             }
         }
@@ -339,23 +393,11 @@ export class Scene {
      * @param {number} turn  radians about Y — the door side, from Grid#recompute
      * @param {number} s     footprint multiplier from the size variant
      * @param {number} lift  height multiplier from the size variant
+     * @param {number} n     footprint span in cells: the structure is drawn once,
+     *                       centred on its whole n-by-n block
      */
-    _mesh(p, cellX, cellY, turn = 0, s = 1, lift = 1) {
-        let mesh;
-
-        if (p.t === 'box') {
-            mesh = new THREE.Mesh(UNIT_BOX, materialFor(p.color));
-            mesh.scale.set(p.w * s, p.h * lift, p.d * s);
-            mesh.position.set(p.x * s, (p.y + p.h / 2) * lift, p.z * s);
-        } else if (p.t === 'cyl') {
-            mesh = new THREE.Mesh(UNIT_CYL, materialFor(p.color));
-            mesh.scale.set(p.r * s, p.h * lift, p.r * s);
-            mesh.position.set(p.x * s, (p.y + p.h / 2) * lift, p.z * s);
-        } else {
-            mesh = new THREE.Mesh(UNIT_DOME, materialFor(p.color));
-            mesh.scale.set(p.r * s, p.r * lift, p.r * s);
-            mesh.position.set(p.x * s, p.y * lift, p.z * s);
-        }
+    _mesh(p, cellX, cellY, turn = 0, s = 1, lift = 1, n = 1) {
+        const mesh = primitiveMesh(p, s, lift);
 
         // Spin the primitive about the cell centre so the whole structure turns
         // as one — the door has to end up on the road side, not just the mesh.
@@ -367,13 +409,12 @@ export class Scene {
             mesh.rotation.y = turn;
         }
 
-        // Cell-local → world. Cell (x,y) spans [x, x+1] on the ground plane.
-        mesh.position.x += cellX + 0.5;
-        mesh.position.z += cellY + 0.5;
+        // Cell-local → world. The anchor cell (x,y) spans [x, x+1], so an n-cell
+        // block spans [x, x+n] and its centre is x + n/2 — which is the old
+        // +0.5 for everything that is still 1x1.
+        mesh.position.x += cellX + n / 2;
+        mesh.position.z += cellY + n / 2;
 
-        // Ground-hugging pads would only shadow-acne themselves.
-        mesh.castShadow = (p.h ?? p.r) > 0.12;
-        mesh.receiveShadow = true;
         return mesh;
     }
 
@@ -388,6 +429,7 @@ export class Scene {
     setGhost(toolId, placeables, sizes = {}, size = 'medium') {
         this.ghostTool = toolId;
         this.ghost.visible = false;
+        this.ghostCells.clear();
 
         // Building is exactly when the border matters most — brighten the
         // boundary line and the interior grid so it reads at a glance instead
@@ -408,6 +450,9 @@ export class Scene {
         this.ghostBox = p
             ? ghostBox(p.building ?? toolId, p.sizes ? (sizes[size] ?? {}) : {})
             : { w: 0.9, h: 0.14 };
+        // Read off the grid rather than the size row directly, so the ghost and
+        // Grid#place cannot disagree about how much room this needs.
+        this.ghostSpan = this.grid.footprintFor(toolId, size);
 
         // The tier can change while the pointer is already sitting on a cell,
         // and a preview that only catches up on the next mouse move is the same
@@ -446,15 +491,20 @@ export class Scene {
         }
     }
 
-    /** Draw the coverage circle for a selected building, or hide it. */
-    showCoverage(x, y, radius) {
+    /**
+     * Draw the coverage circle for a selected building, or hide it.
+     *
+     * @param {number} n footprint span — the ring is centred on the whole block,
+     *        matching where Grid#sources measures the radius from.
+     */
+    showCoverage(x, y, radius, n = 1) {
         if (!radius) {
             this.ring.visible = false;
             return;
         }
         this.ring.geometry.dispose();
         this.ring.geometry = new THREE.RingGeometry(radius - 0.12, radius, 96);
-        this.ring.position.set(x + 0.5, 0.06, y + 0.5);
+        this.ring.position.set(x + n / 2, 0.06, y + n / 2);
         this.ring.visible = true;
     }
 
@@ -477,19 +527,32 @@ export class Scene {
             this._updateHover();
         });
 
-        el.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
+        /*
+         * Left button only, on both ends of the gesture.
+         *
+         * Without this the right button ran the whole placement path and *then*
+         * the contextmenu handler below cancelled the tool — events fire
+         * pointerdown → pointerup → contextmenu, so "right-click to cancel" put
+         * a building down before it cancelled anything. The button has to be
+         * rejected at the source rather than guarded inside onPick: pointerup is
+         * where the click is decided, and there is exactly one of it.
+         */
+        const leftOnly = (fn) => (e) => { if (e.button === 0) fn(e); };
 
-        el.addEventListener('pointerup', (e) => {
+        el.addEventListener('pointerdown', leftOnly((e) => { downAt = [e.clientX, e.clientY]; }));
+
+        el.addEventListener('pointerup', leftOnly((e) => {
             if (!downAt) return;
             const moved = Math.abs(e.clientX - downAt[0]) + Math.abs(e.clientY - downAt[1]);
             downAt = null;
             // Anything past a few pixels was an orbit drag, not a click.
             if (moved < 6 && this.hover) this.onPick(this.hover, e.shiftKey);
-        });
+        }));
 
-        // Right-click drops whatever tool is held. The browser menu over a
-        // game canvas is never what was wanted, and this is the gesture every
-        // builder already has in their fingers.
+        // Right-click drops whatever tool is held, and is now the *only* thing
+        // the right button does here. The browser menu over a game canvas is
+        // never what was wanted, and cancelling is the gesture every builder
+        // already has in their fingers.
         el.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             this.onCancel();
@@ -498,6 +561,7 @@ export class Scene {
         el.addEventListener('pointerleave', () => {
             this.hover = null;
             this.ghost.visible = false;
+            this.ghostCells.clear();
             this.onHover(null);
         });
     }
@@ -517,6 +581,7 @@ export class Scene {
         if (!hit) {
             this.hover = null;
             this.ghost.visible = false;
+            this.ghostCells.clear();
             changed(null);
             return;
         }
@@ -527,6 +592,7 @@ export class Scene {
         if (!this.grid.inBounds(x, y)) {
             this.hover = null;
             this.ghost.visible = false;
+            this.ghostCells.clear();
             changed(null);
             return;
         }
@@ -536,13 +602,47 @@ export class Scene {
 
         if (!this.ghostTool) {
             this.ghost.visible = false;
+            this.ghostCells.clear();
             return;
         }
 
-        const free = this.grid.at(x, y).type === 'empty';
+        // Every cell of the footprint has to be clear, and a block hanging off
+        // the edge of the map is refused the same way an occupied one is.
+        const n = this.ghostSpan ?? 1;
+        let free = true;
+        this.ghostCells.clear();
+
+        for (let dy = 0; dy < n; dy++) {
+            for (let dx = 0; dx < n; dx++) {
+                const [cx, cy] = [x + dx, y + dy];
+
+                if (!this.grid.inBounds(cx, cy)) {
+                    free = false;
+                    continue;
+                }
+
+                const open = this.grid.isFree(cx, cy);
+                if (!open) free = false;
+                if (n === 1) continue;
+
+                // Which cell is in the way, not merely that one is.
+                const pad = new THREE.Mesh(
+                    FOOTPRINT_PLATE,
+                    open ? FOOTPRINT_FREE : FOOTPRINT_BLOCKED,
+                );
+                pad.rotation.x = -Math.PI / 2;
+                pad.position.set(cx + 0.5, 0.045, cy + 0.5);
+                this.ghostCells.add(pad);
+            }
+        }
+
+        // Demolish spans one cell (it is not a placeable, so it has no tier), and
+        // a cell covered by a 2x2 is not free — so hovering any quarter of one
+        // shows rust, which is exactly what clicking there does.
         const { w, h } = this.ghostBox;
         this.ghost.scale.set(w, h, w);
-        this.ghost.position.set(x + 0.5, h / 2, y + 0.5);
+        // Centred on the whole block — the same x + n/2 the real mesh uses.
+        this.ghost.position.set(x + n / 2, h / 2, y + n / 2);
         // Amber means "this will land here"; rust means "this cell will change
         // in a way you cannot undo" — occupied while placing, and the target
         // itself while demolishing. An empty cell in demolish mode is inert.

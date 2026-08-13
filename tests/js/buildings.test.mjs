@@ -241,7 +241,7 @@ const finite = (n) => Number.isFinite(n);
     const TIERS = [
         { scale: 0.72, lift: 0.8 },
         { scale: 0.88, lift: 1 },
-        { scale: 1, lift: 1.2 },
+        { scale: 1.6, lift: 1.2 },
     ];
 
     // The bug this stands for: the ghost was built from heightOf() alone and
@@ -258,6 +258,13 @@ const finite = (n) => Number.isFinite(n);
     assert.equal(ghostBox('housing', TIERS[1]).h, heightOf('housing'));
     assert.equal(ghostBox('housing', TIERS[2]).h, heightOf('housing') * 1.2);
     assert.equal(ghostBox('housing').w, 0.9, 'a placeable with no tiers previews unscaled');
+
+    // Large occupies a real 2x2, so its scale is read against 2 cells, not 1.
+    // It must leave a margin inside the block: filling it edge to edge reads as
+    // a seam against the 1x1 neighbours rather than as one large building.
+    const wide = ghostBox('housing', TIERS[2]).w;
+    assert.ok(wide > 1, 'a large structure must visibly outgrow a single cell');
+    assert.ok(wide < 1.8, `and still sit inside its 2x2 with a set-back, saw ${wide}`);
 
     // A road is 0.03 tall and would otherwise preview as nothing at all.
     assert.ok(ghostBox('road').h >= 0.3, 'flat structures still get a visible ghost');

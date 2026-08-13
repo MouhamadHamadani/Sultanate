@@ -15,7 +15,7 @@ const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
  */
 const SIDES = [[0, 1, 'south'], [1, 0, 'east'], [0, -1, 'north'], [-1, 0, 'west']];
 
-const SIZE_DEFAULT = { households: 1, cost: 1, upkeep: 1, radius: 1, min_pop: 0 };
+const SIZE_DEFAULT = { households: 1, cost: 1, upkeep: 1, radius: 1, min_pop: 0, footprint: 1 };
 
 export class Grid {
     constructor({ w, h, tiles = [], placeables, sizes = {} }) {
@@ -37,6 +37,20 @@ export class Grid {
             else this.byTile[p.tile] = p;
         }
 
+        /*
+         * One cell per grid square. A building larger than 1x1 puts all of its
+         * real state — type, building, size, decay — on a single *anchor* cell
+         * and leaves the rest of its footprint EMPTY but carrying `anchor`,
+         * which points back at it.
+         *
+         * That way round on purpose: every pass that walks the grid asking
+         * "what stands here" (upkeep, homes, sources, serialize) already skips
+         * EMPTY cells, so a 2x2 house is counted, billed, taxed and saved
+         * exactly once without any of them learning what a footprint is. What
+         * does have to learn is the small set of places that ask "is this cell
+         * free" or "what did I just click", and those go through isFree() and
+         * anchorOf().
+         */
         this.cells = Array.from({ length: w * h }, () => ({
             type: EMPTY,
             building: null,
@@ -45,6 +59,8 @@ export class Grid {
             rotation: 0,
             size: 'medium',
             decay: 0,
+            // Derived in recompute(), never stored — exactly like rotation.
+            anchor: null,
         }));
 
         for (const t of tiles) {
@@ -81,6 +97,17 @@ export class Grid {
         return Math.round(p.cost * (p.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).cost : 1));
     }
 
+    /** How many cells across a placed structure is: N of an NxN block. */
+    footprintOf(cell) {
+        return this.sizeOf(cell).footprint ?? 1;
+    }
+
+    /** The same figure, before anything is placed. Unknown tools are 1x1. */
+    footprintFor(toolId, size = 'medium') {
+        const p = this.placeables[toolId];
+        return p?.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).footprint ?? 1 : 1;
+    }
+
     idx(x, y) { return y * this.w + x; }
 
     inBounds(x, y) { return x >= 0 && x < this.w && y >= 0 && y < this.h; }
@@ -93,45 +120,125 @@ export class Grid {
             .filter(([nx, ny]) => this.inBounds(nx, ny));
     }
 
+    /**
+     * Every cell of the n-by-n block whose top-left corner is (x, y).
+     *
+     * Top-left, not centred on the cursor: the hover ghost already anchors at
+     * the cell under the pointer, and a centred convention would put half of a
+     * 2x2 above and left of where the player is actually pointing.
+     *
+     * @returns {Array<[number, number]>|null} null if any cell is off the grid
+     */
+    block(x, y, n = 1) {
+        const out = [];
+        for (let dy = 0; dy < n; dy++) {
+            for (let dx = 0; dx < n; dx++) {
+                if (!this.inBounds(x + dx, y + dy)) return null;
+                out.push([x + dx, y + dy]);
+            }
+        }
+        return out;
+    }
+
+    /** Can something be built here — empty, and not covered by a big neighbour. */
+    isFree(x, y) {
+        const c = this.at(x, y);
+        return Boolean(c) && c.type === EMPTY && !c.anchor;
+    }
+
+    /**
+     * Resolve any cell of a structure back to the one that holds its data.
+     *
+     * A 1x1 cell resolves to itself, so callers never need to know which kind
+     * they are holding — which is the point. Anything that inspects, demolishes
+     * or draws a cell must come through here rather than assume at(x, y) is
+     * self-contained.
+     *
+     * @returns {{x: number, y: number, cell: object}|null}
+     */
+    anchorOf(x, y) {
+        const c = this.at(x, y);
+        if (!c) return null;
+        if (!c.anchor) return { x, y, cell: c };
+
+        const { x: ax, y: ay } = c.anchor;
+        return { x: ax, y: ay, cell: this.at(ax, ay) };
+    }
+
     place(x, y, toolId, size = 'medium') {
         const p = this.placeables[toolId];
-        const c = this.at(x, y);
-        if (!p || !c || c.type !== EMPTY) return false;
+        if (!p) return false;
 
+        // All or nothing, exactly as the single-cell check always was: a 2x2
+        // that half-lands would leave two cells paid for and unusable.
+        const cells = this.block(x, y, this.footprintFor(toolId, size));
+        if (!cells || !cells.every(([cx, cy]) => this.isFree(cx, cy))) return false;
+
+        const c = this.at(x, y);
         c.type = p.tile;
         c.building = p.building ?? null;
         c.decay = 0;
         c.size = p.sizes ? size : 'medium';
+        // The other cells of the block are stamped by recompute(), from this
+        // one — there is nothing to write here.
         this.recompute();
         return true;
     }
 
     clear(x, y) {
-        const c = this.at(x, y);
-        if (!c || c.type === EMPTY) return false;
+        const a = this.anchorOf(x, y);
+        if (!a || a.cell.type === EMPTY) return false;
 
-        c.type = EMPTY;
-        c.building = null;
-        c.decay = 0;
-        c.size = 'medium';
+        // Clearing any cell of a large building clears all of it — but only the
+        // cells that building actually claimed, which is what `anchor` records.
+        // Walking its block geometrically instead would also wipe anything
+        // standing inside that block, and a town saved before footprints existed
+        // can legitimately have a neighbour there (see _stampAnchors).
+        for (const c of this.cells) {
+            if (c !== a.cell && (c.anchor?.x !== a.x || c.anchor?.y !== a.y)) continue;
+
+            Object.assign(c, {
+                type: EMPTY, building: null, decay: 0, size: 'medium', anchor: null,
+            });
+        }
+
         this.recompute();
         return true;
     }
 
     /**
-     * Bitmask of which orthogonal neighbours satisfy `matches`, in SIDES order
-     * (1 south, 2 east, 4 north, 8 west).
+     * Bitmask of which sides of the n-by-n block at (x, y) have a neighbouring
+     * cell satisfying `matches`, in SIDES order (1 south, 2 east, 4 north,
+     * 8 west).
      *
      * Deliberately not water-specific: roads want exactly the same treatment,
      * and so will walls. Pass a predicate, get a 0-15 variant key back.
      *
+     * This is also the one footprint-neighbour walk in the file — water reach,
+     * road adjacency and door rotation all ask it the same question about the
+     * same perimeter, so a large building cannot end up watered by one rule and
+     * unroaded by another. A side counts once however many of its cells match,
+     * which is the dedupe the perimeter needs.
+     *
      * @param {(cell: object, x: number, y: number) => boolean} matches
+     * @param {number} n footprint span; 1 for everything that is not large
      */
-    autotileMask(x, y, matches) {
+    autotileMask(x, y, matches, n = 1) {
         let mask = 0;
+
         SIDES.forEach(([dx, dy], bit) => {
-            const n = this.at(x + dx, y + dy);
-            if (n && matches(n, x + dx, y + dy)) mask |= 1 << bit;
+            for (let i = 0; i < n; i++) {
+                // Step one cell off the block: past its far edge in the
+                // direction of travel, and along the side otherwise.
+                const nx = x + (dx === 0 ? i : (dx > 0 ? n : -1));
+                const ny = y + (dy === 0 ? i : (dy > 0 ? n : -1));
+                const c = this.at(nx, ny);
+
+                if (c && matches(c, nx, ny)) {
+                    mask |= 1 << bit;
+                    break;
+                }
+            }
         });
 
         return mask;
@@ -148,9 +255,18 @@ export class Grid {
                 const c = this.at(x, y);
                 const p = c.building && this.byBuilding[c.building];
                 if (p && p.role === role) {
+                    // Two points, deliberately. (x, y) is the anchor cell — a
+                    // real grid square, which is what the water flood walks and
+                    // what the inspector looks a building up by. (cx, cy) is the
+                    // footprint's centre, which is where the coverage radius is
+                    // measured from: stamping a 2x2's circle from its top-left
+                    // corner would sit visibly half a cell off in both axes.
+                    const n = this.footprintOf(c);
                     out.push({
                         x,
                         y,
+                        cx: x + (n - 1) / 2,
+                        cy: y + (n - 1) / 2,
                         radius: Math.round(p.radius * this.sizeOf(c).radius),
                         category: p.category ?? null,
                     });
@@ -204,7 +320,7 @@ export class Grid {
     previewWater(x, y, toolId) {
         const p = this.placeables[toolId];
         const c = this.at(x, y);
-        if (!p || !c || c.type !== EMPTY) return null;
+        if (!p || !this.isFree(x, y)) return null;
 
         const was = { type: c.type, building: c.building };
         c.type = p.tile;
@@ -222,6 +338,8 @@ export class Grid {
      * recomputed together after any edit rather than patched incrementally.
      */
     recompute() {
+        this._stampAnchors();
+
         const wet = this.floodWater();
         this.wet = wet;
 
@@ -229,22 +347,42 @@ export class Grid {
             for (let x = 0; x < this.w; x++) {
                 const i = this.idx(x, y);
                 const c = this.cells[i];
-                const home = c.type === 'residential';
 
-                c.watered = home
-                    ? this.neighbours(x, y).some(([nx, ny]) => wet[this.idx(nx, ny)])
-                    : Boolean(wet[i]);
-
-                if (!home) {
+                // A covered cell holds nothing of its own — everything about
+                // the building it belongs to lives on the anchor.
+                if (c.anchor) {
+                    c.watered = false;
                     c.roaded = false;
                     c.rotation = 0;
                     continue;
                 }
 
-                // One orthogonal neighbour check — no pathfinding, no route to
-                // the centre. Touching a road is the whole requirement.
-                const roads = this.autotileMask(x, y, (n) => n.type === 'road');
-                c.roaded = roads !== 0;
+                const home = c.type === 'residential';
+                const n = this.footprintOf(c);
+
+                // A large house is fed if *any* cell of its footprint touches a
+                // wet tile — one channel along one side waters the whole block.
+                c.watered = home
+                    ? this.autotileMask(x, y, (_, nx, ny) => Boolean(wet[this.idx(nx, ny)]), n) !== 0
+                    : Boolean(wet[i]);
+
+                // Housing turns its door to the road. So do the structures whose
+                // geometry actually has a front — see `faces` in the catalog. A
+                // well or a garden has no entrance to point anywhere.
+                if (!home && !this.placeableAt(c)?.faces) {
+                    c.roaded = false;
+                    c.rotation = 0;
+                    continue;
+                }
+
+                // One neighbour check per side of the footprint — no
+                // pathfinding, no route to the centre. Touching a road is the
+                // whole requirement.
+                const roads = this.autotileMask(x, y, (nb) => nb.type === 'road', n);
+                // Only a dwelling's road connection is a game rule; a souk
+                // facing the street is rendering. Keeping `roaded` home-only
+                // also keeps the save payload saying what it always said.
+                c.roaded = home && roads !== 0;
                 // Door faces the first road side in SIDES order (south, east,
                 // north, west), so a corner house picks deterministically and
                 // stops rotating every time a neighbour changes.
@@ -253,13 +391,59 @@ export class Grid {
         }
     }
 
-    /** Flag every cell within one source's radius. */
+    /**
+     * Work out which cells each large building covers.
+     *
+     * Anchors are derived, never stored — not between edits and not in the save
+     * payload — for exactly the reason rotation is not: they are a pure function
+     * of where the anchor cells are and how big each one is. So `serialize()`
+     * keeps emitting one row per building rather than four, and a town saved
+     * before footprints existed comes back with its anchors filled in for free,
+     * with no migration and no new column.
+     */
+    _stampAnchors() {
+        for (const c of this.cells) c.anchor = null;
+
+        for (let y = 0; y < this.h; y++) {
+            for (let x = 0; x < this.w; x++) {
+                const c = this.cells[this.idx(x, y)];
+                if (c.type === EMPTY) continue;
+
+                const n = this.footprintOf(c);
+                if (n < 2) continue;
+
+                /*
+                 * Only ever claim empty ground.
+                 *
+                 * place() guarantees that for anything built since footprints
+                 * existed. What it does not cover is a town saved before them,
+                 * where a large building was 1x1 and a neighbour could stand
+                 * where its block now falls. Claiming that neighbour would hide
+                 * it from the renderer and cut it off from water and roads
+                 * permanently — an invisible house quietly rotting. Leaving it
+                 * alone costs a cosmetic overlap that fixes itself the moment
+                 * either building is demolished.
+                 *
+                 * A block running off the edge is the same class of legacy or
+                 * doctored data: stamp what is on the grid and let the rest go.
+                 */
+                for (const [cx, cy] of this.block(x, y, n) ?? []) {
+                    if (cx === x && cy === y) continue;
+
+                    const covered = this.cells[this.idx(cx, cy)];
+                    if (covered.type === EMPTY) covered.anchor = { x, y };
+                }
+            }
+        }
+    }
+
+    /** Flag every cell within one source's radius of its footprint centre. */
     _stamp(mask, s) {
         const r2 = s.radius * s.radius;
         for (let y = 0; y < this.h; y++) {
             for (let x = 0; x < this.w; x++) {
-                const dx = x - s.x;
-                const dy = y - s.y;
+                const dx = x - s.cx;
+                const dy = y - s.cy;
                 if (dx * dx + dy * dy <= r2) mask[this.idx(x, y)] = 1;
             }
         }

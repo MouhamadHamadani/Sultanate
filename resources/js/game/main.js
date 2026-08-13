@@ -8,6 +8,7 @@
 import { Grid } from './grid.js';
 import { tick, diagnose, advanceDecay, residentsOf } from './tick.js';
 import { Scene } from './scene.js';
+import { thumbnails } from './thumbnails.js';
 import { createSaver } from './save.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
@@ -191,8 +192,12 @@ function paintInspector() {
     // Reach is size-scaled, so read it off the grid rather than off the catalog.
     const reach = p ? grid.sources(p.role).find((s) => s.x === x && s.y === y)?.radius : null;
 
+    // A large building spans a block; say so, since the cell reference below is
+    // its top-left corner rather than the whole of what is selected.
+    const span = grid.footprintOf(cell);
+
     const rows = [
-        ['Cell', `${x}, ${y}`],
+        ['Cell', span > 1 ? `${x}, ${y} — ${span}×${span}` : `${x}, ${y}`],
         ['Type', ruined ? 'ruin' : cell.type],
         ['Size', built?.sizes ? (sizes[cell.size]?.label ?? cell.size) : '—'],
         ['Water', home ? (cell.watered ? 'Connected' : 'Not connected') : '—'],
@@ -225,7 +230,7 @@ function paintInspector() {
         </button>`;
 
     hud('demolish').addEventListener('click', () => demolish(x, y));
-    scene.showCoverage(x, y, reach ?? 0);
+    scene.showCoverage(x, y, reach ?? 0, span);
 }
 
 /* ── actions ──────────────────────────────────────────────────────────── */
@@ -342,7 +347,10 @@ function place(x, y) {
         return;
     }
     if (!grid.place(x, y, tool, size)) {
-        status('cell occupied');
+        // A large building needs its whole block, and the ghost has already
+        // shown which cell is in the way — this only has to say why.
+        const n = grid.footprintFor(tool, size);
+        status(n > 1 ? `${p.label} needs a clear ${n}×${n}` : 'cell occupied');
         return;
     }
 
@@ -372,7 +380,10 @@ scene.onPick = ([x, y], shift) => {
     if (shift || tool === DEMOLISH) return demolish(x, y);
     if (tool) return place(x, y);
 
-    selected = grid.at(x, y).type === 'empty' ? null : [x, y];
+    // Clicking any quarter of a 2x2 inspects the building, not the empty-looking
+    // cell it covers — the anchor is where all of its state lives.
+    const a = grid.anchorOf(x, y);
+    selected = a.cell.type === 'empty' ? null : [a.x, a.y];
     paintInspector();
 };
 
@@ -396,6 +407,28 @@ scene.onHover = (cell) => {
 
 document.querySelectorAll('[data-tool]').forEach((btn) => {
     btn.addEventListener('click', () => selectTool(btn.dataset.tool));
+});
+
+/*
+ * Swap each button's glyph for a render of the actual structure.
+ *
+ * Deliberately not awaited and deliberately not fatal: the panel is fully usable
+ * with the glyphs it ships with, so a machine that cannot render these keeps
+ * them — same fallback the scene itself takes, one step further down. Every kind
+ * is drawn once at boot and cached in the returned map.
+ */
+const kindOfTool = (id) => placeables[id]?.building ?? id;
+
+thumbnails(Object.keys(placeables).map(kindOfTool)).then((art) => {
+    document.querySelectorAll('[data-tool]').forEach((btn) => {
+        const url = art[kindOfTool(btn.dataset.tool)];
+        // Demolish has no geometry, and neither has anything if WebGL is out.
+        if (!url) return;
+
+        const glyph = btn.querySelector('[data-part="glyph"]');
+        glyph.textContent = '';
+        glyph.style.background = `center/contain no-repeat url(${url})`;
+    });
 });
 
 hud('clear-tool').addEventListener('click', () => selectTool(null));

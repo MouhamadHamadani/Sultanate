@@ -126,3 +126,42 @@ changes; not a signal either way, just re-check locally.
   deliberately survives, since hiding the panel is most useful mid-placement.
 - Verified: `npm test` and `php artisan test` both green here (73 tests / 405
   assertions), `npm run build` clean, landing hero boots the new souk kinds.
+
+## Multi-cell footprints, menu, entrances (2026-08-13, batch 2)
+
+- **Right-click used to place, then cancel.** `pointerdown`/`pointerup` in
+  `scene.js` ignored `e.button`, so the right button ran the whole placement
+  path and the `contextmenu` handler cancelled *after* it. Both listeners are
+  now left-button-only. No headless coverage — `scene.js` needs a DOM and a
+  GPU — so it lives in `REPORT.md` §9 "verified by hand".
+- **Starting treasury 1,500 → 3,000.** One place: `config/sultanate.php`.
+  `EconomyTest` now pins both a floor (must afford a well, channel, souk, street
+  and six houses) and a ceiling (under 4× that).
+- **Large is a real 2×2.** `footprint` per size tier in config. One **anchor**
+  cell holds all the state; the covered cells stay `EMPTY` and carry
+  `anchor: {x, y}`, which is what makes every existing grid walk (upkeep,
+  `homes()`, `sources()`, `serialize()`) count a large building exactly once
+  with no changes. Anchors are derived in `recompute()`, never stored — like
+  rotation — so there is no migration and no new column. Go through
+  `Grid#isFree` and `Grid#anchorOf` rather than assuming `at(x, y)` is
+  self-contained. Placement anchors at the block's **top-left**.
+- `autotileMask(x, y, matches, n)` is now the single footprint-perimeter walk:
+  water reach, road connection and door rotation all use it.
+- **Large-tier numbers were re-tuned** because 2×2 changed what they mean —
+  ×2.5 households / ×2.67 cost / ×2.5 upkeep / ×1.6 radius, reasoning and the
+  four-cottages comparison in `REPORT.md` §7 and beside the table in config.
+- **Entrance rotation** extended from housing to souk, watchtower, hakim and
+  mosque via a `faces` flag in the catalog. Well and garden deliberately excluded
+  — nothing to point at a road.
+- **Build panel is grouped** by a `group` key (`infrastructure`/`housing`/
+  `trade`/`services`). Named `group`, *not* `category`: `category` is already the
+  souks' trade good.
+- **`thumbnails.js`** renders each placeable once at boot into a data URL for the
+  panel buttons. Imports Three.js *dynamically* inside a try/catch — that is both
+  the no-WebGL fallback (glyphs stay) and what makes the fallback testable under
+  node, where `three` does not resolve.
+- Verified here: `npm test` (three scripts) and `php artisan test` green
+  (75 tests / 443 assertions), `npm run build` clean, and the whole batch driven
+  in a real browser against the built bundle — scene graph, ghost states, panel
+  grouping, thumbnails. No screenshot: the browser pane was never displayed, so
+  the page never composited. See `REPORT.md` §9.
