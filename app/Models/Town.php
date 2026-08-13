@@ -53,13 +53,19 @@ class Town extends Model
         return $this->hasManyThrough(Building::class, Tile::class);
     }
 
-    /** Blank grid for a brand-new town. */
-    public static function startFor(User $user, string $name): self
+    /**
+     * Blank grid for a brand-new town.
+     *
+     * @param int|null $w defaults to the medium preset (== the old fixed
+     *                     grid) so every existing caller that doesn't pass a
+     *                     size keeps founding the same town it always did.
+     */
+    public static function startFor(User $user, string $name, ?int $w = null, ?int $h = null): self
     {
         $town = $user->towns()->create([
             'name' => $name,
-            'grid_w' => config('sultanate.grid.w'),
-            'grid_h' => config('sultanate.grid.h'),
+            'grid_w' => $w ?? config('sultanate.grid.w'),
+            'grid_h' => $h ?? config('sultanate.grid.h'),
             'treasury' => config('sultanate.starting_treasury'),
         ]);
 

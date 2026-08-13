@@ -80,42 +80,71 @@
         </div>
 
         {{-- ── build panel ────────────────────────────────────────────── --}}
-        <div class="absolute left-3.5 top-[70px] w-58 border border-edge bg-panel/95 backdrop-blur">
-            <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
+        {{-- max-h rather than bottom-N: the panel has to shrink to its header
+             when collapsed, which a pinned bottom edge would not let it do.
+             70px clears the resource bar, 44px the status bar and a margin. --}}
+        <div class="absolute left-3.5 top-[70px] flex max-h-[calc(100vh-114px)] w-58 flex-col border border-edge bg-panel/95 backdrop-blur">
+            <div class="flex flex-none items-center justify-between border-b border-hairline px-3.5 py-2.5">
                 <span class="label-mono">Build</span>
-                <button data-hud="clear-tool" class="text-[11px] text-[#4a3d29] hover:text-parchment">clear</button>
+                <span class="flex items-center gap-3">
+                    <button data-hud="clear-tool" class="text-[11px] text-[#4a3d29] hover:text-parchment">clear</button>
+                    {{-- Stays visible when the body below is hidden: it is the
+                         only way back. main.js swaps the glyph. --}}
+                    <button data-hud="collapse-panel" title="Hide the build panel"
+                            class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
+                </span>
             </div>
 
-            @foreach (config('sultanate.placeables') as $id => $p)
-                <button data-tool="{{ $id }}"
-                        class="flex w-full items-center gap-3 border-b border-[#1a150e] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
+            {{-- min-h-0 is what actually lets this scroll: a flex child will not
+                 shrink below its content height without it. Scrollbar toned to
+                 the panel — the platform default is a bright bar on near-black. --}}
+            <div data-hud="build-body"
+                 class="min-h-0 overflow-y-auto [scrollbar-color:var(--color-edge)_transparent] [scrollbar-width:thin]">
+                @foreach (config('sultanate.placeables') as $id => $p)
+                    <button data-tool="{{ $id }}"
+                            class="flex w-full items-center gap-3 border-b border-[#1a150e] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
+                        <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
+                              data-part="glyph">{{ $p['glyph'] }}</span>
+                        <span class="flex-1">
+                            <span class="block text-[13px] leading-tight font-medium text-parchment">{{ $p['label'] }}</span>
+                            <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ $p['desc'] }}</span>
+                        </span>
+                        <span class="font-mono text-[11px] whitespace-nowrap text-gold">{{ $p['cost'] }}</span>
+                    </button>
+                @endforeach
+
+                {{-- Not a placeable: no cost, no size, and it rides the same
+                     `tool` slot as the list above so selecting it drops
+                     whatever was held. Set apart by the rule and the rust. --}}
+                <button data-tool="demolish"
+                        class="flex w-full items-center gap-3 border-b border-[#1a150e] border-t-2 border-t-[#241d14] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
                     <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
-                          data-part="glyph">{{ $p['glyph'] }}</span>
+                          data-part="glyph">✕</span>
                     <span class="flex-1">
-                        <span class="block text-[13px] leading-tight font-medium text-parchment">{{ $p['label'] }}</span>
-                        <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ $p['desc'] }}</span>
+                        <span class="block text-[13px] leading-tight font-medium text-parchment">Demolish</span>
+                        <span class="mt-0.5 block text-[11px] leading-snug text-muted">Clears tiles, one after another</span>
                     </span>
-                    <span class="font-mono text-[11px] whitespace-nowrap text-gold">{{ $p['cost'] }}</span>
+                    <span class="font-mono text-[11px] whitespace-nowrap text-[#4a3d29]">no refund</span>
                 </button>
-            @endforeach
 
-            {{-- Shown only while a placeable with size variants is selected;
-                 main.js fills in each tier's price and greys the locked ones. --}}
-            <div class="hidden border-t border-hairline px-3.5 py-2.5" data-hud="sizes">
-                <div class="label-mono mb-2">Size</div>
-                <div class="flex gap-1.5">
-                    @foreach (config('sultanate.sizes') as $id => $s)
-                        <button data-size="{{ $id }}"
-                                class="flex-1 border border-edge px-1.5 py-1 text-center text-dim hover:border-gold">
-                            <span class="block text-[11px] leading-tight">{{ $s['label'] }}</span>
-                            <span class="block font-mono text-[10px] leading-tight" data-part="price"></span>
-                        </button>
-                    @endforeach
+                {{-- Shown only while a placeable with size variants is selected;
+                     main.js fills in each tier's price and greys the locked ones. --}}
+                <div class="hidden border-t border-hairline px-3.5 py-2.5" data-hud="sizes">
+                    <div class="label-mono mb-2">Size</div>
+                    <div class="flex gap-1.5">
+                        @foreach (config('sultanate.sizes') as $id => $s)
+                            <button data-size="{{ $id }}"
+                                    class="flex-1 border border-edge px-1.5 py-1 text-center text-dim hover:border-gold">
+                                <span class="block text-[11px] leading-tight">{{ $s['label'] }}</span>
+                                <span class="block font-mono text-[10px] leading-tight" data-part="price"></span>
+                            </button>
+                        @endforeach
+                    </div>
                 </div>
-            </div>
 
-            <div class="border-t border-hairline px-3.5 py-2.5 text-[11px] leading-snug text-muted" data-hud="hint">
-                Pick a structure to preview it on the map.
+                <div class="border-t border-hairline px-3.5 py-2.5 text-[11px] leading-snug text-muted" data-hud="hint">
+                    Pick a structure to preview it on the map.
+                </div>
             </div>
         </div>
 
@@ -126,7 +155,8 @@
                     <div class="label-mono mb-2">Nothing selected</div>
                     <p class="text-xs leading-relaxed text-muted">
                         Click any tile to read its water, order and tax figures.
-                        Coverage radius is drawn on the ground. Shift-click to demolish.
+                        Coverage radius is drawn on the ground. Shift-click to demolish
+                        a single tile — nothing is refunded.
                     </p>
                 </div>
             </div>
@@ -159,6 +189,7 @@
             <span class="font-mono text-[10px] tracking-[.12em] text-dim" data-hud="save">—</span>
             <span class="ml-auto flex gap-4 text-[11px] text-[#6a5c46]">
                 <span>Drag — orbit</span><span>Scroll — zoom</span><span>Click — place / select</span>
+                <span>Right-click / Esc — cancel</span>
             </span>
         </div>
     </div>

@@ -54,9 +54,27 @@ function dryRate(x, y, K) {
     return Math.max(1, Math.round(K.decay_per_dry_tick * (0.5 + ((hash % 256) / 255))));
 }
 
+/**
+ * How many people a dwelling actually holds.
+ *
+ * A house with no channel or no road beside it is inert — it houses nobody,
+ * whatever its size says — and rubble holds nobody at all. Shared with the
+ * inspector so the panel cannot report residents the capacity maths never
+ * counted.
+ */
+export function residentsOf(grid, cell, K) {
+    if (cell.type !== 'residential' || cell.decay >= K.ruined_at) return 0;
+    if (!cell.watered || !cell.roaded) return 0;
+
+    return Math.round(K.residents_per_home * grid.sizeOf(cell).households);
+}
+
 export function tick(grid, stats, K) {
     const taxable = grid.coverage('tax');
     const ordered = grid.coverage('order');
+    // One mask per trade good. Merged tax coverage cannot answer "how many
+    // different goods reach this house", which is the whole mechanic.
+    const goods = Object.values(grid.coverageByCategory());
     const all = grid.homes(K.ruined_at);
 
     // Rubble houses nobody, pays nothing, and cannot be blamed for disorder.
@@ -67,6 +85,7 @@ export function tick(grid, stats, K) {
     let fed = 0;
     let served = 0;
     let capacity = 0;
+    let pool = 0;
 
     for (const h of homes) {
         const i = grid.idx(h.x, h.y);
@@ -76,11 +95,18 @@ export function tick(grid, stats, K) {
         // Water AND a road on one of its four sides. A house the carts cannot
         // reach houses nobody, whatever the channel does.
         served++;
-        capacity += Math.round(K.residents_per_home * h.households);
+        capacity += residentsOf(grid, grid.at(h.x, h.y), K);
 
         // A served home only pays tax when a souk is close enough to collect
-        // it, and pays in proportion to how many households it holds.
+        // it, and pays in proportion to how many households it holds. Which
+        // *kind* of souk makes no difference to the tax — deliberately, so a
+        // second stall over the same houses is never a way to earn more.
         if (taxable[i]) income += Math.round(K.tax_per_watered_home * h.households);
+
+        // A quarter with meat, wool and dates all in reach fills faster than
+        // one with a single stall. Strictly additive: a home no souk reaches
+        // contributes exactly 1, as it did before categories existed.
+        pool += 1 + (K.growth_bonus_per_category ?? 0) * goods.filter((m) => m[i]).length;
     }
 
     // Blight counts against order whether the house is standing or fallen.
@@ -95,6 +121,10 @@ export function tick(grid, stats, K) {
     // A home grows when it is served and the town is orderly enough; every
     // other home bleeds people at the same flat rate.
     const growing = orderLevel > K.order_floor_for_growth ? served : 0;
+    // The same houses, weighted by how many trade goods reach them. Rounded
+    // once at the end rather than per house, so the bonus is not lost to
+    // rounding on a town of two or three homes.
+    const growth = growing ? Math.round(pool) : 0;
 
     // Ruins bleed too — otherwise a town of pure rubble has nothing shrinking
     // and its population freezes instead of emptying.
@@ -105,7 +135,7 @@ export function tick(grid, stats, K) {
     // ceiling is not applied downward, so when capacity collapses the town
     // empties at the decline rate, household by household, rather than
     // evaporating in the tick the last well fails.
-    let population = stats.population + K.growth_per_tick * growing - K.decline_per_tick * shrinking;
+    let population = stats.population + K.growth_per_tick * growth - K.decline_per_tick * shrinking;
     if (population > stats.population) population = Math.min(population, capacity);
     population = Math.max(0, population);
 

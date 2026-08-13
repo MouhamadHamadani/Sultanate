@@ -1,0 +1,139 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Livewire\TownDashboard;
+use App\Models\Town;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+/**
+ * Founding a town — specifically the size picker, which is the only part of
+ * the dashboard that turns a UI choice into a column value the game then has
+ * to live with for the town's whole life.
+ */
+class TownDashboardTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function found(User $user, array $set): \Livewire\Features\SupportTesting\Testable
+    {
+        $component = Livewire::actingAs($user)->test(TownDashboard::class);
+
+        foreach ($set as $key => $value) {
+            $component->set($key, $value);
+        }
+
+        return $component->call('found');
+    }
+
+    public static function presets(): array
+    {
+        return [['small'], ['medium'], ['large']];
+    }
+
+    #[DataProvider('presets')]
+    public function test_each_preset_founds_a_town_at_exactly_its_configured_size(string $preset): void
+    {
+        $user = User::factory()->create();
+        $expected = config("sultanate.town_sizes.{$preset}");
+
+        $this->found($user, ['name' => 'Qasr al-Malih', 'sizePreset' => $preset])
+            ->assertHasNoErrors();
+
+        $town = Town::firstWhere('user_id', $user->id);
+
+        $this->assertNotNull($town);
+        $this->assertSame($expected['w'], $town->grid_w);
+        $this->assertSame($expected['h'], $town->grid_h);
+        // The tile rows are what the game actually reads, so a right-sized
+        // column with a wrong-sized grid behind it would still be broken.
+        $this->assertSame($expected['w'] * $expected['h'], $town->tiles()->count());
+    }
+
+    public function test_a_custom_size_inside_the_bounds_persists_verbatim(): void
+    {
+        $user = User::factory()->create();
+
+        $this->found($user, [
+            'name' => 'Bir Sahra',
+            'sizePreset' => 'custom',
+            'customW' => 40,
+            'customH' => 18,
+        ])->assertHasNoErrors();
+
+        $town = Town::firstWhere('user_id', $user->id);
+
+        $this->assertSame(40, $town->grid_w);
+        $this->assertSame(18, $town->grid_h);
+        $this->assertSame(40 * 18, $town->tiles()->count());
+    }
+
+    /**
+     * Data providers run before the framework boots, so the bound itself can't
+     * be read here — only which end of it to step past.
+     */
+    public static function outOfBounds(): array
+    {
+        return [
+            'width under the floor' => ['customW', 'min', -1],
+            'width over the ceiling' => ['customW', 'max', 1],
+            'height under the floor' => ['customH', 'min', -1],
+            'height over the ceiling' => ['customH', 'max', 1],
+        ];
+    }
+
+    /**
+     * Rejected outright, not silently clamped — a player who typed 200 should
+     * be told, not handed a 60-wide town they didn't ask for.
+     */
+    #[DataProvider('outOfBounds')]
+    public function test_a_custom_size_outside_the_bounds_is_rejected(string $field, string $bound, int $step): void
+    {
+        $user = User::factory()->create();
+        $value = config("sultanate.town_size_bounds.{$bound}") + $step;
+
+        $this->found($user, [
+            'name' => 'Bir Sahra',
+            'sizePreset' => 'custom',
+            'customW' => 24,
+            'customH' => 20,
+            $field => $value,
+        ])->assertHasErrors($field);
+
+        $this->assertSame(0, $user->towns()->count());
+    }
+
+    public function test_a_custom_size_needs_both_dimensions(): void
+    {
+        $user = User::factory()->create();
+
+        $this->found($user, ['name' => 'Bir Sahra', 'sizePreset' => 'custom'])
+            ->assertHasErrors(['customW', 'customH']);
+
+        $this->assertSame(0, $user->towns()->count());
+    }
+
+    public function test_an_unknown_preset_is_rejected(): void
+    {
+        $user = User::factory()->create();
+
+        $this->found($user, ['name' => 'Bir Sahra', 'sizePreset' => 'enormous'])
+            ->assertHasErrors('sizePreset');
+
+        $this->assertSame(0, $user->towns()->count());
+    }
+
+    /** Regression guard: the size picker must not have loosened name validation. */
+    public function test_a_town_still_needs_a_name(): void
+    {
+        $user = User::factory()->create();
+
+        $this->found($user, ['name' => ''])->assertHasErrors('name');
+
+        $this->assertSame(0, $user->towns()->count());
+    }
+}

@@ -48,8 +48,10 @@ async function boot() {
     lay(2, 2, 'mosque');
     lay(11, 2, 'watchtower');
     lay(4, 9, 'hakim');
-    lay(9, 8, 'souk');
-    lay(10, 9, 'souk');
+    // Two trades, two awning colours — a postcard wants the market to look
+    // like a market rather than the same stall twice.
+    lay(9, 8, 'souk_meat');
+    lay(10, 9, 'souk_dates');
 
     for (const [x, y] of [
         [2, 5], [4, 5], [5, 5], [6, 5], [8, 5], [9, 5], [10, 5], [11, 5],

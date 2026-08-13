@@ -105,12 +105,20 @@ class DatabaseSeeder extends Seeder
         // behind it has.
         $put(11, 13, 'hakim');
 
-        // Souks sit on the channel bank, spaced four apart rather than
-        // clustered. Their radius is only 4, so overlapping stalls collect the
-        // same houses twice and pay upkeep for the privilege — spreading them
-        // is the difference between this town earning and losing money.
-        foreach ([[5, 11], [9, 11], [13, 11], [17, 11]] as [$x, $y]) {
-            $put($x, $y, 'souk');
+        // Souks sit on the channel bank, spread along it rather than clustered:
+        // their radius is only 4, so a huddle of stalls collects the same houses
+        // over and over and pays upkeep for the privilege. At this spacing the
+        // four between them still reach every house in both rows.
+        //
+        // One stall per trade good, ordered so the middle of the strip has all
+        // three in reach and the two ends have one — the town opens on a worked
+        // example of what categories do, with the fast-growing centre and the
+        // slower ends in the same street and no tutorial needed to see it.
+        // Three apart rather than four: at four, no house on the bank could
+        // reach three different goods at once, and the mechanic would be
+        // invisible in the one town every new player is shown.
+        foreach ([[6, 11, 'meat'], [9, 11, 'wool'], [12, 11, 'dates'], [15, 11, 'meat']] as [$x, $y, $good]) {
+            $put($x, $y, "souk_{$good}");
         }
 
         // A service lane behind the northern housing row. The design's street

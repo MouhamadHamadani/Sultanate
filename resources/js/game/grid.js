@@ -137,7 +137,10 @@ export class Grid {
         return mask;
     }
 
-    /** Every placed building whose config role matches, with its radius. */
+    /**
+     * Every placed building whose config role matches, with its radius and —
+     * for souks — the trade good it deals in.
+     */
     sources(role) {
         const out = [];
         for (let y = 0; y < this.h; y++) {
@@ -145,7 +148,12 @@ export class Grid {
                 const c = this.at(x, y);
                 const p = c.building && this.byBuilding[c.building];
                 if (p && p.role === role) {
-                    out.push({ x, y, radius: Math.round(p.radius * this.sizeOf(c).radius) });
+                    out.push({
+                        x,
+                        y,
+                        radius: Math.round(p.radius * this.sizeOf(c).radius),
+                        category: p.category ?? null,
+                    });
                 }
             }
         }
@@ -245,22 +253,49 @@ export class Grid {
         }
     }
 
+    /** Flag every cell within one source's radius. */
+    _stamp(mask, s) {
+        const r2 = s.radius * s.radius;
+        for (let y = 0; y < this.h; y++) {
+            for (let x = 0; x < this.w; x++) {
+                const dx = x - s.x;
+                const dy = y - s.y;
+                if (dx * dx + dy * dy <= r2) mask[this.idx(x, y)] = 1;
+            }
+        }
+        return mask;
+    }
+
     /** Mask of cells inside any radius of a building with this role. */
     coverage(role) {
         const mask = new Uint8Array(this.w * this.h);
-
-        for (const s of this.sources(role)) {
-            const r2 = s.radius * s.radius;
-            for (let y = 0; y < this.h; y++) {
-                for (let x = 0; x < this.w; x++) {
-                    const dx = x - s.x;
-                    const dy = y - s.y;
-                    if (dx * dx + dy * dy <= r2) mask[this.idx(x, y)] = 1;
-                }
-            }
-        }
+        for (const s of this.sources(role)) this._stamp(mask, s);
 
         return mask;
+    }
+
+    /**
+     * One coverage mask per trade good, rather than the single merged mask
+     * coverage('tax') gives.
+     *
+     * Tax only ever asks "is any souk in reach", which is why that one merged
+     * mask was enough. Categories ask "how many *different* goods reach this
+     * house", and that cannot be recovered from a merged mask — four meat
+     * souks and one of each look identical in it.
+     *
+     * @returns {Object<string, Uint8Array>} keyed by category; a category with
+     *          nothing built for it is simply absent
+     */
+    coverageByCategory() {
+        const out = {};
+
+        for (const s of this.sources('tax')) {
+            if (!s.category) continue;
+            out[s.category] ??= new Uint8Array(this.w * this.h);
+            this._stamp(out[s.category], s);
+        }
+
+        return out;
     }
 
     /**

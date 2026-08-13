@@ -178,6 +178,22 @@ class AuthTest extends TestCase
         $this->assertSame(config('sultanate.starting_treasury'), $town->treasury);
     }
 
+    /**
+     * startFor() grew optional size arguments; every caller that predates them
+     * (the seeder, the other test files) must keep landing on the same town it
+     * always founded.
+     */
+    public function test_founding_without_a_size_still_uses_the_medium_preset(): void
+    {
+        $town = Town::startFor($this->user(), 'Qasr al-Malih');
+        $medium = config('sultanate.town_sizes.medium');
+
+        $this->assertSame($medium['w'], $town->grid_w);
+        $this->assertSame($medium['h'], $town->grid_h);
+        $this->assertSame(config('sultanate.grid.w'), $town->grid_w);
+        $this->assertSame(config('sultanate.grid.h'), $town->grid_h);
+    }
+
     public function test_a_user_may_hold_more_than_one_town(): void
     {
         $user = $this->user();

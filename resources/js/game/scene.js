@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { PALETTE, describe, heightOf } from './buildings.js';
+import { PALETTE, describe, ghostBox } from './buildings.js';
 
 // One geometry per primitive type, scaled per mesh. Keeps allocation flat as
 // the town grows instead of one geometry per box.
@@ -34,6 +34,11 @@ function kindOf(cell) {
     return null;
 }
 
+// Boundary/grid-line opacity, idle vs. while a build tool is selected — the
+// border matters most exactly when the player is about to place something.
+const EDGE_OPACITY = { idle: 0.75, building: 1 };
+const GRID_OPACITY = { idle: 0.25, building: 0.45 };
+
 const UNIT_PLATE = new THREE.PlaneGeometry(0.86, 0.86);
 
 /** Flat overlay tiles for the water-reach preview. */
@@ -57,6 +62,7 @@ export class Scene {
         this.ruinedAt = ruinedAt;
         this.onPick = () => {};
         this.onHover = () => {};
+        this.onCancel = () => {};
 
         // Transparent clear: the sky is a CSS gradient on #stage, which is a
         // gradient for free instead of a skybox shader.
@@ -68,9 +74,29 @@ export class Scene {
         mount.appendChild(this.renderer.domElement);
 
         this.scene = new THREE.Scene();
-        this.scene.fog = new THREE.Fog(0xd9cfb4, 45, 110);
 
-        this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 250);
+        // Every distance below is a multiple of the town's footprint, since
+        // size is now chosen at founding instead of fixed at 24x20. Constant
+        // terms were tried first and don't work: they dominate a small town
+        // and vanish on a large one, so the two ends can't both look right.
+        const span = Math.max(grid.w, grid.h);
+
+        // Measured against the frustum, not guessed: framing all four corners
+        // at the default pitch needs a shade under 1.9x the long side.
+        const maxOrbit = span * 2;
+
+        // Hills ring the town outside the camera's reach. At maxOrbit the
+        // camera is only ~0.66x that out horizontally, so this clears the
+        // hills' own bases and the camera can never end up standing in one.
+        this.worldRing = maxOrbit * 1.35;
+        const worldEdge = this.worldRing * 1.9;  // ground's true edge, past the ring's jitter
+
+        // Fog opens past the furthest town corner so the town itself is never
+        // hazed, and closes well inside worldEdge so the ground fades out
+        // rather than ending on a visible seam.
+        this.scene.fog = new THREE.Fog(0xd9cfb4, this.worldRing, worldEdge - 10);
+
+        this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, Math.max(250, worldEdge * 1.5));
         this.camera.position.set(
             grid.w * 0.75,
             hero ? grid.w * 0.34 : grid.w * 0.62,   // hero sits low, near the horizon
@@ -82,7 +108,28 @@ export class Scene {
         this.controls.enableDamping = true;
         this.controls.maxPolarAngle = Math.PI / 2.2;
         this.controls.minDistance = 6;
-        this.controls.maxDistance = 80;
+        // Was a flat 80, which framed the old fixed 24x20 and nothing else:
+        // too far out for a small town, nowhere near enough to see a large
+        // one. Still bounded, so the empty plain past the hills stays off
+        // screen, but bounded to the town rather than to a constant.
+        this.controls.maxDistance = maxOrbit;
+
+        // Keep panning inside the valley. The camera moves with the clamp, not
+        // just the target: OrbitControls rebuilds the camera position from
+        // target + offset every update, so clamping the target on its own
+        // stretches that offset and rubber-bands the zoom instead of stopping
+        // the pan.
+        const panMargin = span * 0.25;
+        const clamp = (v, hi) => Math.min(hi + panMargin, Math.max(-panMargin, v));
+        this.controls.addEventListener('change', () => {
+            const t = this.controls.target;
+            const [x, z] = [clamp(t.x, grid.w), clamp(t.z, grid.h)];
+            if (x === t.x && z === t.z) return;
+
+            this.camera.position.x += x - t.x;
+            this.camera.position.z += z - t.z;
+            t.set(x, t.y, z);
+        });
 
         if (hero) {
             // OrbitControls already knows how to orbit on its own — no bespoke
@@ -103,14 +150,14 @@ export class Scene {
         sun.target.position.set(grid.w / 2, 0, grid.h / 2);
         sun.castShadow = true;
         sun.shadow.mapSize.set(2048, 2048);
-        const span = Math.max(grid.w, grid.h) * 0.8;
-        Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: 120 });
+        const shadowSpan = span * 0.8;
+        Object.assign(sun.shadow.camera, { left: -shadowSpan, right: shadowSpan, top: shadowSpan, bottom: -shadowSpan, far: 120 });
         sun.shadow.camera.updateProjectionMatrix();
         sun.shadow.bias = -0.0008;
         this.scene.add(sun, sun.target);
 
         const ground = new THREE.Mesh(
-            new THREE.PlaneGeometry(grid.w + 40, grid.h + 40),
+            new THREE.PlaneGeometry(worldEdge * 2, worldEdge * 2),
             new THREE.MeshLambertMaterial({ color: PALETTE.ground }),
         );
         ground.rotation.x = -Math.PI / 2;
@@ -119,15 +166,15 @@ export class Scene {
         this.scene.add(ground);
         this.ground = ground;
 
+        // Ring of low-poly hills around the buildable footprint — trades the
+        // old endless flat plain for a bounded valley, and doubles as a
+        // visual answer to "where does the town end" alongside the boundary
+        // line below.
+        this._buildMountains(grid, this.worldRing);
+
         // The build grid is a tool, not scenery — the hero screens omit it.
         if (!hero) {
-            const helper = new THREE.GridHelper(
-                Math.max(grid.w, grid.h), Math.max(grid.w, grid.h), 0xb9a684, 0xc4ad82,
-            );
-            helper.position.set(grid.w / 2, 0.012, grid.h / 2);
-            helper.material.opacity = 0.25;
-            helper.material.transparent = true;
-            this.scene.add(helper);
+            this._buildGridLines(grid);
         }
 
         this.structures = new THREE.Group();
@@ -160,6 +207,87 @@ export class Scene {
         this.rebuild();
         this._bind(mount);
         this.resize();
+    }
+
+    /**
+     * Low-poly rock/hill silhouette ringing the buildable footprint. Built
+     * once from a fixed seed rather than Math.random so a given town's
+     * skyline is stable across reloads instead of reshuffling itself.
+     */
+    _buildMountains(grid, ringRadius) {
+        const cx = grid.w / 2;
+        const cz = grid.h / 2;
+        const count = Math.round(28 + ringRadius * 0.9);
+        const matA = new THREE.MeshLambertMaterial({ color: 0xa98a63 });
+        const matB = new THREE.MeshLambertMaterial({ color: 0x8f7350 });
+
+        // Hills are sized off the ring they sit on, so they hold the same
+        // apparent height whatever the town's size — at fixed sizes a large
+        // town's skyline shrank to a distant pebble line. 64.8 is the ring a
+        // medium (24x20) town gets, i.e. the size these numbers were drawn at.
+        const k = ringRadius / 64.8;
+
+        let seed = 1337 + grid.w * 31 + grid.h;
+        const rand = () => {
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+            return seed / 0x7fffffff;
+        };
+
+        const group = new THREE.Group();
+        for (let i = 0; i < count; i++) {
+            const a = (i / count) * Math.PI * 2 + rand() * 0.15;
+            const r = ringRadius + rand() * ringRadius * 0.55;
+            const h = (9 + rand() * 26) * k;
+            const rad = (6 + rand() * 11) * k;
+
+            const hill = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 6), rand() > 0.5 ? matA : matB);
+            // Sunk slightly so the cone's flat base never shows as a seam.
+            hill.position.set(cx + Math.cos(a) * r, h / 2 - 1.5 * k, cz + Math.sin(a) * r);
+            hill.rotation.y = rand() * Math.PI;
+            hill.receiveShadow = true;
+            group.add(hill);
+        }
+
+        this.scene.add(group);
+        this.mountains = group;
+    }
+
+    /**
+     * Buildable-area grid lines + boundary. A GridHelper is always square, so
+     * on a non-square town — the common case now that size is configurable —
+     * it either fell short of or overshot the real edge, which is exactly the
+     * "where can I build" confusion this replaces. Lines now run exactly
+     * w-by-h, with a brighter line loop right on the last buildable row and
+     * column.
+     */
+    _buildGridLines(grid) {
+        const pts = [];
+        for (let x = 0; x <= grid.w; x++) {
+            pts.push(new THREE.Vector3(x, 0.012, 0), new THREE.Vector3(x, 0.012, grid.h));
+        }
+        for (let y = 0; y <= grid.h; y++) {
+            pts.push(new THREE.Vector3(0, 0.012, y), new THREE.Vector3(grid.w, 0.012, y));
+        }
+        const lines = new THREE.LineSegments(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineBasicMaterial({ color: 0xc4ad82, transparent: true, opacity: GRID_OPACITY.idle }),
+        );
+        this.scene.add(lines);
+
+        const edge = new THREE.LineLoop(
+            new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(0, 0.02, 0),
+                new THREE.Vector3(grid.w, 0.02, 0),
+                new THREE.Vector3(grid.w, 0.02, grid.h),
+                new THREE.Vector3(0, 0.02, grid.h),
+            ]),
+            new THREE.LineBasicMaterial({ color: 0xeecd8c, transparent: true, opacity: EDGE_OPACITY.idle }),
+        );
+        this.scene.add(edge);
+
+        // Kept for setGhost() to brighten while a build tool is selected.
+        this.gridLines = lines;
+        this.gridEdge = edge;
     }
 
     /**
@@ -249,14 +377,42 @@ export class Scene {
         return mesh;
     }
 
-    setGhost(toolId, placeables) {
+    /**
+     * Arm the placement preview for a tool, or clear it with a null toolId.
+     *
+     * @param {string|null} toolId  a placeable id, or DEMOLISH
+     * @param {object} placeables   the catalog, from the boot payload
+     * @param {object} sizes        config('sultanate.sizes'), for the multipliers
+     * @param {string} size         the selected tier
+     */
+    setGhost(toolId, placeables, sizes = {}, size = 'medium') {
         this.ghostTool = toolId;
         this.ghost.visible = false;
+
+        // Building is exactly when the border matters most — brighten the
+        // boundary line and the interior grid so it reads at a glance instead
+        // of requiring a close look. Absent on hero scenes, which skip
+        // _buildGridLines() entirely.
+        if (this.gridEdge) {
+            this.gridEdge.material.opacity = toolId ? EDGE_OPACITY.building : EDGE_OPACITY.idle;
+            this.gridLines.material.opacity = toolId ? GRID_OPACITY.building : GRID_OPACITY.idle;
+        }
+
         if (!toolId) return;
 
         const p = placeables[toolId];
-        const kind = p.building ?? toolId;
-        this.ghostHeight = Math.max(0.3, heightOf(kind));
+
+        // Demolish is a tool but not a placeable — nothing to preview, so the
+        // ghost becomes a low rust pad sitting over whatever is being removed.
+        this.ghostRemove = !p;
+        this.ghostBox = p
+            ? ghostBox(p.building ?? toolId, p.sizes ? (sizes[size] ?? {}) : {})
+            : { w: 0.9, h: 0.14 };
+
+        // The tier can change while the pointer is already sitting on a cell,
+        // and a preview that only catches up on the next mouse move is the same
+        // bug as no preview at all.
+        if (this.hover) this._updateHover();
     }
 
     /**
@@ -331,6 +487,14 @@ export class Scene {
             if (moved < 6 && this.hover) this.onPick(this.hover, e.shiftKey);
         });
 
+        // Right-click drops whatever tool is held. The browser menu over a
+        // game canvas is never what was wanted, and this is the gesture every
+        // builder already has in their fingers.
+        el.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            this.onCancel();
+        });
+
         el.addEventListener('pointerleave', () => {
             this.hover = null;
             this.ghost.visible = false;
@@ -376,10 +540,17 @@ export class Scene {
         }
 
         const free = this.grid.at(x, y).type === 'empty';
-        const h = this.ghostHeight;
-        this.ghost.scale.set(0.9, h, 0.9);
+        const { w, h } = this.ghostBox;
+        this.ghost.scale.set(w, h, w);
         this.ghost.position.set(x + 0.5, h / 2, y + 0.5);
-        this.ghost.material.color.setHex(free ? 0xf2dca8 : 0xb0574a);
+        // Amber means "this will land here"; rust means "this cell will change
+        // in a way you cannot undo" — occupied while placing, and the target
+        // itself while demolishing. An empty cell in demolish mode is inert.
+        this.ghost.material.color.setHex(
+            this.ghostRemove
+                ? (free ? 0x6a5c46 : 0xb0574a)
+                : (free ? 0xf2dca8 : 0xb0574a),
+        );
         this.ghost.visible = true;
     }
 

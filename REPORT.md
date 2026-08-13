@@ -188,6 +188,45 @@ flag and the side its door faces.
 A house pays `tax_per_watered_home` only when it is **served** **and** inside a
 souk's radius. Souk placement is therefore the main economic lever.
 
+### Souk categories
+There are three souks — meat, wool and dates — identical on cost, upkeep, radius
+and tax, differing only in the trade good they carry and the colour of the
+awning. `Grid#coverageByCategory()` returns one mask per good, built by the same
+radius stamp `coverage(role)` uses; the merged tax mask cannot answer "how many
+*different* goods reach this house", since four meat souks and one of each look
+the same in it.
+
+A served home's contribution to the growth pool is `1 + 0.15 × goods in reach`,
+capped at 3 goods by there being three: **1× to 1.45×**. It touches nothing else
+— not tax, not capacity, not order.
+
+Three properties, in the order they were designed for:
+
+1. **It can never pay for itself in money.** Tax has no category term, so a
+   second and third stall over the same houses collect exactly what the first
+   does while billing 15/day instead of 5. The bonus is bought out of profit.
+   This is deliberate: the pre-upkeep souk was free to run and multiplied tax
+   over a radius, so the optimum was to carpet the map — the exact exploit §7
+   was written to kill, and a per-category tax term would have reopened it.
+2. **It only ever adds.** A home no souk reaches contributes exactly 1, as it
+   did before categories existed. A formula that docked a quarter for missing a
+   good would read as an invisible tax on a player who has not built that stall
+   yet, and there is no meter anywhere that would explain the shortfall.
+3. **It buys time, not money.** A medium home holds 12 and gains 1/day, so it
+   fills in 12 days at 1× and 8.3 at 1.45×. Since the leaderboard ranks peak
+   population, filling faster is worth something — to a player racing it. To one
+   who just wants the town solvent, two extra stalls are 440 and 10/day for
+   nothing, which is the trade the mechanic is *for*.
+
+0.15 is sized against that fill time: 45% off it at all three goods, a little
+under a house's own payback period (7.5–8.3 days). Larger and souks become the
+only building worth thinking about; smaller and 12 days becomes 11 and nobody
+notices.
+
+Explicitly not modelled, per the locked non-goals: no demand curves, no goods
+produced, moved or consumed, no stockpile. This is a proximity check keyed by
+category — the same mechanism as order coverage, and nothing more.
+
 ### Order
 `order = 100 − 2 × (houses outside every order-building radius)`. Ruins count as
 blight, deliberately: excluding them would mean a collapse *raised* your order
@@ -250,7 +289,7 @@ so client and server cannot drift.
 | housing | 60 | 2 | — | — |
 | channel | 25 | 1 | — | — |
 | well | 350 | 10 | 9 | water |
-| souk | 220 | 5 | 4 | tax |
+| souk ×3 (meat/wool/dates) | 220 | 5 | 4 | tax |
 | hakim | 300 | 16 | 6 | order |
 | watchtower | 480 | 24 | 8 | order |
 | mosque | 850 | 38 | 11 | order |
@@ -288,7 +327,9 @@ A fed, souk-covered house repays its 60 in 8 days; one outside every souk costs
 `tests/Feature/EconomyTest.php` guards the *shape*, not the values, so retuning
 stays safe: no service building may be free to run, a served house must out-earn
 its upkeep, payback must land between 4 and 30 days, a new town must afford its
-opening, and order buildings must get pricier as their reach grows.
+opening, order buildings must get pricier as their reach grows, the three souks
+must stay economically identical to each other, and the category bonus must never
+be negative or large enough to double a quarter's growth.
 
 ---
 
@@ -338,13 +379,14 @@ the illustration of it.
 |---|---|---|
 | Autosave, ownership, validation, concurrency, decay/road/size persistence | `TownSaveTest.php` | 20 |
 | Auth, rate limiting, town founding, multi-town, hero pages | `AuthTest.php` | 13 |
-| Economy invariants, size-tier invariants | `EconomyTest.php` | 9 |
+| Economy invariants, size-tier invariants, souk-category invariants | `EconomyTest.php` | 12 |
 | Leaderboard metrics and exploits | `LeaderboardTest.php` | 7 |
-| Starter town viability, every watered house is roaded | `SeededTownTest.php` | 6 |
-| Water routing, road requirement, rotation, autotile masks, preview, sizes, tick arithmetic, decay, diagnose | `tests/js/grid-tick.test.mjs` | assertion script |
-| Structure geometry, cell bounds across every mask and wear level, determinism | `tests/js/buildings.test.mjs` | assertion script |
+| Town founding sizes, presets, bounds | `TownDashboardTest.php` | 5 |
+| Starter town viability, every watered house is roaded, categories demonstrated | `SeededTownTest.php` | 7 |
+| Water routing, road requirement, rotation, autotile masks, preview, sizes, tick arithmetic, decay, diagnose, category coverage, resident count, demolish | `tests/js/grid-tick.test.mjs` | assertion script |
+| Structure geometry, cell bounds across every mask and wear level, determinism, ghost sizing, souk awnings | `tests/js/buildings.test.mjs` | assertion script |
 
-57 PHP tests / 318 assertions, plus the two JS scripts.
+73 PHP tests / 405 assertions, plus the two JS scripts.
 
 ### Verified by hand in a browser
 - Livewire runtime loads and round-trips (`POST /livewire/update → 200`)
@@ -403,6 +445,14 @@ the illustration of it.
 | **Autotiling by generated arms, not a 16-variant table** | One hub plus one arm per set bit produces straight/corner/tee/cross/isolated for free, and `autotileMask` takes a predicate so roads reuse it unchanged. |
 | **A service lane added to the seeded street plan** | The design's `ROADS` map leaves the strip behind the northern housing row blank. Under the road requirement that row would be watered, standing, and earning nothing — a new player's first impression would be a town that looks fine and quietly fails. The hakim moved off (8,8) for the same reason: it was standing in the one road side those houses had. |
 | **Diagonal water still does not connect** | The addendum's item 4 asked for this to stay strict. It did. The affordance is a hover preview of the exact reach instead — the rule is the game, so the fix is showing it, not softening it. |
+| **Souk happiness folded into the growth pool, not built as a fourth stat** | A "happiness" stat would need its own bar in a HUD that already carries four, its own decay rule, and its own explanation. Categories instead weight a served home's existing contribution to growth — `1 + 0.15 × goods`. Same information, no new system, and the effect is legible without a meter: the quarter with three souks visibly fills first. Tuned against the same reference towns as the tax numbers, not by feel — see §6. |
+| **Categories pay in time, never in money** | Tax has no per-category term, so three stalls over one house collect what one does and bill three upkeeps. Anything else reopens the carpet-the-map exploit that the whole upkeep pass exists to close. `EconomyTest::test_a_second_souk_category_cannot_pay_for_itself` is the guard. |
+| **Each souk variant gets its own `building_type`** | The prompt suggested all three keep `building: 'souk'`. They cannot: `building_type` is the only thing a service tile persists, so three variants sharing one string come back from a save as whichever the catalog listed last, silently losing every category in the town. Distinct types cost one data migration (`split_souks_into_categories`, existing rows → `souk_dates`) and nothing else — the column is a free-form `string(32)`, and all three still draw one stall through one `souk()` builder. |
+| **Category shown by awning colour, not by geometry** | Economically the three are the same building. A distinct silhouette would imply a distinct structure and invite the reasonable guess that one is better; a palette swap says "same stall, different goods", which is exactly true. |
+| **Seeded souks moved to three-cell spacing** | At four apart no house on the bank could reach three goods at once, so the mechanic would be invisible in the one town every new player is shown. Three apart still reaches every house in both rows and costs the same four stalls — it just puts all three goods over the middle of the strip and one over each end. |
+| **Demolish reuses `tool`, with a `demolish` sentinel** | It behaves like a tool in every way that matters: selected from the panel, held across repeated clicks, owns the ghost, dropped by the same button/right-click/Escape path. A parallel `demolishMode` flag would have to be kept in step with `tool` by hand at every one of those points. The cost is that `placeables[tool]` can miss, which is handled in the two places that look it up. |
+| **Ghost footprint stays 1×1, scaled** | The ghost now applies the tier's `scale`/`lift` — the same multipliers `Scene#rebuild` applies to the real mesh, so the preview is the size of the thing it previews. It does *not* change the footprint rule: size scales what a structure is worth, not the ground it takes (§7). `ghostBox()` lives in `buildings.js` rather than `scene.js` so it can be asserted without a GPU. |
+| **No confirmation dialog on demolish** | The cost of a mistake is one building, and a modal on every tile would make clearing a quarter unbearable — which is the case the sticky mode exists for. The "no refund" rule is stated in three places instead: the panel row, the inspector button, and the status line after every clear. |
 
 ---
 
@@ -412,8 +462,16 @@ the illustration of it.
    pre-addendum clients can be open — `tiles.*.decay`, `tiles.*.connected_to_road`,
    `tiles.*.size` and `save_version` in `TownSaveController`. Marked in-code.
 2. **The placeable set was never explicitly confirmed.** Built as base 5 +
-   channel + hakim + mosque + garden = 9. If only the additions named in the
-   briefs were meant, the catalog needs cutting back.
+   channel + hakim + mosque + garden, then the souk split three ways = 11. If
+   only the additions named in the briefs were meant, the catalog needs cutting
+   back.
+
+2b. **A tab open across the souk-category deploy stops saving.** Its boot payload
+   still says `building: 'souk'`, which is no longer a known building type, so
+   `TownSaveController` rejects the payload. Unlike the `sometimes` rules in
+   item 1 this could not be made transitional — the whole point of the change is
+   that `'souk'` no longer identifies which souk. The client shows
+   `SAVE FAILED` and a reload fixes it.
 3. **Qasr al-Malih runs at −240/day** until roads are laid behind its two
    stranded rows. Not a bug — a retroactive rule landing on an existing save —
    but it is the first thing the dev login opens onto. See §8.

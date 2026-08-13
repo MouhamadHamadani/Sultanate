@@ -6,7 +6,7 @@
  * rendered in a headless environment — so the shapes are asserted as data.
  */
 import assert from 'node:assert/strict';
-import { describe, heightOf, KINDS, PALETTE, rng, seedFor } from '../../resources/js/game/buildings.js';
+import { describe, ghostBox, heightOf, KINDS, PALETTE, rng, seedFor } from '../../resources/js/game/buildings.js';
 
 const finite = (n) => Number.isFinite(n);
 
@@ -14,8 +14,12 @@ const finite = (n) => Number.isFinite(n);
 {
     assert.deepEqual(
         KINDS,
-        ['road', 'channel', 'housing', 'well', 'souk', 'watchtower', 'hakim', 'mosque', 'garden'],
-        'the nine placeables all have geometry',
+        [
+            'road', 'channel', 'housing', 'well',
+            'souk_meat', 'souk_wool', 'souk_dates',
+            'watchtower', 'hakim', 'mosque', 'garden',
+        ],
+        'every building type in the catalog has geometry keyed to it',
     );
 
     for (const kind of KINDS) {
@@ -210,6 +214,54 @@ const finite = (n) => Number.isFinite(n);
 
     assert.ok(heightOf('watchtower') > heightOf('housing'), 'a tower outranks a house');
     assert.ok(heightOf('road') < 0.1, 'a road is flat');
+}
+
+/* ── the three souks are one stall in three awnings ───────────────────── */
+{
+    const meat = describe('souk_meat', { x: 2, y: 2 });
+    const wool = describe('souk_wool', { x: 2, y: 2 });
+    const dates = describe('souk_dates', { x: 2, y: 2 });
+
+    // The awning is the widest thing above the counter.
+    const awning = (prims) => prims.find((p) => p.t === 'box' && p.y > 0.6 && p.w > 0.7);
+    assert.equal(awning(meat).color, PALETTE.terra);
+    assert.equal(awning(wool).color, PALETTE.indigo);
+    assert.equal(awning(dates).color, PALETTE.gold);
+
+    // Economically the three are the same building — same cost, upkeep, radius
+    // and tax — so they must not read as three different structures.
+    const shape = (prims) => prims.map(({ color, ...rest }) => rest);
+    assert.deepEqual(shape(meat), shape(wool), 'the categories differ in colour only, never in geometry');
+    assert.deepEqual(shape(meat), shape(dates));
+}
+
+/* ── the placement ghost is the size of the thing it previews ─────────── */
+{
+    // Mirrors config('sultanate.sizes') — only the two rendering multipliers.
+    const TIERS = [
+        { scale: 0.72, lift: 0.8 },
+        { scale: 0.88, lift: 1 },
+        { scale: 1, lift: 1.2 },
+    ];
+
+    // The bug this stands for: the ghost was built from heightOf() alone and
+    // never read the size multipliers, so hovering with "small" selected drew
+    // exactly the same amber box as "large" and the tier picker looked dead.
+    const boxes = TIERS.map((t) => ghostBox('housing', t));
+    for (let i = 1; i < boxes.length; i++) {
+        assert.ok(boxes[i].w > boxes[i - 1].w, 'a bigger tier previews a bigger footprint');
+        assert.ok(boxes[i].h > boxes[i - 1].h, 'and a taller one');
+    }
+
+    // The same multipliers Scene#rebuild applies to the real mesh: a preview
+    // that is not the size of what it previews is worse than none.
+    assert.equal(ghostBox('housing', TIERS[1]).h, heightOf('housing'));
+    assert.equal(ghostBox('housing', TIERS[2]).h, heightOf('housing') * 1.2);
+    assert.equal(ghostBox('housing').w, 0.9, 'a placeable with no tiers previews unscaled');
+
+    // A road is 0.03 tall and would otherwise preview as nothing at all.
+    assert.ok(ghostBox('road').h >= 0.3, 'flat structures still get a visible ghost');
+    assert.ok(ghostBox('watchtower').h > ghostBox('housing').h, 'and a tower still previews taller than a house');
 }
 
 /* ── the seeded rng is deterministic and in range ─────────────────────── */

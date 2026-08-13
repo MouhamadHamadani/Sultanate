@@ -154,7 +154,11 @@ class EconomyTest extends TestCase
         $ids = array_keys($this->placeables());
 
         $this->assertSame(
-            ['road', 'housing', 'channel', 'well', 'souk', 'watchtower', 'hakim', 'mosque', 'garden'],
+            [
+                'road', 'housing', 'channel', 'well',
+                'souk_meat', 'souk_wool', 'souk_dates',
+                'watchtower', 'hakim', 'mosque', 'garden',
+            ],
             $ids,
         );
 
@@ -163,6 +167,78 @@ class EconomyTest extends TestCase
             $this->assertArrayHasKey('role', $p, "[{$id}] needs a role");
             $this->assertContains($p['tile'], ['road', 'residential', 'water', 'service']);
             $this->assertContains($p['role'], ['water', 'tax', 'order', null]);
+        }
+    }
+
+    /** The three souks, keyed by category. */
+    private function souks(): array
+    {
+        return array_filter($this->placeables(), fn ($p) => ($p['category'] ?? null) !== null);
+    }
+
+    public function test_the_three_souks_are_one_building_in_three_flavours(): void
+    {
+        $souks = $this->souks();
+
+        $this->assertSame(['meat', 'wool', 'dates'], array_column($souks, 'category'));
+
+        // Every economic figure identical, deliberately. The moment one
+        // category is cheaper or reaches further, the choice stops being "which
+        // goods does this quarter want" and becomes "which souk is best".
+        foreach (['cost', 'upkeep', 'radius', 'role', 'tile', 'sizes'] as $key) {
+            $this->assertCount(
+                1,
+                array_unique(array_column($souks, $key)),
+                "the souk variants must not differ on [{$key}]",
+            );
+        }
+
+        // And each needs its own building_type: that string is all a service
+        // tile persists, so variants sharing one would come back from a save as
+        // whichever the catalog listed last, losing the category outright.
+        $types = array_column($souks, 'building');
+        $this->assertSame($types, array_unique($types), 'each souk variant needs a distinct building type');
+    }
+
+    public function test_a_second_souk_category_cannot_pay_for_itself(): void
+    {
+        // The exploit this stands for, in the shape the original souk had it:
+        // if covering a house with more souks earned more, the optimum would be
+        // to carpet the map again. Categories are bought out of profit — the
+        // tax config has no per-category term at all, so three stalls over one
+        // house collect exactly what one does while billing three upkeeps.
+        $tick = config('sultanate.tick');
+        $souks = $this->souks();
+
+        $this->assertArrayNotHasKey('tax_per_category', $tick);
+        $this->assertGreaterThan(0, array_sum(array_column($souks, 'upkeep')));
+
+        // And the growth bonus is a bonus: never negative, and capped low
+        // enough that all three together cannot double a quarter's growth.
+        $bonus = $tick['growth_bonus_per_category'];
+        $this->assertGreaterThan(0, $bonus, 'a zero bonus makes the whole mechanic invisible');
+        $this->assertLessThan(
+            1 / count($souks),
+            $bonus,
+            'covering a house with every good must not double its growth, or souks become the only building that matters',
+        );
+    }
+
+    public function test_a_home_with_every_good_is_never_worse_off(): void
+    {
+        // Happiness may only ever add. A formula that penalised a quarter for
+        // missing a good would read as an invisible tax on a player who has
+        // simply not built that stall yet — the same complaint the pre-upkeep
+        // souk economy generated, from the opposite direction.
+        $bonus = config('sultanate.tick.growth_bonus_per_category');
+        $base = config('sultanate.tick.growth_per_tick');
+
+        $growth = fn (int $goods) => $base * (1 + $bonus * $goods);
+
+        $this->assertSame($growth(0), (float) $base, 'no goods in reach must behave exactly as before categories existed');
+
+        for ($goods = 1; $goods <= count($this->souks()); $goods++) {
+            $this->assertGreaterThan($growth($goods - 1), $growth($goods), "[{$goods} goods] must not be worse than fewer");
         }
     }
 }

@@ -177,9 +177,15 @@ function well() {
     ];
 }
 
-/** Souk stall: counter, goods, four posts and a bright awning. */
-function souk(r) {
-    const cloth = [PALETTE.indigo, PALETTE.terra, PALETTE.cream][Math.floor(r() * 3)];
+/**
+ * Souk stall: counter, goods, four posts and a bright awning.
+ *
+ * @param {number} cloth awning colour — the one thing that separates the three
+ *        trade categories. A palette swap rather than three geometries: they
+ *        are the same stall selling different things, and a distinct silhouette
+ *        would imply a distinct building, which economically they are not.
+ */
+function souk(r, cloth) {
     const out = [
         box(0, 0, 0, 0.9, 0.02, 0.9, PALETTE.plaza),
         box(0, 0.02, -0.12, 0.62, 0.24, 0.36, PALETTE.wood),
@@ -332,7 +338,11 @@ const BUILDERS = {
     channel: (r, c) => channel(c.watered, c.mask),
     housing: (r, c) => (c.ruined ? ruin(r) : house(r, !c.watered, c.wear)),
     well: () => well(),
-    souk: (r) => souk(r),
+    // One stall, three awnings. Keyed by building type, which is what a saved
+    // service tile carries back.
+    souk_meat: (r) => souk(r, PALETTE.terra),
+    souk_wool: (r) => souk(r, PALETTE.indigo),
+    souk_dates: (r) => souk(r, PALETTE.gold),
     watchtower: () => watchtower(),
     hakim: () => hakim(),
     mosque: () => mosque(),
@@ -363,4 +373,26 @@ export function heightOf(kind) {
         (max, p) => Math.max(max, p.y + (p.t === 'dome' ? p.r : p.h)),
         0,
     );
+}
+
+/** Ghost footprint, before the size multipliers. */
+const GHOST_FOOTPRINT = 0.9;
+
+/**
+ * The placement ghost's box for one kind at one size tier.
+ *
+ * Lives here rather than in scene.js so it can be asserted without a GPU, and
+ * because it has to apply exactly the multipliers Scene#rebuild applies to the
+ * real mesh — a preview that is not the size of the thing it previews is worse
+ * than no preview.
+ *
+ * @param {{scale?: number, lift?: number}} size a row of config('sultanate.sizes')
+ * @returns {{w: number, h: number}} footprint (X and Z) and height
+ */
+export function ghostBox(kind, { scale = 1, lift = 1 } = {}) {
+    return {
+        w: GHOST_FOOTPRINT * scale,
+        // Floor: a road is 0.03 tall and would preview as nothing at all.
+        h: Math.max(0.3, heightOf(kind)) * lift,
+    };
 }

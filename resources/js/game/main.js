@@ -6,7 +6,7 @@
  * DOM diffing and a continuous rAF loop cannot share a page.
  */
 import { Grid } from './grid.js';
-import { tick, diagnose, advanceDecay } from './tick.js';
+import { tick, diagnose, advanceDecay, residentsOf } from './tick.js';
 import { Scene } from './scene.js';
 import { createSaver } from './save.js';
 
@@ -14,6 +14,18 @@ const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, tick: K } = boot;
 
 const MS_PER_TICK = 2000; // at speed 1; the ▶▶ buttons multiply this
+
+/*
+ * Demolish rides the same `tool` slot as the placeables rather than a parallel
+ * `demolishMode` flag. It behaves like a tool in every way that matters — it is
+ * selected from the panel, it stays held across repeated clicks, it owns the
+ * ghost, and it is dropped by the same button/right-click/Escape path — so a
+ * second state variable would only mean keeping the two in step by hand.
+ *
+ * It is not a placeable, though: nothing in `placeables` answers to this id, so
+ * every lookup keyed by it (cost, sizes, geometry) must tolerate a miss.
+ */
+const DEMOLISH = 'demolish';
 
 const hud = (name) => document.querySelector(`[data-hud="${name}"]`);
 
@@ -188,6 +200,13 @@ function paintInspector() {
         // to name it — otherwise a fed house earning nothing is a mystery.
         ['Road', home ? (cell.roaded ? 'Connected' : 'Not connected') : '—'],
         [home ? 'Condition' : 'Coverage', home ? condition : (reach ? `${reach} cells` : '—')],
+        // Not households x residents_per_home: a dry, unroaded or fallen house
+        // houses nobody, and printing what it *would* hold would contradict the
+        // capacity figure the HUD is showing at the same time.
+        ['Residents', home ? String(residentsOf(grid, cell, K)) : '—'],
+        // Which trade good a souk deals in. Its radius is on the Coverage row
+        // above; between them that is the whole of what a souk does.
+        ['Goods', p?.category ?? '—'],
     ];
 
     box.innerHTML = `
@@ -202,7 +221,7 @@ function paintInspector() {
             </div>`).join('')}
         </div>
         <button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
-            Demolish
+            Demolish — no refund
         </button>`;
 
     hud('demolish').addEventListener('click', () => demolish(x, y));
@@ -242,29 +261,59 @@ function selectSize(id) {
     }
     size = id;
     paintSizes();
+    // The ghost is drawn at the selected tier's scale, so switching tiers has
+    // to redraw it — including while the pointer is already sitting on a cell.
+    scene.setGhost(tool, placeables, sizes, size);
     if (tool) status(`placing ${size} ${tool}`);
 }
+
+const HINTS = {
+    none: 'Pick a structure to preview it on the map.',
+    place: 'Move over the map for a placement preview. Amber footprint means the cell is free — the bright amber border marks where the town ends.',
+    demolish: 'Click any built tile to clear it, as many as you like. Nothing is refunded. Right-click or Escape to stop.',
+};
 
 function selectTool(id) {
     tool = tool === id ? null : id;
 
     document.querySelectorAll('[data-tool]').forEach((btn) => {
         const on = btn.dataset.tool === tool;
-        btn.classList.toggle('border-l-gold', on);
+        // Demolish wears rust rather than gold — it is the one control in the
+        // panel that takes something away. Class names are spelled out rather
+        // than built from a variable so Tailwind's scanner can still see them.
+        const razing = btn.dataset.tool === DEMOLISH;
+        const glyph = btn.querySelector('[data-part="glyph"]');
+
+        btn.classList.toggle('border-l-gold', on && !razing);
+        btn.classList.toggle('border-l-rust', on && razing);
         btn.classList.toggle('border-l-transparent', !on);
-        btn.classList.toggle('bg-[#1f1810]', on);
-        btn.querySelector('[data-part="glyph"]').classList.toggle('text-gold', on);
-        btn.querySelector('[data-part="glyph"]').classList.toggle('border-gold', on);
+        btn.classList.toggle('bg-[#1f1810]', on && !razing);
+        btn.classList.toggle('bg-[#231310]', on && razing);
+        glyph.classList.toggle('text-gold', on && !razing);
+        glyph.classList.toggle('border-gold', on && !razing);
+        glyph.classList.toggle('text-rust', on && razing);
+        glyph.classList.toggle('border-rust', on && razing);
     });
 
-    scene.setGhost(tool, placeables);
+    scene.setGhost(tool, placeables, sizes, size);
     scene.showWaterPreview(null);
     paintSizes();
 
-    hud('hint').textContent = tool
-        ? 'Move over the map for a placement preview. Amber footprint means the cell is free.'
-        : 'Pick a structure to preview it on the map.';
-    status(tool ? `placing ${tool}` : 'ready');
+    hud('hint').textContent = HINTS[tool === DEMOLISH ? 'demolish' : (tool ? 'place' : 'none')];
+    status(tool === DEMOLISH ? 'demolishing — no refund' : (tool ? `placing ${tool}` : 'ready'));
+}
+
+/**
+ * Drop whatever is in hand — the held tool (including demolish mode) and the
+ * inspected tile both. One gesture, one meaning: right-click and Escape run
+ * this, so neither leaves the player half-way out of something.
+ */
+function cancel() {
+    if (tool) selectTool(null);
+    if (selected) {
+        selected = null;
+        paintInspector();
+    }
 }
 
 /**
@@ -302,21 +351,32 @@ function place(x, y) {
     status(`${p.label} placed at ${x}, ${y}`);
 }
 
+/**
+ * Clear one cell. The single path for all three ways in — the sticky toolbar
+ * mode, the inspector's button and shift-click — so they cannot drift.
+ */
 function demolish(x, y) {
     if (!grid.clear(x, y)) return;
     selected = null;
     refreshAfterEdit();
     paintInspector();
-    status(`cleared ${x}, ${y}`);
+    // Said every time rather than behind a confirmation dialog: the cost of a
+    // mistake is one building, and a modal on every tile would make clearing a
+    // quarter unbearable.
+    status(`cleared ${x}, ${y} — no refund`);
 }
 
 scene.onPick = ([x, y], shift) => {
-    if (shift) return demolish(x, y);
+    // Shift-click stays: it is the fast path for one tile without leaving the
+    // tool you are holding. Demolish mode is the sticky version of it.
+    if (shift || tool === DEMOLISH) return demolish(x, y);
     if (tool) return place(x, y);
 
     selected = grid.at(x, y).type === 'empty' ? null : [x, y];
     paintInspector();
 };
+
+scene.onCancel = cancel;
 
 /**
  * Water-reach preview. Only the two placeables that move water raise it — for
@@ -339,6 +399,21 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
 });
 
 hud('clear-tool').addEventListener('click', () => selectTool(null));
+
+/*
+ * Collapse the build panel. Purely a view state — nothing is persisted and,
+ * deliberately, nothing is deselected: hiding the panel to see the ground
+ * underneath it is most useful precisely when you are mid-placement.
+ */
+hud('collapse-panel').addEventListener('click', () => {
+    const off = hud('build-body').classList.toggle('hidden');
+    hud('collapse-panel').textContent = off ? '▸' : '▾';
+    hud('collapse-panel').title = off ? 'Show the build panel' : 'Hide the build panel';
+});
+
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') cancel();
+});
 
 hud('sizes').querySelectorAll('[data-size]').forEach((btn) => {
     btn.addEventListener('click', () => selectSize(btn.dataset.size));

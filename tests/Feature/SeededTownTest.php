@@ -73,8 +73,10 @@ class SeededTownTest extends TestCase
         $water = $this->lookup($tiles, fn (Tile $t) => $t->type === 'water' || $t->building?->building_type === 'well');
         $roads = $this->lookup($tiles, fn (Tile $t) => $t->type === 'road');
 
-        $souks = $tiles->filter(fn (Tile $t) => $t->building?->building_type === 'souk');
-        $radius = config('sultanate.placeables.souk.radius');
+        // Any of the three trade goods collects the same tax, so this asks only
+        // "is a souk in reach", not which one.
+        $souks = $tiles->filter(fn (Tile $t) => str_starts_with($t->building?->building_type ?? '', 'souk_'));
+        $radius = config('sultanate.placeables.souk_meat.radius');
 
         return $tiles->filter(fn (Tile $t) => $t->type === 'residential')
             ->filter(fn (Tile $t) => $this->touches($t, $water) && $this->touches($t, $roads))
@@ -142,8 +144,32 @@ class SeededTownTest extends TestCase
         $placed = $this->town->buildings()->pluck('building_type')->unique()->sort()->values()->all();
         $tileKinds = $this->town->tiles()->where('type', '!=', 'empty')->distinct()->pluck('type')->sort()->values()->all();
 
-        $this->assertSame(['garden', 'hakim', 'mosque', 'souk', 'watchtower', 'well'], $placed);
+        $this->assertSame(
+            ['garden', 'hakim', 'mosque', 'souk_dates', 'souk_meat', 'souk_wool', 'watchtower', 'well'],
+            $placed,
+        );
         $this->assertSame(['residential', 'road', 'service', 'water'], $tileKinds);
+    }
+
+    public function test_the_starter_town_demonstrates_souk_categories(): void
+    {
+        // The town opens on a worked example: all three goods reach the middle
+        // of the housing strip and only one or two reach the ends, so the
+        // faster-growing centre is visible without a tutorial explaining it.
+        $radius = config('sultanate.placeables.souk_meat.radius');
+
+        $souks = $this->town->tiles()->where('type', 'service')->with('building')->get()
+            ->filter(fn (Tile $t) => str_starts_with($t->building?->building_type ?? '', 'souk_'));
+
+        $goods = fn (Tile $h) => $souks
+            ->filter(fn (Tile $s) => (($s->x - $h->x) ** 2) + (($s->y - $h->y) ** 2) <= $radius ** 2)
+            ->pluck('building.building_type')
+            ->unique();
+
+        $reach = $this->town->tiles()->where('type', 'residential')->get()->map($goods);
+
+        $this->assertSame(3, $reach->max(fn ($g) => $g->count()), 'somewhere in town should have all three goods');
+        $this->assertGreaterThan(0, $reach->filter(fn ($g) => $g->count() === 1)->count(), 'and somewhere should have only one');
     }
 
     public function test_the_north_east_quarter_is_left_dry_on_purpose(): void

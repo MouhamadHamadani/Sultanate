@@ -6,15 +6,22 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { tick, diagnose, advanceDecay } from '../../resources/js/game/tick.js';
+import { tick, diagnose, advanceDecay, residentsOf } from '../../resources/js/game/tick.js';
 
 // Trimmed mirror of config/sultanate.php.
+const souk = (category) => ({
+    tile: 'service', building: `souk_${category}`, radius: 4, role: 'tax', category,
+    cost: 220, upkeep: 5, sizes: true,
+});
+
 const P = {
     road: { tile: 'road', building: null, radius: null, role: null, cost: 10, upkeep: 0 },
     housing: { tile: 'residential', building: null, radius: null, role: null, cost: 60, upkeep: 2, sizes: true },
     channel: { tile: 'water', building: null, radius: null, role: null, cost: 25, upkeep: 1 },
     well: { tile: 'service', building: 'well', radius: 9, role: 'water', cost: 350, upkeep: 10 },
-    souk: { tile: 'service', building: 'souk', radius: 4, role: 'tax', cost: 220, upkeep: 5, sizes: true },
+    souk_meat: souk('meat'),
+    souk_wool: souk('wool'),
+    souk_dates: souk('dates'),
     watchtower: { tile: 'service', building: 'watchtower', radius: 8, role: 'order', cost: 480, upkeep: 24, sizes: true },
 };
 
@@ -34,6 +41,7 @@ const K = {
     decay_per_dry_tick: 10,
     repair_per_wet_tick: 20,
     ruined_at: 240,
+    growth_bonus_per_category: 0.15,
 };
 
 const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P, sizes: SIZES });
@@ -91,7 +99,7 @@ const served = (g, x, y, size = 'medium') => {
     g.place(1, 0, 'channel');
     g.place(1, 1, 'housing');
     g.place(2, 1, 'road');
-    g.place(2, 2, 'souk');
+    g.place(2, 2, 'souk_meat');
     g.place(3, 3, 'watchtower');
 
     const out = tick(g, { treasury: 1000, population: 0, order_level: 100, tick_count: 7 }, K);
@@ -117,7 +125,7 @@ const served = (g, x, y, size = 'medium') => {
     g.place(0, 0, 'well');
     g.place(1, 0, 'channel');
     g.place(1, 1, 'housing');
-    g.place(2, 2, 'souk');
+    g.place(2, 2, 'souk_meat');
     g.place(3, 3, 'watchtower');
 
     const dry = tick(g, { treasury: 0, population: 5, order_level: 100, tick_count: 0 }, K);
@@ -238,7 +246,7 @@ const served = (g, x, y, size = 'medium') => {
     g.place(2, 1, 'housing', 'small');
     g.place(1, 2, 'road');
     g.place(2, 2, 'road');
-    g.place(3, 1, 'souk');
+    g.place(3, 1, 'souk_meat');
 
     const out = tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K);
 
@@ -264,6 +272,140 @@ const served = (g, x, y, size = 'medium') => {
     forged.place(6, 6, 'well', 'large');
     assert.equal(forged.at(6, 6).size, 'medium');
     assert.equal(forged.sources('water')[0].radius, 9);
+}
+
+/* ── souk coverage is per trade good, not merely per role ─────────────── */
+{
+    const g = build();
+    g.place(2, 2, 'souk_meat');
+    g.place(9, 9, 'souk_wool');
+
+    const by = g.coverageByCategory();
+    assert.deepEqual(Object.keys(by).sort(), ['meat', 'wool'], 'a good with no stall built has no mask at all');
+
+    assert.equal(by.meat[g.idx(3, 3)], 1, 'the cell beside the meat souk has meat');
+    assert.equal(by.wool[g.idx(3, 3)], 0, 'and the wool souk is nowhere near it');
+    assert.equal(by.wool[g.idx(8, 8)], 1);
+    assert.equal(by.meat[g.idx(8, 8)], 0);
+
+    // The merged role mask cannot tell those two cells apart, which is exactly
+    // why the split exists rather than reusing coverage('tax').
+    const tax = g.coverage('tax');
+    assert.equal(tax[g.idx(3, 3)], 1);
+    assert.equal(tax[g.idx(8, 8)], 1);
+
+    // Two stalls of one good merge into that good's single mask.
+    g.place(4, 4, 'souk_meat');
+    assert.deepEqual(Object.keys(g.coverageByCategory()).sort(), ['meat', 'wool']);
+
+    // Reach scales with the tier here exactly as it does for coverage(role).
+    const wide = build();
+    wide.place(5, 5, 'souk_dates', 'large');
+    assert.equal(wide.sources('tax')[0].radius, 5, '4 x 1.35, rounded');
+    assert.equal(wide.sources('tax')[0].category, 'dates');
+    assert.equal(wide.coverageByCategory().dates[wide.idx(10, 5)], 1, 'and the mask is drawn at the scaled radius');
+}
+
+/* ── categories speed growth, and only ever speed it ──────────────────── */
+{
+    // One block of four served homes, with room beside it for up to four
+    // stalls — every one of which reaches every one of the homes, so the only
+    // thing changing between these four towns is how many goods are on offer.
+    const town = (...souks) => {
+        const g = build();
+        g.place(0, 5, 'well');
+        for (let x = 1; x <= 4; x++) g.place(x, 5, 'channel');
+        for (const y of [4, 6]) {
+            g.place(3, y, 'housing');
+            g.place(4, y, 'housing');
+        }
+        for (const x of [3, 4]) {
+            g.place(x, 3, 'road');
+            g.place(x, 7, 'road');
+        }
+        [[6, 5], [6, 4], [6, 6], [5, 5]].forEach(([x, y], i) => souks[i] && g.place(x, y, souks[i]));
+
+        return tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K);
+    };
+
+    const none = town();
+    const one = town('souk_meat');
+    const all = town('souk_meat', 'souk_wool', 'souk_dates');
+    const doubled = town('souk_meat', 'souk_wool', 'souk_dates', 'souk_meat');
+
+    assert.equal(none.population, 4, 'four served homes grow by four a day with no souk at all');
+    assert.equal(one.population, 5, 'one good in reach adds 15% a home');
+    assert.equal(all.population, 6, 'all three add 45%');
+    assert.equal(doubled.population, all.population, 'a second stall of a good already on offer adds nothing');
+
+    // Strictly positive, which is the property that stops this reading as an
+    // invisible tax on a town that ignores souks.
+    assert.ok(all.population > none.population);
+    assert.ok(one.population >= none.population);
+
+    // It buys speed, and only speed.
+    assert.equal(all.capacity, none.capacity, 'the ceiling is unchanged — categories fill houses, they do not enlarge them');
+    assert.equal(all.income, one.income, 'and three stalls collect exactly the tax one does');
+    assert.equal(all.upkeep - one.upkeep, 10, 'while costing two more stalls to run');
+}
+
+/* ── the inspector's resident figure is the one the tick counts ───────── */
+{
+    const g = build();
+    g.place(0, 0, 'well');
+    g.place(1, 0, 'channel');
+    g.place(1, 1, 'housing', 'large');   // fed, but no road yet
+    g.place(5, 5, 'housing');            // dry and unroaded
+
+    assert.equal(residentsOf(g, g.at(1, 1), K), 0, 'an unroaded house holds nobody, whatever its size says');
+    assert.equal(residentsOf(g, g.at(5, 5), K), 0, 'and neither does a dry one');
+
+    g.place(1, 2, 'road');
+    assert.equal(residentsOf(g, g.at(1, 1), K), 21, '12 x 1.75, rounded');
+    assert.equal(
+        tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K).capacity,
+        21,
+        'which is exactly the figure capacity is built from — the panel cannot report residents the sim never counted',
+    );
+
+    // Rubble holds nobody either, however well served the plot is.
+    g.clear(0, 0);
+    while (g.at(1, 1).decay < K.ruined_at) advanceDecay(g, K);
+    assert.equal(residentsOf(g, g.at(1, 1), K), 0, 'a collapsed house is not a full one');
+
+    assert.equal(residentsOf(g, g.at(1, 2), K), 0, 'and a road is not a house');
+}
+
+/* ── every way to demolish lands on the same grid.clear() ─────────────── */
+{
+    // main.js routes the sticky toolbar mode, the inspector's button and
+    // shift-click through one demolish(x, y). This is what that promise means
+    // at grid level: whichever the player reached for, the plot ends up in the
+    // same state — and grid.clear() takes no treasury, which is the mechanism
+    // behind the "no refund" copy beside all three.
+    const lay = () => {
+        const g = build();
+        g.place(4, 4, 'housing', 'large');
+        g.place(5, 4, 'road');
+        g.place(4, 3, 'souk_wool');
+        return g;
+    };
+
+    const viaMode = lay();
+    const viaInspector = lay();
+
+    assert.equal(viaMode.clear(4, 4), true);
+    assert.equal(viaInspector.clear(4, 4), true);
+    assert.deepEqual(viaMode.serialize(), viaInspector.serialize());
+
+    // Cleared means cleared: the tier and the rot go with the building, so a
+    // rebuilt plot cannot inherit the old house's decay.
+    assert.equal(viaMode.at(4, 4).type, 'empty');
+    assert.equal(viaMode.at(4, 4).size, 'medium');
+    assert.equal(viaMode.at(4, 4).decay, 0);
+
+    assert.equal(viaMode.clear(4, 4), false, 'clearing an already-empty plot is a no-op');
+    assert.equal(viaMode.clear(11, 11), false);
 }
 
 /* ── tick: an uncovered home drags order down and bleeds people ───────── */
@@ -471,7 +613,7 @@ const served = (g, x, y, size = 'medium') => {
     g.place(1, 0, 'channel');
     g.place(1, 1, 'housing');    // fed and roaded, will survive
     g.place(2, 1, 'road');
-    g.place(2, 2, 'souk');
+    g.place(2, 2, 'souk_meat');
     g.place(3, 3, 'watchtower');
     g.place(11, 11, 'housing');  // dry, far outside every radius
 
