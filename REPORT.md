@@ -243,38 +243,56 @@ Small, medium and large apply to housing, souk, watchtower, hakim and mosque.
 One multiplier table scales cost, upkeep and then either `households` (housing)
 or `radius` (services).
 
-**Large occupies a real 2×2.** Small and medium are 1×1; `footprint` in the size
-table says how many cells across a tier is, and large is the only tier above 1.
-A multi-cell building keeps all of its state — type, building, size, decay — on
-one **anchor** cell, the block's top-left, and the other three cells are marked
-as covered by it (`anchor: {x, y}`) while staying otherwise empty.
+**Every tier occupies real ground: 1×1, 2×2, 3×3.** `footprint` in the size table
+says how many cells across a tier is. A multi-cell building keeps all of its
+state — type, building, size, decay — on one **anchor** cell, the block's
+top-left, and the other cells are marked as covered by it (`anchor: {x, y}`)
+while staying otherwise empty.
 
 That direction is the whole trick. Every pass that walks the grid asking "what
 stands here" — upkeep, `homes()`, `sources()`, `serialize()` — already skips
-empty cells, so a 2×2 house is billed, taxed, counted and saved exactly once
-without any of them learning what a footprint is. What does have to know is the
-much smaller set of places that ask *"is this cell free"* (`isFree`) and *"what
-did I just click"* (`anchorOf`), and those are the only call sites that changed.
+empty cells, so a building is billed, taxed, counted and saved exactly once
+whether it spans one cell or nine, without any of them learning what a footprint
+is. What does have to know is the much smaller set of places that ask *"is this
+cell free"* (`isFree`) and *"what did I just click"* (`anchorOf`).
 
-Three consequences worth stating:
+Four consequences worth stating:
 
 - **Placement anchors at the hovered cell, not under the cursor's centre.**
   `place(x, y, …)` treats (x, y) as the block's top-left corner, matching where
-  the ghost already sat. All four cells must be in bounds and free or nothing is
+  the ghost already sat. Every cell must be in bounds and free or nothing is
   placed at all — the same all-or-nothing rule the single-cell check always had.
-- **Adjacency walks the whole perimeter.** A large house is watered or roaded if
-  *any* cell of its footprint touches a channel or a road. `autotileMask` grew an
-  `n` parameter and does that walk once, so water reach, road connection and door
-  rotation cannot disagree about the same block.
+- **Adjacency walks the whole perimeter.** A building is watered or roaded if
+  *any* cell of its footprint touches a channel or a road. `autotileMask` takes
+  an `n` and does that walk once, so water reach, road connection and door
+  rotation cannot disagree about the same block. At 3×3 it walks three cells to a
+  side, so a road beside the *middle* of an edge counts exactly as a corner does.
 - **Coverage radiates from the footprint's centre**, not the anchor corner —
   `sources()` returns both, `(x, y)` for the water flood and the inspector and
   `(cx, cy)` for the radius stamp. Stamping from the corner would sit the circle
-  visibly half a cell off in both axes.
+  half a cell off per extra cell of span: a full cell out by the time a building
+  is 3×3.
+- **Two centres, one point.** `sources().cx` is `x + (n−1)/2` in *cell-index*
+  space, because `_stamp` compares it against integer cell coordinates; the
+  renderer positions meshes and the coverage ring at `x + n/2` in *world* space.
+  A cell index `c` spans world `[c, c+1]`, so the two differ by exactly the 0.5
+  that converts between them. Both are exact at every n — 1×1 lands on the cell,
+  2×2 between two cells, 3×3 on the middle cell — and neither is ever rounded.
+  Worth knowing before "fixing" one to match the other.
 
 Nothing about this is stored. Anchors are re-derived on every `recompute()` from
 the anchor cells and the size table, exactly like rotation — so `serialize()`
 still emits one row per building, and a town saved before footprints existed
 loads with its blocks stamped in. No migration, no new column.
+
+The machinery was written against an arbitrary N the first time, which is why
+growing every tier a footprint was a config change rather than a rewrite: the
+audit before this batch found no `n ≤ 2` assumption anywhere in `Grid#block`,
+`autotileMask`, `sources`, `_stampAnchors`, `Scene#_mesh` or the ghost. What it
+did find is that the *tests* had only ever exercised 1×1 and 2×2, where every
+cell of a block is a corner — so "all cells are checked" and "the corners are
+checked" were indistinguishable. `grid-tick.test.mjs` now walks all nine offsets
+of a 3×3 and asserts a road at each one refuses the placement.
 
 ### Which buildings turn to face the road
 Housing always did. As of this batch so do the souks, the watchtower, the hakim
@@ -299,12 +317,20 @@ Turning is rendering only — a souk facing the street is still not `roaded`, wh
 stays a housing rule and is what the save payload carries.
 
 `households` deliberately scales **tax as well as capacity**. Scaling only cost
-and upkeep while tax stayed a flat per-house figure made the small house a
-strictly better building — half the outlay for the same income — which is the
-regression `EconomyTest::test_a_small_house_is_not_simply_a_cheaper_full_house`
-now stands for. Payback lands at 7.5–8.3 days across all three tiers: what a
-large house buys is **land**, not a better return, and land beside a channel is
-the scarce resource in this game.
+and upkeep while tax stayed a flat per-house figure made the smallest house a
+strictly better building — a fraction of the outlay for the same income — which
+is the regression `EconomyTest::test_a_small_house_is_not_simply_a_cheaper_full_house`
+now stands for. Payback is **7.5 days on every tier**, exactly: what a bigger
+building buys is density and a smaller order footprint, never a better return.
+
+The default tier is **small**, the 1×1. It matters more than it reads: every tier
+above it commits ground the player never pointed at — a medium takes the three
+cells down and right of the cursor, a large takes eight — and nothing is
+refunded. So a fresh tool starts on the tier that puts a building exactly where
+it was clicked and nowhere else, the size buttons print each tier's span
+alongside its price, and growing is a deliberate click. It lives in
+`config('sultanate.default_size')` and reaches the client in the boot payload, so
+`Grid#place` with no tier named and the panel's initial state cannot disagree.
 
 Large unlocks at 600 population — the addendum's "souk tier upgrade" folded into
 the size table rather than built as a second system. The gate is a client-side
@@ -350,7 +376,11 @@ so client and server cannot drift.
 | mosque | 850 | 38 | 11 | order |
 | garden | 45 | 2 | 2 | order |
 
-Tax 10/house · starting treasury **3,000**
+Tax 10/house · starting treasury **3,000** · default tier **small**
+
+Every number in that table is the price of a **small** one, because small is the
+1.0 anchor *and* the tier a freshly picked tool starts on. That is what makes the
+figure the BUILD panel prints beside each placeable the figure you actually pay.
 
 Starting treasury was 1,500, which bought a well and two houses and then made
 the opening minutes a wait for tax rather than a build. 3,000 covers the whole
@@ -359,41 +389,63 @@ opening a player should be able to lay — a well (350), the channel to carry it
 ≈1,180 — with room to make a mistake and dig again.
 `EconomyTest::test_a_new_town_can_afford_to_start` pins both ends: it must cover
 that opening, and it must stay under four times it, since a town that opens rich
-never has to think about tax.
+never has to think about tax. It now prices that opening at the *default tier*
+rather than off the catalog directly — the same numbers today, and the thing that
+will notice if the anchor ever moves off the tier players are handed.
 
 Sizes multiply the row above — cost/upkeep/households(or radius):
 
 | | cost | upkeep | households | radius | footprint | unlocks at |
 |---|---|---|---|---|---|---|
-| small | ×0.55 | ×0.5 | ×0.5 | ×0.7 | 1×1 | — |
-| medium | ×1 | ×1 | ×1 | ×1 | 1×1 | — |
-| large | ×2.67 | ×2.5 | ×2.5 | ×1.6 | **2×2** | 600 pop |
+| small | ×1 | ×1 | ×1 | ×1 | **1×1** | — |
+| medium | ×5 | ×5 | ×5 | ×2.2 | **2×2** | — |
+| large | ×11 | ×11 | ×11 | ×3.3 | **3×3** | 600 pop |
 
-**The large tier was re-tuned when it started costing land.** It used to be
-near-neutral on money per head (×1.9 cost for ×1.75 households) on the grounds
-that what it bought was land. Now that it *spends* land, that reasoning inverts
-and the old numbers made it strictly dominated. Four small houses on the same
-2×2 held more people, earned more, and filled five times faster:
+**Every tier spends land now, so every tier was re-derived against the land it
+spends.** The rule is one line: a tier standing on f² cells has to be worth 25%
+more than f² base units on the same ground, or nobody would ever choose it.
 
-| on one 2×2 block | cost | households | net/day | fills in | houses to patrol |
+| | | |
+|---|---|---|
+| footprint 2 | 4 cells | 4 × 1.25 = **5** |
+| footprint 3 | 9 cells | 9 × 1.25 = 11.25, taken as **11** |
+
+`cost`, `upkeep` and `households` all take that same multiplier, deliberately.
+Paying 25% more money for 25% more people means **payback is identical on every
+tier — 7.5 days flat**. A bigger building is never a better return; it is a
+different shape of town.
+
+Housing, on the ground each option actually occupies:
+
+| | cost | households | net/day | fills in | to patrol |
 |---|---|---|---|---|---|
-| 4 × small | 132 | 2.0 | 16 | 6 days | 4 |
-| 1 × large (old ×1.75/×1.9) | 114 | 1.75 | 14 | 21 days | 1 |
-| 1 × large (now) | 160 | 2.5 | 20 | 30 days | 1 |
+| **on a 2×2** | | | | | |
+| 4 × small | 240 | 4.0 | 32 | 12 days | 4 |
+| 1 × medium | 300 | 5.0 | 40 | 60 days | 1 |
+| **on a 3×3** | | | | | |
+| 9 × small | 540 | 9.0 | 72 | 12 days | 9 |
+| 1 × medium + 5 × small | 600 | 10.0 | 80 | 60 days | 6 |
+| 1 × large | 660 | 11.0 | 88 | 132 days | 1 |
 
-So large is now 21% dearer for 25% more people and 25% more income, and it drags
-order by one uncovered house instead of four — paid for by filling five times
-slower, because growth is 1/day per **house**, not per head. A player racing the
-leaderboard's peak-population metric still wants cottages; a player who wants a
-dense, orderly, cheap-to-patrol town wants the large plots. Neither is free, and
-payback still lands in the same band as every other tier: **8.25 / 7.5 / 8.0
-days** for small / medium / large.
+Every step up that ladder is more people, more income and fewer houses to keep
+inside an order radius — bought with more money up front and a much longer fill,
+because growth is 1/day per **house**, not per head. A player racing the
+leaderboard's peak-population metric wants cottages; a player who wants a dense,
+cheap-to-patrol town wants the big plots. Neither is free and neither is strictly
+better, which is the property `EconomyTest` now checks for *every* tier above the
+base rather than only for large.
 
-`radius` moved with `cost` for the same reason. A large service building spends
-the same four cells, so leaving reach at ×1.35 while cost went to ×2.67 would
-have made every large service a strictly worse buy than two mediums. ×1.6 reach
-is ×2.56 the area for ×2.67 the money — near enough to par, with the land it eats
-as the honest downside.
+`radius` moves with `cost` and not with `households`, because a service building
+sells area rather than people. Reach has to be worth what it costs, so radius²
+tracks the cost multiplier and lands just under it — 4.84 against 5.0, and 10.89
+against 11.0. Just under, never over: the 4 or 9 cells it stands on are the
+honest downside.
+
+One consequence worth naming: a **large mosque reaches 36 cells**, further than
+the largest legal town is wide. It is not a win button — 9,350 to build and
+418/day to run, against roughly 780/day gross from a 78-house town, and gated at
+600 population. It is the end of a ladder that is priced consistently all the way
+up, and it is cheaper per covered cell to build several small ones.
 
 **The garden is priced not to replace an order building.** At radius 2 it costs
 less per cell to run than a hakim but far more to build, and it eats a tile.
@@ -472,15 +524,15 @@ the illustration of it.
 |---|---|---|
 | Autosave, ownership, validation, concurrency, decay/road/size persistence | `TownSaveTest.php` | 20 |
 | Auth, rate limiting, town founding, multi-town, hero pages | `AuthTest.php` | 13 |
-| Economy invariants, size-tier invariants, souk-category invariants, large-footprint balance | `EconomyTest.php` | 14 |
+| Economy invariants, size-tier invariants, souk-category invariants, per-tier footprint balance | `EconomyTest.php` | 14 |
 | Leaderboard metrics and exploits | `LeaderboardTest.php` | 7 |
 | Town founding sizes, presets, bounds | `TownDashboardTest.php` | 5 |
 | Starter town viability, every watered house is roaded, categories demonstrated | `SeededTownTest.php` | 7 |
-| Water routing, road requirement, rotation (housing *and* services), autotile masks, preview, sizes, multi-cell placement/anchor resolution/footprint adjacency and coverage, tick arithmetic, decay, diagnose, category coverage, resident count, demolish | `tests/js/grid-tick.test.mjs` | assertion script |
-| Structure geometry, cell bounds across every mask and wear level, determinism, ghost sizing incl. the large tier's set-back inside its 2×2, souk awnings | `tests/js/buildings.test.mjs` | assertion script |
+| Water routing, road requirement, rotation (housing *and* services), autotile masks, preview, sizes, multi-cell placement/anchor resolution/footprint adjacency and coverage at 2×2 **and** 3×3, the nine-offset 3×3 rejection sweep, blocks on the smallest legal town, legacy-save overlap, tick arithmetic, decay, diagnose, category coverage, resident count, demolish | `tests/js/grid-tick.test.mjs` | assertion script |
+| Structure geometry, cell bounds across every mask and wear level, determinism, ghost sizing and the proportional set-back inside every tier's block, souk awnings | `tests/js/buildings.test.mjs` | assertion script |
 | Build-panel thumbnail fallback with no renderer available | `tests/js/thumbnails.test.mjs` | assertion script |
 
-75 PHP tests / 443 assertions, plus the three JS scripts.
+75 PHP tests / 460 assertions, plus the three JS scripts.
 
 ### Verified by hand in a browser
 - Livewire runtime loads and round-trips (`POST /livewire/update → 200`)
@@ -503,11 +555,20 @@ the illustration of it.
   the box's asymmetry accordingly, and a medium mosque still sits 4.10–4.91
   inside its single cell. The covered cells draw nothing.
 - **The block ghost, case by case.** Hovering a large tool over clear ground
-  reads amber with four free pads; over a well at one corner it reads rust with
-  that one cell marked `TAKEN` and the other three free; over a cell merely
-  *covered* by an existing 2×2 it likewise marks only that cell; off the east
-  edge it reads rust and draws pads for the in-bounds cells only. A 1×1 tool
-  draws no pads at all, so the common case is byte-for-byte the old behaviour.
+  reads amber with nine free pads; over a well at one corner it reads rust with
+  that one cell marked `TAKEN` and the others free; over a cell merely *covered*
+  by an existing block it likewise marks only that cell; off the east edge it
+  reads rust and draws pads for the in-bounds cells only (six of nine). A 1×1
+  tool draws no pads at all, so the common case is byte-for-byte the old
+  behaviour. The case that only exists at 3×3 — a blocked cell in the **middle**
+  of the block, which is neither a corner nor an edge — is marked correctly.
+- **Every tier's footprint, measured in the built bundle.** A mosque draws its
+  13 meshes exactly once at all three tiers, never four or nine times. Its world
+  AABB sits inside its own block at each — x 4.10–4.91 in a 1-cell block,
+  4.28–5.75 in a 2-cell, 4.42–6.63 in a 3-cell — with a set-back of 10.4%, 14%
+  and 14% of the block respectively, so the margin stays proportional as the
+  block grows. Nothing overhangs at any tier, and height ramps 2.70 → 3.24 →
+  4.05 rather than staying flat and reading as a slab.
 - **The build panel groups and renders.** Headings come out
   INFRASTRUCTURE / HOUSING / TRADE / SERVICES in catalog order, and all eleven
   placeables get a live thumbnail — each a distinct, non-blank 72×72 PNG framed
@@ -523,15 +584,17 @@ the illustration of it.
    large mosque at ×1.0 footprint and ×1.2 height reads as large next to a medium
    one, has not been seen. See item 1.
 
-1. **No screenshot of this batch exists.** The scene graph, the ghost states, the
-   panel grouping and the thumbnails were all measured in a real browser against
-   the real built bundle (§ above), and the WebGL path demonstrably works — the
-   thumbnails are genuine rendered PNGs. But the browser pane was never displayed
-   during the session, so the page never composited a frame and no image could be
-   captured. Everything above is a measurement of what the renderer was told to
-   draw, not a look at what it drew. Specifically unseen: whether a 2×2 mosque
-   with a ~0.27 cell set-back *reads* as one large building rather than a small
-   one adrift in a clearing, and whether the thumbnails are legible at 30px.
+1. **No screenshot of this batch or the last one exists.** The scene graph, the
+   ghost states, the panel grouping and the thumbnails were all measured in a
+   real browser against the real built bundle (§ above), and the WebGL path
+   demonstrably works — the thumbnails are genuine rendered PNGs. But the browser
+   pane was never displayed during either session, so the page never composited a
+   frame and no image could be captured. Everything above is a measurement of
+   what the renderer was told to draw, not a look at what it drew. Specifically
+   unseen: whether a 3×3 mosque with a 14% set-back *reads* as one large compound
+   rather than a small building adrift in a clearing, whether `lift` 1.5 is
+   enough height for a 3-cell base or leaves it looking squat, and whether the
+   thumbnails are legible at 30px.
 
 2. **The save-conflict client branch was never exercised end to end.** The server
    side has four tests including the stale-tab scenario; the client's 409
@@ -562,7 +625,7 @@ the illustration of it.
 | **Balance numbers chosen, not asked** | Delegated explicitly. Reasoning recorded beside the constants. |
 | **Rotation derived, not stored** | The addendum offered a column. It is a pure function of the road neighbours and rendering-only, so it is recomputed on load and never sent. `connected_to_road` *is* stored, because the addendum asked for it explicitly and it mirrors `connected_to_water`. |
 | **`size` on `tiles`, not `buildings`** | The addendum put it on `Building`. Housing is the main user of the size system and carries no `Building` row — putting it there would have meant creating one per house purely to record a size. |
-| **Sizes scale tax, not just cost** | Scaling cost and upkeep alone made the small house strictly dominant: half the outlay for the same flat tax. `households` scales both the residents and the tax, so all three tiers pay back in 7.5–8.3 days and what you buy with a large house is land. |
+| **Sizes scale tax, not just cost** | Scaling cost and upkeep alone made the smallest house strictly dominant: a fraction of the outlay for the same flat tax. `households` scales both the residents and the tax, so every tier pays back in the same 7.5 days and what you buy with a bigger building is density. |
 | **Souk tiers folded into the size table** | The addendum floated "small stall → covered market, unlocked by population" as a separate idea. It is the same mechanism as size with a `min_pop` gate, so it is one table rather than two systems. |
 | **Autotiling by generated arms, not a 16-variant table** | One hub plus one arm per set bit produces straight/corner/tee/cross/isolated for free, and `autotileMask` takes a predicate so roads reuse it unchanged. |
 | **A service lane added to the seeded street plan** | The design's `ROADS` map leaves the strip behind the northern housing row blank. Under the road requirement that row would be watered, standing, and earning nothing — a new player's first impression would be a town that looks fine and quietly fails. The hakim moved off (8,8) for the same reason: it was standing in the one road side those houses had. |
@@ -584,6 +647,10 @@ the illustration of it.
 | **Thumbnails rendered at boot, not commissioned as art** | Every structure is already described as data, so the panel renders the real geometry into a 72×72 PNG once at boot and caches the data URLs. Static art would drift from the shapes the moment one changed, and would need redrawing for each of the three souk awnings. The camera fits each kind to its own bounds rather than a shared scale: at 30px, relative size between a road and a mosque is unreadable anyway, and the first attempt — framing off `heightOf()` — clipped the souk awnings and drew the watchtower as a 12-pixel hairline. |
 | **Three.js imported *dynamically* in `thumbnails.js`** | It buys the graceful degradation the panel needs (no WebGL, or simply no contexts left — a second renderer on the page can genuinely fail where the first succeeded) and, as a side effect, makes that fallback the one thing about thumbnails that *can* be asserted under plain node, where `three` does not resolve at all. `tests/js/thumbnails.test.mjs` is that assertion. |
 | **Right-click filtered at `pointerdown`/`pointerup`, not inside `onPick`** | The regression was that the right button ran the whole placement path and *then* cancelled the tool, because events fire `pointerdown → pointerup → contextmenu`. Guarding inside `onPick` would have left the drag bookkeeping running on a button that has no business starting a click; `pointerup` is where the click is decided and there is exactly one of it, so the button is rejected there. |
+| **Every tier got a footprint, and the ladder was rebased onto `small`** | Growing medium to 2×2 and large to 3×3 meant the tier that occupies one cell had to be the one the catalog prices, or the number on the BUILD panel button would have described nothing you could buy. So `small` became the ×1.0 anchor with exactly the absolute figures `medium` used to carry (60 to build, 2 upkeep, 12 residents, 10 tax), and the old sub-unit "half a house" tier is gone. The alternatives were worse: leaving `medium` at ×1.0 and letting it hold 1.0 households on four cells made it strictly dominated by four cottages, and fixing *that* by rebasing `tax_per_watered_home` and `residents_per_home` would have churned every catalog number, every doc table and every test expectation to land in the same place. This way the catalog is untouched, `place(x, y, tool)` with no tier still means "one cell, catalog price", and `hero.js` and every default-tier test kept their exact behaviour. |
+| **One multiplier for cost, upkeep and households — f² + 25%** | Rather than tune three curves against each other per tier. A tier on f² cells is worth 25% more than the f² cottages it displaces, and charging that same 25% on the money means payback is *identical* on every tier (7.5 days flat). That is the design goal stated outright — a bigger building is never a better return, only a denser one — expressed as one number instead of a table of near-misses. It also makes the ladder auditable at a glance: 1, 5, 11. |
+| **Default tier is `small`, in config** | Batch 2 could default to `medium` harmlessly because medium was a 1×1 stat difference. It is now a 2×2 commitment of ground the player never pointed at, with no refund — a first-time player clicking "Housing plot" would lose three cells they may have been saving for a channel. So the default is the tier that puts a building exactly where it was clicked. It lives in `config('sultanate.default_size')` and crosses in the boot payload, so the panel's initial state and `Grid#place`'s fallback cannot drift; the size buttons print each tier's span next to its price so opting up is informed. |
+| **The seeder writes `size` explicitly** | It used to lean on the tiles column default of `'medium'`, which was fine while medium meant a 1×1 at ×1.0. The moment medium became a 2×2 at ×5, every building in the starter town silently became a block with five times the upkeep, and `SeededTownTest` caught it as a −613/day starter town. The seeder now writes `config('sultanate.default_size')`, and `TownSaveController` reads the same value when a payload omits the field — "no tier named" has to mean the base unit, not whichever tier is currently called medium. |
 | **No confirmation dialog on demolish** | The cost of a mistake is one building, and a modal on every tile would make clearing a quarter unbearable — which is the case the sticky mode exists for. The "no refund" rule is stated in three places instead: the panel row, the inspector button, and the status line after every clear. |
 
 ---
@@ -613,22 +680,41 @@ the illustration of it.
    this economy is already client-authoritative (the tick runs in the browser),
    so this adds no new trust, but it is not a lock.
 
-3c. **Existing large buildings gain a 2×2 retroactively.** Anything placed under
-   the old 1×1 rule keeps its saved row and comes back as a block, so a town at
-   600+ population can load looking more crowded than it was left, with a large
-   building visibly overlapping a neighbour that was legally beside it. Handled
-   rather than left to rot: `_stampAnchors` only ever claims empty ground, so the
-   neighbour keeps its water, its road and its mesh, and `clear()` releases only
-   the cells its own building claimed — demolishing either one tidies the overlap
-   and it cannot recur, since `place()` will not make one. Covered by a legacy-
-   save case in `grid-tick.test.mjs`. Nothing is lost; it just looks wrong until
-   the player clears a plot.
+3c. **Saved buildings gain their tier's new footprint retroactively — and this
+   time it hits `medium`, which is most of every town.** A tile stores its tier
+   as a string; when that string's footprint changes, every building already
+   carrying it changes with it. Batch 2 only affected `large` (gated at 600
+   population, so rare). This batch changes `medium`, which every pre-batch save
+   used for essentially everything, so an existing town loads with almost every
+   building claiming the three cells down and right of itself, rendering at ×1.6
+   scale, and billing ×5 upkeep.
+
+   Two things stop that being data loss. `_stampAnchors` only ever claims *empty*
+   ground, so a neighbour standing where a block now falls keeps its water, its
+   road and its mesh; and `clear()` releases only the cells its own building
+   claimed, so demolishing either tidies the overlap. It cannot recur once
+   tidied, because `place()` will not create one. A legacy-save case in
+   `grid-tick.test.mjs` pins both, now at 3×3.
+
+   What is *not* handled is the economics: an existing town's upkeep and capacity
+   both jump fivefold on load. No migration was written, deliberately —
+   rewriting saved tiles to `small` would preserve the look and halve every
+   town's population instead, which is a different kind of wrong, and this is a
+   game with two dev saves. The starter town was fixed at the source (the seeder
+   now writes its tier explicitly) rather than by migrating rows.
 
 3d. **The server does not check footprint overlap.** `TownSaveController` never
    validated tile adjacency and still does not — it checks coordinates, tile
    types and building types. A doctored payload can stack two large buildings;
    the client renders both and 3c's guard keeps either one demolishable. Same
    posture as the rest of this economy, which the client already owns outright.
+
+3e. **§8's live audit is stale.** Those per-day figures were measured under the
+   old multipliers against towns whose tiles are all stored as `medium`, so
+   every one of them now reads five times its upkeep. They would need re-running
+   against the current table to mean anything, and the dev database has been
+   played since they were taken.
+
 4. **No end state.** A town can reach 0 population and simply sit there. The
    leaderboard handles it, but the game itself has no "your town has fallen"
    moment.
@@ -655,15 +741,18 @@ database/seeders/DatabaseSeeder.php  162
 app/Http/Controllers/TownSaveCtrl    171
 resources/js/game/tick.js            215
 resources/js/game/buildings.js       398
-config/sultanate.php                 399
-resources/js/game/main.js            526
-resources/js/game/grid.js            535
+config/sultanate.php                 443
+resources/js/game/main.js            535
+resources/js/game/grid.js            575
 resources/js/game/scene.js           669
-                             total  3,804 lines
+                             total  3,912 lines
 
-tests/                              2,643 lines
+tests/                              2,848 lines
 ```
 
-Roughly 0.69 lines of test per line of source, concentrated on the things that
+Roughly 0.73 lines of test per line of source, concentrated on the things that
 are hard to check by eye: the water/tick arithmetic, the geometry, and the save
-endpoint. This batch added ~370 lines of source and ~330 of test.
+endpoint. This batch added ~110 lines of source and ~205 of test, and half the
+source lines are the reasoning beside the size table — growing every tier a real
+footprint was almost entirely a config edit, which is what writing the batch
+before it generic in N bought.

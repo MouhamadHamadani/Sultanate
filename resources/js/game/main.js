@@ -12,7 +12,7 @@ import { thumbnails } from './thumbnails.js';
 import { createSaver } from './save.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
-const { placeables, sizes, tick: K } = boot;
+const { placeables, sizes, defaultSize, tick: K } = boot;
 
 const MS_PER_TICK = 2000; // at speed 1; the ▶▶ buttons multiply this
 
@@ -36,6 +36,7 @@ const grid = new Grid({
     tiles: boot.tiles,
     placeables,
     sizes,
+    defaultSize,
 });
 
 const stats = {
@@ -50,7 +51,16 @@ const stats = {
 let derived = tick(grid, stats, K);
 let deltas = { water: null, order: null, population: null };
 let tool = null;
-let size = 'medium';
+/*
+ * The tier a freshly picked tool starts on, from config('sultanate.default_size').
+ *
+ * It matters more than it used to. Every tier above the first now commits ground
+ * the player never pointed at — a medium takes the three cells down and right of
+ * the cursor, a large takes eight — and nothing is refunded. So the default is
+ * the 1x1 tier, and growing is a deliberate click on a button that shows both
+ * the price and the span.
+ */
+let size = defaultSize;
 let speed = 1;
 let selected = null;
 
@@ -274,7 +284,10 @@ function selectSize(id) {
 
 const HINTS = {
     none: 'Pick a structure to preview it on the map.',
-    place: 'Move over the map for a placement preview. Amber footprint means the cell is free — the bright amber border marks where the town ends.',
+    // Names the block explicitly: a tier above the first takes ground down and
+    // to the right of the cell you click, and the pads under the ghost are the
+    // only warning before the money is spent.
+    place: 'Move over the map for a placement preview. Amber means it will land; a rust cell is one that is in the way. Bigger tiers claim a block down and right of the cursor — the bright amber border marks where the town ends.',
     demolish: 'Click any built tile to clear it, as many as you like. Nothing is refunded. Right-click or Escape to stop.',
 };
 

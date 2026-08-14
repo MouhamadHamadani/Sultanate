@@ -53,6 +53,7 @@ Route::middleware('auth')->group(function () {
                 ]),
                 'placeables' => config('sultanate.placeables'),
                 'sizes' => config('sultanate.sizes'),
+                'defaultSize' => config('sultanate.default_size'),
                 'tick' => config('sultanate.tick'),
                 'saveUrl' => route('towns.save', $town),
             ],

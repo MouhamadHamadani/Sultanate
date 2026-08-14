@@ -27,10 +27,15 @@ const P = {
     garden: { tile: 'service', building: 'garden', radius: 2, role: 'order', cost: 45, upkeep: 2 },
 };
 
+/*
+ * Mirror of config('sultanate.sizes'). `small` is the 1.0 anchor and the base
+ * 1x1 unit — the tier `place()` falls back to when a test names none — so every
+ * layout below that does not ask for a tier is placing a single cell.
+ */
 const SIZES = {
-    small: { households: 0.5, cost: 0.55, upkeep: 0.5, radius: 0.7, footprint: 1, min_pop: 0 },
-    medium: { households: 1, cost: 1, upkeep: 1, radius: 1, footprint: 1, min_pop: 0 },
-    large: { households: 2.5, cost: 2.67, upkeep: 2.5, radius: 1.6, footprint: 2, min_pop: 600 },
+    small: { households: 1, cost: 1, upkeep: 1, radius: 1, footprint: 1, min_pop: 0 },
+    medium: { households: 5, cost: 5, upkeep: 5, radius: 2.2, footprint: 2, min_pop: 0 },
+    large: { households: 11, cost: 11, upkeep: 11, radius: 3.3, footprint: 3, min_pop: 600 },
 };
 
 const K = {
@@ -214,9 +219,39 @@ const served = (g, x, y, size = 'medium') => {
     // A large service reads its whole perimeter, exactly as a large house does —
     // one footprint-neighbour walk, not two implementations of one.
     const wide = build();
-    wide.place(5, 5, 'watchtower', 'large');     // block (5,5)-(6,6)
-    wide.place(7, 6, 'road');                    // beside (6,6), not the anchor
+    wide.place(5, 5, 'watchtower', 'large');     // block (5,5)-(7,7)
+    wide.place(8, 6, 'road');                    // beside (7,6), the middle of the east side
     assert.equal(wide.at(5, 5).rotation, 90, 'found from a covered cell, on the east side');
+}
+
+/* ── a block still fits, and still refuses, on the smallest legal town ── */
+{
+    // town_size_bounds.min is 12 and the smallest preset is 16x14, so a 3x3 is
+    // a real fraction of the map. Nothing about the block maths is relative to
+    // the grid, but that is worth an assertion rather than an assumption.
+    const tiny = (w, h) => new Grid({ w, h, tiles: [], placeables: P, sizes: SIZES });
+
+    for (const [w, h] of [[12, 12], [16, 14]]) {
+        const g = tiny(w, h);
+
+        assert.equal(g.place(0, 0, 'housing', 'large'), true, `[${w}x${h}] a 3x3 fits in the corner`);
+        assert.equal(g.place(w - 3, h - 3, 'watchtower', 'large'), true, 'and in the far corner, exactly');
+        assert.equal(g.place(w - 2, h - 3, 'housing', 'large'), false, 'one cell further east it does not');
+        assert.equal(g.place(w - 1, h - 2, 'housing', 'medium'), false, 'nor does a 2x2 hanging off the east edge');
+
+        // Two blocks, whole and separate: 2 x (9 - 1) covered cells and not one
+        // more. Anything that wrapped around an edge — an idx() computed
+        // without a bounds check — would show up as a surplus here.
+        assert.deepEqual(g.at(2, 2).anchor, { x: 0, y: 0 }, 'the corner block claims its own cells');
+        assert.equal(g.at(3, 0).anchor, null, 'and stops at its own edge');
+        assert.equal(
+            g.cells.filter((c) => c.anchor).length,
+            16,
+            `[${w}x${h}] exactly two 3x3 blocks' worth of covered cells`,
+        );
+
+        assert.equal(g.place(0, h - 2, 'housing', 'medium'), true, 'and a 2x2 that fits, fits');
+    }
 }
 
 /* ── autotiling is a neighbour lookup, and it is not water-specific ───── */
@@ -279,36 +314,41 @@ const served = (g, x, y, size = 'medium') => {
 
 /* ── size scales the whole bill, not just the payout ──────────────────── */
 {
-    // The large house owns the 2x2 block (1,1)-(2,2), so its road and its
+    // The large house owns the 3x3 block (1,1)-(3,3), so its road and its
     // neighbours have to sit clear of it — which is the footprint rule showing
     // up in the layout rather than in an assertion.
     const g = build();
     g.place(0, 0, 'well');
-    for (let x = 1; x <= 4; x++) g.place(x, 0, 'channel');
+    for (let x = 1; x <= 5; x++) g.place(x, 0, 'channel');
     g.place(1, 1, 'housing', 'large');
-    g.place(1, 3, 'road');                 // south side of the block
-    g.place(4, 1, 'housing', 'small');
-    g.place(5, 1, 'road');
-    g.place(4, 3, 'souk_meat');
+    g.place(1, 4, 'road');                 // south side of the block
+    g.place(5, 1, 'housing');              // the default tier: one cell
+    g.place(6, 1, 'road');
+    g.place(3, 4, 'souk_meat');
 
     const out = tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K);
 
-    assert.equal(out.capacity, 30 + 6, 'a large house holds 2.5x and a small one half');
-    assert.equal(out.income, 25 + 5, 'and pays tax in the same proportion');
-    // well 10 + 4 channels 4 + large house 5 + small house 1 + souk 5.
-    assert.equal(out.upkeep, 25, 'upkeep scales with the tier too');
+    assert.equal(out.capacity, 132 + 12, 'a large house holds 11x the base unit');
+    assert.equal(out.income, 110 + 10, 'and pays tax in the same proportion');
+    // well 10 + 5 channels 5 + large house 22 + small house 2 + souk 5.
+    assert.equal(out.upkeep, 44, 'upkeep scales with the tier too');
     assert.equal(out.population, 2, 'growth is still one household a day per house');
 
-    // Cost is catalog x tier, rounded once.
-    assert.equal(g.costOf('housing', 'small'), 33);
-    assert.equal(g.costOf('housing', 'medium'), 60);
-    assert.equal(g.costOf('housing', 'large'), 160);
+    // Cost is catalog x tier, rounded once. Small is the 1.0 anchor, so the
+    // catalog price is exactly what a small one costs — which is what makes the
+    // figure the BUILD panel prints beside each placeable honest.
+    assert.equal(g.costOf('housing', 'small'), 60);
+    assert.equal(g.costOf('housing'), 60, 'and naming no tier means the base unit');
+    assert.equal(g.costOf('housing', 'medium'), 300);
+    assert.equal(g.costOf('housing', 'large'), 660);
     assert.equal(g.costOf('channel', 'large'), 25, 'a placeable with no tiers ignores the size');
 
     // Reach scales for service buildings instead of households.
     const wide = build();
     wide.place(4, 4, 'watchtower', 'large');
-    assert.equal(wide.sources('order')[0].radius, 13, '8 x 1.6, rounded');
+    assert.equal(wide.sources('order')[0].radius, 26, '8 x 3.3, rounded');
+    wide.place(0, 0, 'watchtower', 'medium');
+    assert.equal(wide.sources('order').find((s) => s.x === 0).radius, 18, '8 x 2.2, rounded');
 
     // A tier cannot be smuggled onto something that has no tiers — and that
     // includes the footprint, so a "large" well still takes exactly one cell.
@@ -324,66 +364,117 @@ const served = (g, x, y, size = 'medium') => {
 {
     const g = build();
 
-    assert.equal(g.footprintFor('housing', 'large'), 2);
     assert.equal(g.footprintFor('housing', 'small'), 1);
+    assert.equal(g.footprintFor('housing', 'medium'), 2);
+    assert.equal(g.footprintFor('housing', 'large'), 3);
+    assert.equal(g.footprintFor('housing'), 1, 'no tier named means the base unit');
     assert.equal(g.footprintFor('channel', 'large'), 1, 'a tierless placeable is always 1x1');
     assert.equal(g.footprintFor('demolish', 'large'), 1, 'and so is a tool that is not a placeable');
 
-    assert.equal(g.place(4, 4, 'housing', 'large'), true);
+    // Both multi-cell tiers, over the same assertions — the machinery is
+    // written against an arbitrary N, and this is what says so.
+    for (const [tier, n] of [['medium', 2], ['large', 3]]) {
+        const t = build();
+        const cells = [];
+        for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) cells.push([4 + dx, 4 + dy]);
 
-    // One cell holds the building; the other three are marked as covered by it.
-    const anchor = g.at(4, 4);
-    assert.equal(anchor.type, 'residential');
-    assert.equal(anchor.anchor, null, 'the anchor does not point at itself');
+        assert.equal(t.place(4, 4, 'housing', tier), true, `[${tier}] lands on clear ground`);
 
-    for (const [x, y] of [[5, 4], [4, 5], [5, 5]]) {
-        assert.deepEqual(g.at(x, y).anchor, { x: 4, y: 4 }, `(${x},${y}) points at the anchor`);
-        assert.equal(g.at(x, y).type, 'empty', 'a covered cell carries no state of its own');
-        assert.equal(g.isFree(x, y), false, 'but it is not free to build on');
+        // One cell holds the building; the rest are marked as covered by it.
+        const anchor = t.at(4, 4);
+        assert.equal(anchor.type, 'residential');
+        assert.equal(anchor.anchor, null, 'the anchor does not point at itself');
+
+        for (const [x, y] of cells) {
+            if (x === 4 && y === 4) continue;
+            assert.deepEqual(t.at(x, y).anchor, { x: 4, y: 4 }, `[${tier}] (${x},${y}) points at the anchor`);
+            assert.equal(t.at(x, y).type, 'empty', 'a covered cell carries no state of its own');
+            assert.equal(t.isFree(x, y), false, 'but it is not free to build on');
+        }
+
+        // anchorOf resolves both kinds — the promise every caller relies on.
+        for (const [x, y] of cells) {
+            const a = t.anchorOf(x, y);
+            assert.deepEqual([a.x, a.y], [4, 4], `[${tier}] anchorOf(${x},${y}) must find the anchor`);
+            assert.equal(a.cell, anchor, 'and hand back the one cell that holds the data');
+        }
+        assert.equal(t.anchorOf(0, 0).cell, t.at(0, 0), 'a plain cell resolves to itself');
+
+        assert.equal(t.place(5, 4, 'housing'), false, 'not even a 1x1 fits on a covered cell');
+        assert.equal(t.place(5, 4, 'road'), false);
+        assert.equal(t.previewWater(5, 4, 'channel'), null, 'and nothing previews there either');
+
+        // Off the edge is refused exactly as an occupied cell is, and lands
+        // nothing at all rather than the part that fits.
+        assert.equal(t.place(13 - n, 0, 'housing', tier), false, `[${tier}] a block off the map is refused`);
+        assert.equal(t.at(13 - n, 0).type, 'empty', 'and nothing is placed');
+        assert.equal(t.place(12 - n, 0, 'housing', tier), true, 'one cell in, it fits');
+
+        // Clearing any cell of it clears every cell of it.
+        const [lastX, lastY] = cells[cells.length - 1];
+        assert.equal(t.clear(lastX, lastY), true, `[${tier}] clearing a covered cell clears the building`);
+        for (const [x, y] of cells) {
+            assert.equal(t.at(x, y).type, 'empty');
+            assert.equal(t.at(x, y).anchor, null, `(${x},${y}) is released, not merely emptied`);
+            assert.equal(t.isFree(x, y), true);
+        }
+        assert.equal(t.at(4, 4).size, 'medium', 'and the tier goes with the building');
+        assert.equal(t.clear(lastX, lastY), false, 'clearing it twice is a no-op');
+    }
+}
+
+/* ── a 3x3 is refused if any ONE of its nine cells is taken ───────────── */
+{
+    // At 2x2 every cell of the block is a corner, so "all four are checked" and
+    // "the corners are checked" are the same assertion and the difference could
+    // never show. A 3x3 has four corners, four edges and a middle — this walks
+    // every one of the nine and is the case that would catch a check that only
+    // looked at the block's extremes.
+    for (let dy = 0; dy < 3; dy++) {
+        for (let dx = 0; dx < 3; dx++) {
+            const g = build();
+            g.place(4 + dx, 4 + dy, 'road');
+
+            assert.equal(
+                g.place(4, 4, 'housing', 'large'),
+                false,
+                `a road at offset (${dx},${dy}) of the block must refuse the 3x3`,
+            );
+
+            // And refusing must leave the grid exactly as it was — no partial
+            // block, no anchors pointing at a building that was never built.
+            assert.equal(g.homes().length, 0, 'nothing was placed');
+            assert.ok(
+                g.cells.every((c) => c.anchor === null),
+                `a refused placement left an anchor behind (offset ${dx},${dy})`,
+            );
+        }
     }
 
-    // anchorOf resolves both kinds, which is the promise every caller relies on.
-    for (const [x, y] of [[4, 4], [5, 4], [4, 5], [5, 5]]) {
-        const a = g.anchorOf(x, y);
-        assert.deepEqual([a.x, a.y], [4, 4], `anchorOf(${x},${y}) must find the anchor`);
-        assert.equal(a.cell, anchor, 'and hand back the one cell that holds the data');
+    // The same nine offsets, but with the cell freed again, must all succeed —
+    // otherwise the sweep above could be passing for the wrong reason.
+    for (let dy = 0; dy < 3; dy++) {
+        for (let dx = 0; dx < 3; dx++) {
+            const g = build();
+            g.place(4 + dx, 4 + dy, 'road');
+            g.clear(4 + dx, 4 + dy);
+            assert.equal(g.place(4, 4, 'housing', 'large'), true, `offset (${dx},${dy}) freed again`);
+        }
     }
-    assert.equal(g.anchorOf(9, 9).cell, g.at(9, 9), 'a plain cell resolves to itself');
-
-    // All four cells, or nothing: a 2x2 that half-landed would leave cells paid
-    // for and unusable.
-    for (const [x, y] of [[3, 3], [5, 5], [3, 4], [5, 3]]) {
-        assert.equal(g.place(x, y, 'housing', 'large'), false, `(${x},${y}) overlaps the block`);
-    }
-    assert.equal(g.place(5, 4, 'housing'), false, 'not even a 1x1 fits on a covered cell');
-    assert.equal(g.place(5, 4, 'road'), false);
-    assert.equal(g.previewWater(5, 5, 'channel'), null, 'and nothing previews there either');
-
-    // Off the edge is refused the same way an occupied cell is.
-    assert.equal(g.place(11, 11, 'housing', 'large'), false, 'a block hanging off the map is refused');
-    assert.equal(g.at(11, 11).type, 'empty', 'and lands nothing at all');
-    assert.equal(g.place(10, 10, 'housing', 'large'), true, 'one cell in, it fits');
-
-    // Clearing any of the four clears all four.
-    assert.equal(g.clear(5, 5), true, 'clearing a covered cell clears the building');
-    for (const [x, y] of [[4, 4], [5, 4], [4, 5], [5, 5]]) {
-        assert.equal(g.at(x, y).type, 'empty');
-        assert.equal(g.at(x, y).anchor, null, `(${x},${y}) is released, not merely emptied`);
-        assert.equal(g.isFree(x, y), true);
-    }
-    assert.equal(g.at(4, 4).size, 'medium', 'and the tier goes with the building');
-    assert.equal(g.clear(5, 5), false, 'clearing it twice is a no-op');
 }
 
 /* ── a save from before footprints existed does not eat its neighbours ── */
 {
-    // Large was 1x1 until this batch, so a town saved then can have a house
-    // standing exactly where a large building's block now falls. If the block
-    // claimed it, that house would vanish from the renderer and be cut off from
-    // water and roads for good — an invisible dwelling quietly rotting.
+    // Every tier was 1x1 once, and each batch that grows one lands
+    // retroactively on saves written before it: a town saved earlier can have
+    // anything standing exactly where a bigger building's block now falls. If
+    // the block claimed it, that house would vanish from the renderer and be cut
+    // off from water and roads for good — an invisible dwelling quietly rotting.
+    //
+    // Now with a 3x3, which covers eight neighbouring cells rather than three.
     const legacy = [
         { x: 5, y: 5, type: 'residential', building: null, decay: 0, size: 'large' },
-        { x: 6, y: 5, type: 'residential', building: null, decay: 0, size: 'medium' },
+        { x: 6, y: 5, type: 'residential', building: null, decay: 0, size: 'small' },
         { x: 6, y: 6, type: 'road', building: null, decay: 0, size: 'medium' },
         { x: 5, y: 4, type: 'water', building: null, decay: 0, size: 'medium' },
         { x: 4, y: 4, type: 'service', building: 'well', decay: 0, size: 'medium' },
@@ -409,57 +500,86 @@ const served = (g, x, y, size = 'medium') => {
     assert.equal(g.homes().length, 1);
 }
 
-/* ── a large building is watered/roaded from any cell of its footprint ── */
+/* ── a 3x3 is watered/roaded from any cell of its footprint ───────────── */
 {
     const g = build();
-    g.place(0, 3, 'well');
-    for (let x = 1; x <= 4; x++) g.place(x, 3, 'channel');   // the row at y=3
-    g.place(2, 1, 'housing', 'large');                        // block (2,1)-(3,2)
+    g.place(0, 4, 'well');
+    for (let x = 1; x <= 5; x++) g.place(x, 4, 'channel');   // the row at y=4
+    g.place(2, 1, 'housing', 'large');                        // block (2,1)-(4,3)
 
-    // The channel row runs along the block's SOUTH side, touching (2,3) and
-    // (3,3). Neither is adjacent to the anchor at (2,1), so this is dry unless
-    // the neighbour walk covers the whole footprint's perimeter.
+    // The channel row runs along the block's SOUTH side, touching (2,4), (3,4)
+    // and (4,4) — the middle of that side as well as its corners, and none of
+    // them adjacent to the anchor at (2,1). This is dry unless the neighbour
+    // walk covers the whole perimeter, three cells to a side.
     assert.equal(g.at(2, 1).watered, true, 'the far side of the footprint reaches the channel');
 
     assert.equal(g.at(2, 1).roaded, false);
-    g.place(4, 2, 'road');   // beside (3,2), a covered cell — not the anchor
-    assert.equal(g.at(2, 1).roaded, true, 'and a road on the far corner still connects it');
+    // Beside (4,3), the corner of the block diagonally opposite the anchor —
+    // as far from it as a cell of this footprint gets.
+    g.place(5, 3, 'road');
+    assert.equal(g.at(2, 1).roaded, true, 'and a road at the far corner still connects it');
+
+    // A road beside the MIDDLE of a side counts too, which is the cell a walk
+    // that only checked the block's corners would miss.
+    const mid = build();
+    mid.place(2, 1, 'housing', 'large');
+    mid.place(3, 0, 'road');                 // north side, middle cell
+    assert.equal(mid.at(2, 1).roaded, true, 'the middle of a 3-cell side is a side too');
+    assert.equal(mid.at(2, 1).rotation, 180, 'and it is the side the door turns to');
 
     // And it then earns like any served house, off that one road tile.
-    g.place(5, 1, 'souk_meat');
+    g.place(0, 1, 'souk_meat');
     const out = tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K);
     assert.equal(out.stranded, 0);
-    assert.equal(out.income, 25, 'one large served home, taxed at 2.5x');
-    assert.equal(out.capacity, 30);
+    assert.equal(out.income, 110, 'one large served home, taxed at 11x the base unit');
+    assert.equal(out.capacity, 132);
 
-    // One house, not four: everything that walks the grid counts the anchor and
+    // One house, not nine: everything that walks the grid counts the anchor and
     // never the cells it covers.
-    assert.equal(g.homes().length, 1, 'a 2x2 house is one house');
-    // well 10 + 4 channels 4 + large house 5 + souk 5.
-    assert.equal(out.upkeep, 24, 'and is billed once, at its tier');
+    assert.equal(g.homes().length, 1, 'a 3x3 house is one house');
+    // well 10 + 5 channels 5 + large house 22 + souk 5.
+    assert.equal(out.upkeep, 42, 'and is billed once, at its tier');
 }
 
-/* ── a large building's radius is measured from its centre ────────────── */
+/* ── coverage radiates from the footprint centre, at every tier ───────── */
 {
-    // Stamping from the anchor corner would sit the circle half a cell off in
-    // both axes — visible the moment a building spans two cells.
-    const g = build();
-    g.place(5, 5, 'watchtower', 'large');
+    // Stamping from the anchor corner would sit the circle half a cell off per
+    // extra cell of span — a full cell out in both axes by the time a building
+    // is 3x3. A tiny base radius so the disc has an edge inside a 12x12 grid;
+    // the real watchtower reaches 26 at this tier and would cover everything.
+    const tiny = { ...P, watchtower: { ...P.watchtower, radius: 1 } };
+    const at = (tier) => {
+        const g = new Grid({ w: 12, h: 12, tiles: [], placeables: tiny, sizes: SIZES });
+        g.place(4, 4, 'watchtower', tier);
+        return { g, s: g.sources('order')[0] };
+    };
 
-    const [s] = g.sources('order');
-    assert.deepEqual([s.x, s.y], [5, 5], 'the anchor stays a real cell, for the flood and the inspector');
-    assert.deepEqual([s.cx, s.cy], [5.5, 5.5], 'but the radius is measured from the block centre');
+    // n=1 lands on the cell, n=2 between two cells, n=3 on the middle cell.
+    // All three exact — nothing here is ever rounded or truncated.
+    assert.deepEqual([at('small').s.cx, at('small').s.cy], [4, 4]);
+    assert.deepEqual([at('medium').s.cx, at('medium').s.cy], [4.5, 4.5]);
+    assert.deepEqual([at('large').s.cx, at('large').s.cy], [5, 5]);
 
-    // Symmetric about the block: the same reach either side of it, which is the
-    // whole point of centring.
+    const { g, s } = at('large');
+    assert.deepEqual([s.x, s.y], [4, 4], 'the anchor stays a real cell, for the flood and the inspector');
+    assert.equal(s.radius, 3, '1 x 3.3, rounded');
+
+    // The renderer places the mesh and the coverage ring at x + n/2 in *world*
+    // space; sources() reports x + (n-1)/2 in *cell-index* space, which is what
+    // _stamp compares against integer cell coordinates. Same point, stated two
+    // ways: cell index c spans world [c, c+1], so its centre is c + 0.5.
+    assert.equal(s.cx + 0.5, 4 + 3 / 2, 'the two coordinate systems describe one point');
+
+    // Symmetric about the block — the whole reason for centring. Measured as
+    // equal distances either side of the centre, not against the grid edges,
+    // which are not equidistant from it.
     const mask = g.coverage('order');
-    assert.equal(mask[g.idx(0, 5)], mask[g.idx(11, 5)], 'equal reach west and east');
-    assert.equal(mask[g.idx(5, 0)], mask[g.idx(5, 11)], 'equal reach north and south');
-
-    const medium = build();
-    medium.place(5, 5, 'watchtower');
-    const [m] = medium.sources('order');
-    assert.deepEqual([m.cx, m.cy], [5, 5], 'a 1x1 still stamps from its own cell, exactly as before');
+    for (const d of [1, 2, 3, 4]) {
+        assert.equal(mask[g.idx(5 - d, 5)], mask[g.idx(5 + d, 5)], `equal reach ${d} west and east`);
+        assert.equal(mask[g.idx(5, 5 - d)], mask[g.idx(5, 5 + d)], `equal reach ${d} north and south`);
+    }
+    assert.equal(mask[g.idx(5, 5)], 1, 'the middle of the block is covered');
+    assert.equal(mask[g.idx(5, 9)], 0, 'and the disc does have an edge');
 }
 
 /* ── souk coverage is per trade good, not merely per role ─────────────── */
@@ -489,7 +609,7 @@ const served = (g, x, y, size = 'medium') => {
     // Reach scales with the tier here exactly as it does for coverage(role).
     const wide = build();
     wide.place(5, 5, 'souk_dates', 'large');
-    assert.equal(wide.sources('tax')[0].radius, 6, '4 x 1.6, rounded');
+    assert.equal(wide.sources('tax')[0].radius, 13, '4 x 3.3, rounded');
     assert.equal(wide.sources('tax')[0].category, 'dates');
     assert.equal(wide.coverageByCategory().dates[wide.idx(10, 5)], 1, 'and the mask is drawn at the scaled radius');
 }
@@ -542,17 +662,17 @@ const served = (g, x, y, size = 'medium') => {
     const g = build();
     g.place(0, 0, 'well');
     g.place(1, 0, 'channel');
-    g.place(1, 1, 'housing', 'large');   // fed, but no road yet — block (1,1)-(2,2)
-    g.place(5, 5, 'housing');            // dry and unroaded
+    g.place(1, 1, 'housing', 'large');   // fed, but no road yet — block (1,1)-(3,3)
+    g.place(6, 6, 'housing');            // dry and unroaded
 
     assert.equal(residentsOf(g, g.at(1, 1), K), 0, 'an unroaded house holds nobody, whatever its size says');
-    assert.equal(residentsOf(g, g.at(5, 5), K), 0, 'and neither does a dry one');
+    assert.equal(residentsOf(g, g.at(6, 6), K), 0, 'and neither does a dry one');
 
-    g.place(1, 3, 'road');               // clear of the block, on its south side
-    assert.equal(residentsOf(g, g.at(1, 1), K), 30, '12 x 2.5, rounded');
+    g.place(1, 4, 'road');               // clear of the block, on its south side
+    assert.equal(residentsOf(g, g.at(1, 1), K), 132, '12 x 11, rounded');
     assert.equal(
         tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K).capacity,
-        30,
+        132,
         'which is exactly the figure capacity is built from — the panel cannot report residents the sim never counted',
     );
 
@@ -561,8 +681,8 @@ const served = (g, x, y, size = 'medium') => {
     while (g.at(1, 1).decay < K.ruined_at) advanceDecay(g, K);
     assert.equal(residentsOf(g, g.at(1, 1), K), 0, 'a collapsed house is not a full one');
 
-    assert.equal(residentsOf(g, g.at(1, 3), K), 0, 'and a road is not a house');
-    assert.equal(residentsOf(g, g.at(2, 2), K), 0, 'nor is a cell the house merely covers');
+    assert.equal(residentsOf(g, g.at(1, 4), K), 0, 'and a road is not a house');
+    assert.equal(residentsOf(g, g.at(3, 3), K), 0, 'nor is a cell the house merely covers');
 }
 
 /* ── every way to demolish lands on the same grid.clear() ─────────────── */
@@ -574,8 +694,8 @@ const served = (g, x, y, size = 'medium') => {
     // behind the "no refund" copy beside all three.
     const lay = () => {
         const g = build();
-        g.place(4, 4, 'housing', 'large');   // block (4,4)-(5,5)
-        g.place(6, 4, 'road');               // clear of it, on its east side
+        g.place(4, 4, 'housing', 'large');   // block (4,4)-(6,6)
+        g.place(7, 4, 'road');               // clear of it, on its east side
         g.place(4, 3, 'souk_wool');
         return g;
     };
@@ -617,14 +737,14 @@ const served = (g, x, y, size = 'medium') => {
 {
     const g = build();
     g.place(4, 4, 'well');
-    g.place(4, 5, 'housing', 'large');   // block (4,5)-(5,6)
-    g.place(6, 5, 'road');               // clear of it, on its east side
+    g.place(4, 5, 'housing', 'large');   // block (4,5)-(6,7)
+    g.place(7, 5, 'road');               // clear of it, on its east side
 
     const rows = g.serialize();
-    // Three, not six: the large house sends one row, from its anchor. Anything
-    // else would look like four separate houses to the server, to the upkeep
-    // bill and to the leaderboard's tile count.
-    assert.equal(rows.length, 3, 'only non-empty tiles are sent, and a 2x2 sends one');
+    // Three, not eleven: the large house sends one row, from its anchor.
+    // Anything else would look like nine separate houses to the server, to the
+    // upkeep bill and to the leaderboard's tile count.
+    assert.equal(rows.length, 3, 'only non-empty tiles are sent, and a 3x3 sends one');
     assert.equal(rows.filter((r) => r.type === 'residential').length, 1);
     assert.deepEqual(
         rows.find((r) => r.x === 4 && r.y === 4),
@@ -641,10 +761,11 @@ const served = (g, x, y, size = 'medium') => {
     assert.ok(!('rotation' in home), 'rotation is derived on load, not sent');
 
     // The cells a large building covers are stamped back from the anchor's tier
-    // on load — derived exactly like rotation, so a 2x2 survives a save with no
+    // on load — derived exactly like rotation, so a 3x3 survives a save with no
     // new column, no migration and no extra rows.
     const reloaded = new Grid({ w: 12, h: 12, tiles: rows, placeables: P, sizes: SIZES });
-    assert.deepEqual(reloaded.at(5, 6).anchor, { x: 4, y: 5 }, 'the block comes back covered');
+    assert.deepEqual(reloaded.at(6, 7).anchor, { x: 4, y: 5 }, 'the far corner comes back covered');
+    assert.deepEqual(reloaded.at(5, 6).anchor, { x: 4, y: 5 }, 'and so does the middle');
     assert.equal(reloaded.isFree(5, 5), false, 'and nothing can be built inside it');
     assert.equal(reloaded.at(4, 5).size, 'large');
     assert.deepEqual(reloaded.serialize(), rows, 'and it round-trips to exactly what was sent');

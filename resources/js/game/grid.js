@@ -18,11 +18,21 @@ const SIDES = [[0, 1, 'south'], [1, 0, 'east'], [0, -1, 'north'], [-1, 0, 'west'
 const SIZE_DEFAULT = { households: 1, cost: 1, upkeep: 1, radius: 1, min_pop: 0, footprint: 1 };
 
 export class Grid {
-    constructor({ w, h, tiles = [], placeables, sizes = {} }) {
+    /**
+     * @param {string} defaultSize the tier used when a caller names none.
+     *        Comes from config('sultanate.default_size') via the boot payload;
+     *        the literal here is only the fallback for the two callers that do
+     *        not care — the landing-page hero and the node self-checks — and it
+     *        matches the config value on purpose. It must stay the base 1x1
+     *        tier: `place(x, y, tool)` with no tier must never commit ground
+     *        the caller did not ask for.
+     */
+    constructor({ w, h, tiles = [], placeables, sizes = {}, defaultSize = 'small' }) {
         this.w = w;
         this.h = h;
         this.placeables = placeables;
         this.sizes = sizes;
+        this.defaultSize = defaultSize;
 
         // Buildings are stored by their building_type; the BUILD panel keys by
         // tool id. They happen to match today, so map explicitly rather than
@@ -45,11 +55,11 @@ export class Grid {
          *
          * That way round on purpose: every pass that walks the grid asking
          * "what stands here" (upkeep, homes, sources, serialize) already skips
-         * EMPTY cells, so a 2x2 house is counted, billed, taxed and saved
-         * exactly once without any of them learning what a footprint is. What
-         * does have to learn is the small set of places that ask "is this cell
-         * free" or "what did I just click", and those go through isFree() and
-         * anchorOf().
+         * EMPTY cells, so a building is counted, billed, taxed and saved
+         * exactly once whether it spans one cell or nine, without any of them
+         * learning what a footprint is. What does have to learn is the small
+         * set of places that ask "is this cell free" or "what did I just
+         * click", and those go through isFree() and anchorOf().
          */
         this.cells = Array.from({ length: w * h }, () => ({
             type: EMPTY,
@@ -90,7 +100,7 @@ export class Grid {
     }
 
     /** What a placeable costs to build at this size. */
-    costOf(toolId, size = 'medium') {
+    costOf(toolId, size = this.defaultSize) {
         const p = this.placeables[toolId];
         if (!p) return Infinity;
 
@@ -103,7 +113,7 @@ export class Grid {
     }
 
     /** The same figure, before anything is placed. Unknown tools are 1x1. */
-    footprintFor(toolId, size = 'medium') {
+    footprintFor(toolId, size = this.defaultSize) {
         const p = this.placeables[toolId];
         return p?.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).footprint ?? 1 : 1;
     }
@@ -165,12 +175,12 @@ export class Grid {
         return { x: ax, y: ay, cell: this.at(ax, ay) };
     }
 
-    place(x, y, toolId, size = 'medium') {
+    place(x, y, toolId, size = this.defaultSize) {
         const p = this.placeables[toolId];
         if (!p) return false;
 
-        // All or nothing, exactly as the single-cell check always was: a 2x2
-        // that half-lands would leave two cells paid for and unusable.
+        // All or nothing, exactly as the single-cell check always was: a block
+        // that half-landed would leave cells paid for and unusable.
         const cells = this.block(x, y, this.footprintFor(toolId, size));
         if (!cells || !cells.every(([cx, cy]) => this.isFree(cx, cy))) return false;
 
@@ -178,6 +188,10 @@ export class Grid {
         c.type = p.tile;
         c.building = p.building ?? null;
         c.decay = 0;
+        // A placeable with no tiers stores 'medium' — an inert placeholder, not
+        // a tier: sizeOf() returns the neutral multipliers for it either way.
+        // It matches the tiles table's column default, which is why it is that
+        // string rather than the default tier.
         c.size = p.sizes ? size : 'medium';
         // The other cells of the block are stamped by recompute(), from this
         // one — there is nothing to write here.
@@ -221,7 +235,8 @@ export class Grid {
      * which is the dedupe the perimeter needs.
      *
      * @param {(cell: object, x: number, y: number) => boolean} matches
-     * @param {number} n footprint span; 1 for everything that is not large
+     * @param {number} n footprint span. Walks n cells along each of the four
+     *        sides, so a 3x3 checks nine neighbours and not just its corners.
      */
     autotileMask(x, y, matches, n = 1) {
         let mask = 0;
@@ -259,8 +274,15 @@ export class Grid {
                     // real grid square, which is what the water flood walks and
                     // what the inspector looks a building up by. (cx, cy) is the
                     // footprint's centre, which is where the coverage radius is
-                    // measured from: stamping a 2x2's circle from its top-left
-                    // corner would sit visibly half a cell off in both axes.
+                    // measured from: stamping the circle from the top-left
+                    // corner would sit it half a cell off per extra cell of
+                    // span, so a 3x3 would be a full cell out in both axes.
+                    //
+                    // Note this centre is in *cell-index* space, which is what
+                    // _stamp compares against, so it is x + (n-1)/2 and not the
+                    // world-space x + n/2 the renderer uses. Both are exact at
+                    // every n — 1x1 lands on x, 2x2 between two cells, 3x3 on
+                    // the middle cell — and neither is ever rounded.
                     const n = this.footprintOf(c);
                     out.push({
                         x,
@@ -392,14 +414,14 @@ export class Grid {
     }
 
     /**
-     * Work out which cells each large building covers.
+     * Work out which cells each multi-cell building covers.
      *
      * Anchors are derived, never stored — not between edits and not in the save
      * payload — for exactly the reason rotation is not: they are a pure function
      * of where the anchor cells are and how big each one is. So `serialize()`
-     * keeps emitting one row per building rather than four, and a town saved
-     * before footprints existed comes back with its anchors filled in for free,
-     * with no migration and no new column.
+     * keeps emitting one row per building rather than four or nine, and a town
+     * saved before footprints existed comes back with its anchors filled in for
+     * free, with no migration and no new column.
      */
     _stampAnchors() {
         for (const c of this.cells) c.anchor = null;

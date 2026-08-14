@@ -126,8 +126,8 @@ class TownSaveTest extends TestCase
 
         // Coverage is server-owned at the tier too: a large mosque's reach comes
         // from the catalog times the size table, never from the request.
-        // 11 x 1.6, rounded.
-        $this->assertSame(18, Building::first()->coverage_radius);
+        // 11 x 3.3, rounded.
+        $this->assertSame(36, Building::first()->coverage_radius);
     }
 
     public function test_clearing_a_tile_resets_its_size(): void
@@ -396,10 +396,15 @@ class TownSaveTest extends TestCase
         // The size table crosses the boundary in the same payload as the
         // catalog, so the client cannot price a tier the server does not know.
         $this->assertSame(['small', 'medium', 'large'], array_keys($boot['sizes']));
-        $this->assertSame(2.5, $boot['sizes']['large']['households']);
-        // The footprint crosses with it: Grid#place refuses a 2x2 that does not
-        // fit, and it can only know that from this table.
-        $this->assertSame(2, $boot['sizes']['large']['footprint']);
+        // Loose comparison on purpose: a whole-number float leaves PHP's
+        // json_encode as `11`, so what the client parses is an int.
+        $this->assertEquals(11, $boot['sizes']['large']['households']);
+        // The footprint crosses with it: Grid#place refuses a block that does
+        // not fit, and it can only know that from this table.
+        $this->assertSame([1, 2, 3], array_column($boot['sizes'], 'footprint'));
+        // And the tier a fresh tool starts on, so the client cannot default to
+        // a footprint the player never asked for.
+        $this->assertSame('small', $boot['defaultSize']);
 
         // One button per tier, each with a slot for its scaled price.
         foreach (['small', 'medium', 'large'] as $id) {

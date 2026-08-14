@@ -67,7 +67,12 @@ class DatabaseSeeder extends Seeder
 
             $p = $placeables[$tool];
             $tile = $town->tiles()->where(['x' => $x, 'y' => $y])->first();
-            $tile->update(['type' => $p['tile']]);
+            // Written explicitly rather than left to the column default. The
+            // seeded town is hand-laid one cell at a time, so it has to be the
+            // base 1x1 tier — leaning on the default meant that the moment a
+            // tier grew a footprint, every building in the starter town silently
+            // became a block and its upkeep multiplied with it.
+            $tile->update(['type' => $p['tile'], 'size' => config('sultanate.default_size')]);
 
             if ($p['building']) {
                 Building::create([

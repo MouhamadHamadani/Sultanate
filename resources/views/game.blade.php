@@ -147,10 +147,17 @@
                 <div class="hidden border-t border-hairline px-3.5 py-2.5" data-hud="sizes">
                     <div class="label-mono mb-2">Size</div>
                     <div class="flex gap-1.5">
+                        {{-- The span is on the button because every tier now
+                             commits different ground, and there is no refund:
+                             a medium takes the three cells down and right of
+                             the one you click, a large takes eight. Straight
+                             from config, so it cannot drift from the footprint
+                             Grid#place actually enforces. --}}
                         @foreach (config('sultanate.sizes') as $id => $s)
                             <button data-size="{{ $id }}"
                                     class="flex-1 border border-edge px-1.5 py-1 text-center text-dim hover:border-gold">
                                 <span class="block text-[11px] leading-tight">{{ $s['label'] }}</span>
+                                <span class="block text-[9px] leading-tight opacity-55">{{ $s['footprint'] }}×{{ $s['footprint'] }}</span>
                                 <span class="block font-mono text-[10px] leading-tight" data-part="price"></span>
                             </button>
                         @endforeach

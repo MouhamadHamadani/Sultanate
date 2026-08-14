@@ -165,3 +165,37 @@ changes; not a signal either way, just re-check locally.
   in a real browser against the built bundle — scene graph, ghost states, panel
   grouping, thumbnails. No screenshot: the browser pane was never displayed, so
   the page never composited. See `REPORT.md` §9.
+
+## Every tier has a footprint (2026-08-14, batch 3)
+
+- **1×1 / 2×2 / 3×3** for small / medium / large. Pure config: the batch-2
+  machinery (`block`, `autotileMask(…, n)`, `sources().cx`, `_stampAnchors`,
+  `Scene#_mesh(…, n)`, the ghost) was already generic in N and needed no change.
+  Audited before touching anything; nothing assumed `n <= 2`.
+- **The ladder was rebased onto `small`.** `small` is now the ×1.0 anchor and
+  carries exactly the absolute numbers `medium` used to (60 to build, 2 upkeep,
+  12 residents, 10 tax); the old half-size tier is gone. This keeps the catalog
+  price meaning "what one cell of this costs", which matters because the panel
+  prints it and `small` is also the default tier.
+- **Multipliers are f² + 25%** — medium ×5 (4 cells), large ×11 (9 cells) — and
+  `cost`, `upkeep` and `households` all take the same one, so **payback is 7.5
+  days on every tier**. A bigger building is denser and cheaper to patrol, never
+  a better return. `radius` tracks cost by area instead (×2.2, ×3.3), since a
+  service sells reach rather than people. Tables in `REPORT.md` §7.
+- **Default tier is `small`**, from `config('sultanate.default_size')`, in the
+  boot payload, and `Grid`'s `defaultSize` constructor option. Every tier above
+  it claims ground down and right of the cursor with no refund, so the default
+  is the one that lands exactly where you clicked. Size buttons show each tier's
+  span next to its price.
+- **Watch the storage default.** Tiles store `size` as a string, so when a
+  tier's footprint changes, every saved building carrying that string changes
+  with it. The seeder used to lean on the column default `'medium'` and silently
+  turned the whole starter town into 2×2s at ×5 upkeep — `SeededTownTest` caught
+  it. Seeder and `TownSaveController` now both write/read
+  `config('sultanate.default_size')` for "no tier named". Existing player saves
+  still shift; `REPORT.md` §11 item 3c.
+- Verified here: `npm test` and `php artisan test` green (75 tests / 460
+  assertions), `npm run build` clean, and measured in a real browser against the
+  built bundle — 13 meshes once per mosque at every tier, no overhang, set-back
+  10.4%/14%/14% of the block, and the 3×3 ghost marking a blocked *middle* cell
+  (the case that cannot exist at 2×2). Still no screenshot; pane never displayed.

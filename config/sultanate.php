@@ -46,6 +46,13 @@ return [
      * houses left nothing, and the opening minutes were spent waiting rather
      * than building. EconomyTest::test_a_new_town_can_afford_to_start pins the
      * shape of that opening so this cannot quietly drift back under it.
+     *
+     * Re-checked when every tier grew a real footprint: that opening is priced
+     * at the *default* tier, and the default tier is the 1.0 anchor whose price
+     * IS the catalog price, so every figure above still holds to the coin. What
+     * changed is only what a player might reach for next — a 2x2 souk is 1,100
+     * rather than 220 — and reaching for it early is meant to be a decision the
+     * opening treasury does not simply hand you.
      */
     'starting_treasury' => 3000,
 
@@ -265,81 +272,118 @@ return [
     ],
 
     /*
+     * The tier a tool starts on when it is picked up, and the one every
+     * `Grid#place` call falls back to when no tier is named.
+     *
+     * `small` because it is the only tier that puts a building exactly where
+     * the player clicked and nowhere else. Every tier above it now commits
+     * ground the player did not point at — a medium eats the three cells down
+     * and right of the cursor, a large eats eight — and there is no refund. A
+     * first-time player clicking "Housing plot" should not lose a channel-side
+     * plot they were saving, so opting *up* is a deliberate click on a button
+     * that shows the price and the span, and opting up is where the game is.
+     */
+    'default_size' => 'small',
+
+    /*
      * Size variants.
      *
-     *   households - scales both residents held and tax paid, so a small house
+     *   households - scales both residents held and tax paid, so a smaller tier
      *                is not simply a cheaper way to buy the same flat tax
      *   radius     - scales a service building's reach instead
-     *   footprint  - how many cells across, N of an NxN block. Large genuinely
-     *                occupies 2x2 cells; small and medium are 1x1
+     *   footprint  - how many cells across: N of an NxN block. Every tier now
+     *                spends real ground — 1x1, 2x2, 3x3
      *   min_pop    - population needed before the tier unlocks
      *   scale/lift - rendering only: footprint and height multipliers
      *
-     * ── why large costs what it costs ────────────────────────────────────
+     * ── the ladder ───────────────────────────────────────────────────────
      *
-     * Large used to be near-neutral on money per head (1.9x cost for 1.75x
-     * households) on the grounds that what it bought was land. Now that it
-     * *spends* land — 4 cells, not 1 — that reasoning inverts, and the old
-     * multipliers made it strictly dominated: four small houses on the same
-     * 2x2 held 2.0 households to its 1.75, earned 16/day to its 14, and filled
-     * in 6 days to its 21.
+     * `small` is the base unit and the 1.0 anchor: one cell, catalog price,
+     * catalog upkeep, catalog reach. Everything the BUILD panel prints beside a
+     * placeable is what a small one costs, which is what makes that number
+     * honest now that it is also the default tier.
      *
-     * Re-tuned against exactly that comparison, four smalls vs. one large on
-     * one 2x2 block:
+     * A tier standing on f² cells has to be worth more than f² base units on
+     * the same ground, or nobody would ever choose it. It is worth *25% more*:
      *
-     *              cost   households  net/day   fills in   houses to patrol
-     *   4x small    132       2.0        16       6 days           4
-     *   1x large    160       2.5        20      30 days           1
+     *   footprint 2 -> 4 cells -> 4 x 1.25 = 5.0
+     *   footprint 3 -> 9 cells -> 9 x 1.25 = 11.25, taken as 11.0
      *
-     * So large is now 21% dearer for 25% more people and 25% more income, and
-     * it drags order by one uncovered house instead of four — paid for by
-     * filling five times slower, since growth is per *house*, not per head. A
-     * player racing the leaderboard's peak-population metric still wants
-     * smalls; a player who wants a dense, orderly, cheap-to-patrol town wants
-     * larges. Neither is free.
+     * and `cost`, `upkeep` and `households` all take that same multiplier. That
+     * is the whole tuning decision, and it is deliberate that they move
+     * together: paying 25% more money for 25% more people means **payback is
+     * identical on every tier — 7.5 days flat**. A bigger building is never a
+     * better return. It is a different shape of town.
      *
-     * Payback stays inside the band EconomyTest guards: 8.25 / 7.5 / 8.0 days
-     * for small / medium / large. What a tier buys is still never a better
-     * return — only a different shape of town.
+     * Housing, on the ground each option actually occupies:
      *
-     * `radius` moved with `cost` for the same reason. A large service building
-     * spends the same 4 cells, so leaving reach at 1.35x while cost went to
-     * 2.67x would have made every large service a strictly worse buy than two
-     * mediums. 1.6x reach is 2.56x the area for 2.67x the money: near enough
-     * to par, with the land it eats as the honest downside.
+     *                      cost  households  net/day  fills in  to patrol
+     *   on a 2x2:
+     *     4x small          240      4.0        32     12 days      4
+     *     1x medium         300      5.0        40     60 days      1
+     *   on a 3x3:
+     *     9x small          540      9.0        72     12 days      9
+     *     1x medium + 5x small
+     *                       600     10.0        80     60 days      6
+     *     1x large          660     11.0        88    132 days      1
+     *
+     * Every step up that ladder is more people, more income and fewer houses to
+     * keep inside an order radius — bought with more money up front and a much
+     * longer fill, because growth is 1/day per *house*, not per head. A player
+     * racing the leaderboard's peak-population metric wants cottages; a player
+     * who wants a dense, cheap-to-patrol town wants the big plots. Neither is
+     * free and neither is strictly better.
+     *
+     * `radius` moves with `cost`, not with `households`, because a service
+     * building sells area rather than people: reach has to be worth what it
+     * costs, so radius² tracks the cost multiplier and lands just under it
+     * (4.84 against 5.0, and 10.89 against 11.0). Just under, never over — the
+     * 4 or 9 cells it stands on are the honest downside, exactly as they were
+     * when large first grew a footprint.
      */
     'sizes' => [
         'small' => [
             'label' => 'Small',
-            'households' => 0.5, 'cost' => 0.55, 'upkeep' => 0.5, 'radius' => 0.7,
-            'footprint' => 1,
-            'min_pop' => 0,
-            'scale' => 0.72, 'lift' => 0.8,
-        ],
-        'medium' => [
-            'label' => 'Medium',
             'households' => 1.0, 'cost' => 1.0, 'upkeep' => 1.0, 'radius' => 1.0,
             'footprint' => 1,
             'min_pop' => 0,
             'scale' => 0.88, 'lift' => 1.0,
         ],
+        'medium' => [
+            'label' => 'Medium',
+            'households' => 5.0, 'cost' => 5.0, 'upkeep' => 5.0, 'radius' => 2.2,
+            'footprint' => 2,
+            'min_pop' => 0,
+            'scale' => 1.6, 'lift' => 1.2,
+        ],
         'large' => [
             'label' => 'Large',
-            'households' => 2.5, 'cost' => 2.67, 'upkeep' => 2.5, 'radius' => 1.6,
-            'footprint' => 2,
+            'households' => 11.0, 'cost' => 11.0, 'upkeep' => 11.0, 'radius' => 3.3,
+            'footprint' => 3,
             // A souk only becomes a covered market once there is a town to
             // serve. Client-side gate: this is a single-player economy the
             // player already owns outright, so it is an affordance, not a lock.
             'min_pop' => 600,
-            // Deliberately short of 2.0, which would fill the 2x2 edge to edge
-            // and read as a rendering seam against its 1x1 neighbours rather
-            // than as one large building. At 1.6 the structure keeps a ~0.3
-            // cell set-back on every side — a courtyard, which reads as
-            // intentional. Roughly the same relative margin a medium keeps
-            // inside its own cell (15% vs 12% of the block).
-            'scale' => 1.6, 'lift' => 1.2,
+            'scale' => 2.4, 'lift' => 1.5,
         ],
     ],
+
+    /*
+     * `scale`/`lift` are rendering only, and every value above is set to leave
+     * the same *relative* set-back inside whatever block its tier occupies —
+     * roughly 13% of the block on each side. A structure that fills its
+     * footprint edge to edge reads as a seam against its neighbours rather than
+     * as one large building; the margin is what makes it read as a courtyard,
+     * and it has to grow with the block or a 3x3 would look like a slab.
+     *
+     *   small   0.88 x ~0.9 geometry = ~0.79 of 1 cell  -> ~0.10 each side
+     *   medium  1.6                  = ~1.47 of 2 cells -> ~0.27 each side
+     *   large   2.4                  = ~2.20 of 3 cells -> ~0.40 each side
+     *
+     * `lift` climbs more slowly than `scale` on purpose: real buildings widen
+     * faster than they heighten, and a 3x3 lifted by its full 2.4 would be a
+     * tower rather than a compound.
+     */
 
     /*
      * Flat per-tile tick constants. Mirrored in resources/js/game/tick.js —

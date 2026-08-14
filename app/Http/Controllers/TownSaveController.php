@@ -117,7 +117,12 @@ class TownSaveController extends Controller
                     'connected_to_water' => $t['connected_to_water'],
                     'connected_to_road' => $t['connected_to_road'] ?? false,
                     'decay' => $t['decay'] ?? 0,
-                    'size' => $t['size'] ?? 'medium',
+                    // A payload with no tier means the base unit, not whichever
+                    // tier happens to be called 'medium' — that string now
+                    // names a 2x2, so a pre-tier client omitting the field
+                    // would otherwise have every building quadruple its ground
+                    // and multiply its upkeep on the way in.
+                    'size' => $t['size'] ?? config('sultanate.default_size'),
                 ])->values()->all(),
                 ['town_id', 'x', 'y'],
                 ['type', 'connected_to_water', 'connected_to_road', 'decay', 'size'],

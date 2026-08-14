@@ -237,11 +237,12 @@ const finite = (n) => Number.isFinite(n);
 
 /* ── the placement ghost is the size of the thing it previews ─────────── */
 {
-    // Mirrors config('sultanate.sizes') — only the two rendering multipliers.
+    // Mirrors config('sultanate.sizes') — the two rendering multipliers, plus
+    // the footprint they have to sit inside.
     const TIERS = [
-        { scale: 0.72, lift: 0.8 },
-        { scale: 0.88, lift: 1 },
-        { scale: 1.6, lift: 1.2 },
+        { footprint: 1, scale: 0.88, lift: 1 },
+        { footprint: 2, scale: 1.6, lift: 1.2 },
+        { footprint: 3, scale: 2.4, lift: 1.5 },
     ];
 
     // The bug this stands for: the ghost was built from heightOf() alone and
@@ -255,16 +256,29 @@ const finite = (n) => Number.isFinite(n);
 
     // The same multipliers Scene#rebuild applies to the real mesh: a preview
     // that is not the size of what it previews is worse than none.
-    assert.equal(ghostBox('housing', TIERS[1]).h, heightOf('housing'));
-    assert.equal(ghostBox('housing', TIERS[2]).h, heightOf('housing') * 1.2);
+    assert.equal(ghostBox('housing', TIERS[0]).h, heightOf('housing'));
+    assert.equal(ghostBox('housing', TIERS[2]).h, heightOf('housing') * 1.5);
     assert.equal(ghostBox('housing').w, 0.9, 'a placeable with no tiers previews unscaled');
 
-    // Large occupies a real 2x2, so its scale is read against 2 cells, not 1.
-    // It must leave a margin inside the block: filling it edge to edge reads as
-    // a seam against the 1x1 neighbours rather than as one large building.
-    const wide = ghostBox('housing', TIERS[2]).w;
-    assert.ok(wide > 1, 'a large structure must visibly outgrow a single cell');
-    assert.ok(wide < 1.8, `and still sit inside its 2x2 with a set-back, saw ${wide}`);
+    // Every tier now stands on a real block, so `scale` is read against that
+    // block and not against one cell. Each has to leave a set-back inside it:
+    // a structure filling its footprint edge to edge reads as a seam against
+    // its neighbours rather than as one bigger building — and the margin has to
+    // stay proportional, or a 3x3 would look like a slab while a 1x1 rattles
+    // around its plot.
+    for (const t of TIERS) {
+        const w = ghostBox('housing', t).w;
+        const margin = (t.footprint - w) / 2 / t.footprint;
+
+        assert.ok(
+            w > t.footprint - 1,
+            `a ${t.footprint}x${t.footprint} must visibly outgrow the tier below it, saw ${w}`,
+        );
+        assert.ok(
+            margin > 0.08 && margin < 0.2,
+            `[${t.footprint}x${t.footprint}] set-back is ${(margin * 100).toFixed(0)}% of the block, want 8-20%`,
+        );
+    }
 
     // A road is 0.03 tall and would otherwise preview as nothing at all.
     assert.ok(ghostBox('road').h >= 0.3, 'flat structures still get a visible ghost');
