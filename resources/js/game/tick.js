@@ -69,6 +69,26 @@ export function residentsOf(grid, cell, K) {
     return Math.round(K.residents_per_home * grid.sizeOf(cell).households);
 }
 
+/**
+ * What one dwelling pays in tax a day — if a souk is close enough to collect it.
+ *
+ * Deliberately silent on that last part: whether a stall is in reach is a
+ * separate question with a separate answer, asked by tick() against the
+ * coverage mask and reported by the inspector as "Outside souk reach". Folding
+ * it in here would collapse the two states a player most needs told apart — a
+ * house that earns nothing because nothing reaches it, and one that earns
+ * nothing because nothing feeds it.
+ *
+ * Shared with the inspector for the same reason residentsOf is: the panel must
+ * never print a figure the income maths did not count.
+ */
+export function taxOf(grid, cell, K) {
+    if (cell.type !== 'residential' || cell.decay >= K.ruined_at) return 0;
+    if (!cell.watered || !cell.roaded) return 0;
+
+    return Math.round(K.tax_per_watered_home * grid.sizeOf(cell).households);
+}
+
 export function tick(grid, stats, K) {
     const taxable = grid.coverage('tax');
     const ordered = grid.coverage('order');
@@ -101,7 +121,10 @@ export function tick(grid, stats, K) {
         // it, and pays in proportion to how many households it holds. Which
         // *kind* of souk makes no difference to the tax — deliberately, so a
         // second stall over the same houses is never a way to earn more.
-        if (taxable[i]) income += Math.round(K.tax_per_watered_home * h.households);
+        //
+        // `income` has no other source than this line, which is what lets the
+        // ledger print it as the housing row's tax without deriving it twice.
+        if (taxable[i]) income += taxOf(grid, grid.at(h.x, h.y), K);
 
         // A quarter with meat, wool and dates all in reach fills faster than
         // one with a single stall. Strictly additive: a home no souk reaches

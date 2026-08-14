@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { tick, diagnose, advanceDecay, residentsOf } from '../../resources/js/game/tick.js';
+import { tick, diagnose, advanceDecay, residentsOf, taxOf } from '../../resources/js/game/tick.js';
 
 // Trimmed mirror of config/sultanate.php.
 const souk = (category) => ({
@@ -683,6 +683,139 @@ const served = (g, x, y, size = 'medium') => {
 
     assert.equal(residentsOf(g, g.at(1, 4), K), 0, 'and a road is not a house');
     assert.equal(residentsOf(g, g.at(3, 3), K), 0, 'nor is a cell the house merely covers');
+}
+
+/* ── the ledger reconciles with the bill the HUD is already showing ───── */
+{
+    // The whole point of the panel: it is the arithmetic behind the treasury
+    // delta, not a second opinion about it. If its upkeep column can disagree
+    // with grid.upkeep(), it is worse than showing nothing.
+    const g = build();
+    g.place(0, 0, 'well');
+    for (let x = 1; x <= 5; x++) g.place(x, 0, 'channel');
+    g.place(1, 1, 'housing');                 // served and in souk reach
+    g.place(1, 2, 'road');
+    g.place(3, 1, 'housing');                 // served, but no souk reaches it
+    g.place(3, 2, 'road');
+    g.place(5, 1, 'housing');                 // fed, no road — not served
+    g.place(9, 9, 'housing');                 // dry and alone
+    // Reaches (1,1) at distance² 10 and misses (3,1) at 18, against radius 4.
+    g.place(0, 4, 'souk_meat');
+    g.place(6, 6, 'watchtower');
+
+    const rows = g.ledger(K.ruined_at);
+    const by = Object.fromEntries(rows.map((r) => [r.key, r]));
+
+    // One row per distinct thing standing, keyed the way placeableAt resolves —
+    // `building ?? type`, so housing comes back as 'residential' and a channel
+    // as 'water'.
+    assert.deepEqual(
+        rows.map((r) => r.key),
+        ['road', 'residential', 'water', 'well', 'souk_meat', 'watchtower'],
+        'rows come back in catalog order, the order the BUILD panel lists them',
+    );
+
+    assert.equal(by.residential.count, 4);
+    assert.equal(by.water.count, 5);
+    assert.equal(by.road.count, 2);
+    assert.equal(by.road.upkeep, 0, 'a road costs nothing to keep, and says so');
+
+    // The column has to sum to the figure the HUD prints.
+    const out = tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K);
+    assert.equal(
+        rows.reduce((n, r) => n + r.upkeep, 0),
+        out.upkeep,
+        'the ledger column and grid.upkeep() are the same bill',
+    );
+    assert.equal(out.upkeep, g.upkeep(K.ruined_at));
+
+    // Housing splits three ways, because there are three reasons to earn nothing.
+    const homes = by.residential.homes;
+    assert.equal(homes.served + homes.unserved + homes.ruined, by.residential.count);
+    assert.equal(homes.unserved, 2, 'the roadless one and the dry one');
+    assert.equal(homes.served, 2);
+    assert.equal(homes.taxed + homes.untaxed, homes.served, 'every served home is one or the other');
+    assert.equal(homes.taxed, 1, 'only the house the souk actually reaches pays');
+    assert.equal(homes.untaxed, 1, 'and the other is served, connected, and earning nothing');
+
+    // Which is exactly the income the tick counted — the panel prints that
+    // figure rather than deriving tax a second time.
+    assert.equal(out.income, taxOf(g, g.at(1, 1), K), 'one taxed house, at its tier');
+
+    // Nothing standing, nothing to show.
+    assert.deepEqual(build().ledger(K.ruined_at), []);
+}
+
+/* ── rubble is counted but not billed, in the ledger as in the bill ───── */
+{
+    const g = build();
+    g.place(4, 4, 'housing');
+    while (g.at(4, 4).decay < K.ruined_at) advanceDecay(g, K);
+
+    const [row] = g.ledger(K.ruined_at);
+    assert.equal(row.count, 1, 'a ruin is still a tile you have to clear');
+    assert.equal(row.upkeep, 0, 'but nobody maintains rubble');
+    assert.equal(row.homes.ruined, 1);
+    assert.equal(row.homes.served, 0);
+    assert.equal(g.upkeep(K.ruined_at), 0, 'which is what the bill says too');
+}
+
+/* ── upkeep is one formula, asked two ways ────────────────────────────── */
+{
+    // The BUILD panel asks "what would this cost me" before anything is placed;
+    // the inspector and the ledger ask "what is this costing me". Both have to
+    // be the figure the tick charges, so both come off the same multiplier.
+    const g = build();
+
+    assert.equal(g.upkeepOf('housing', 'small'), 2);
+    assert.equal(g.upkeepOf('housing', 'medium'), 10, '2 x 5');
+    assert.equal(g.upkeepOf('housing', 'large'), 22, '2 x 11');
+    assert.equal(g.upkeepOf('housing'), 2, 'no tier named means the base unit');
+    assert.equal(g.upkeepOf('road'), 0, 'a road is free to keep');
+    assert.equal(g.upkeepOf('channel', 'large'), 1, 'a tierless placeable ignores the size');
+    assert.equal(g.upkeepOf('demolish'), 0, 'and a tool that is not a placeable bills nothing');
+
+    for (const tier of ['small', 'medium', 'large']) {
+        const t = build();
+        t.place(2, 2, 'housing', tier);
+        assert.equal(
+            t.upkeepAt(t.at(2, 2)),
+            t.upkeepOf('housing', tier),
+            `[${tier}] the quoted bill is the billed bill`,
+        );
+        assert.equal(t.upkeep(K.ruined_at), t.upkeepOf('housing', tier), 'and the town bill agrees');
+        assert.equal(t.upkeepAt(t.at(9, 9)), 0, 'empty ground costs nothing');
+    }
+}
+
+/* ── a served house outside every souk earns nothing, and can say why ── */
+{
+    // The reported bug: Water and Road both read "Connected" and the house
+    // still earns nothing, because tax needs a souk in reach as well. taxOf is
+    // deliberately silent on that last part so the two states stay tellable
+    // apart — this pins that split.
+    const g = build();
+    g.place(0, 0, 'well');
+    g.place(1, 0, 'channel');
+    g.place(1, 1, 'housing');
+    g.place(2, 1, 'road');
+
+    const house = g.at(1, 1);
+    assert.equal(house.watered, true);
+    assert.equal(house.roaded, true);
+    assert.equal(taxOf(g, house, K), 10, 'it would pay, if anything could collect');
+    assert.equal(g.coverage('tax')[g.idx(1, 1)], 0, 'but nothing reaches it');
+    assert.equal(tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K).income, 0);
+
+    // One stall is the whole fix, and then the two figures agree.
+    g.place(3, 1, 'souk_meat');
+    assert.equal(g.coverage('tax')[g.idx(1, 1)], 1);
+    assert.equal(tick(g, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K).income, 10);
+
+    // An unserved or fallen house pays nothing whatever a souk is doing.
+    g.place(5, 5, 'housing');
+    assert.equal(taxOf(g, g.at(5, 5), K), 0, 'a dry house pays nothing');
+    assert.equal(taxOf(g, g.at(2, 1), K), 0, 'and a road is not a house');
 }
 
 /* ── every way to demolish lands on the same grid.clear() ─────────────── */

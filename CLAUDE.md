@@ -199,3 +199,40 @@ changes; not a signal either way, just re-check locally.
   built bundle — 13 meshes once per mosque at every tier, no overhang, set-back
   10.4%/14%/14% of the block, and the 3×3 ghost marking a blocked *middle* cell
   (the case that cannot exist at 2×2). Still no screenshot; pane never displayed.
+
+## Upkeep visibility + building ledger (2026-08-14, addendum)
+
+UI and derived data only — no schema change, no formula change. Every figure it
+puts on screen was already being computed somewhere the player could not see it.
+
+- **Upkeep now shows in four places**, all the same number: the BUILD panel
+  button (`−N/day` under the cost, nothing at all for road), the size buttons
+  (price *and* bill per tier, live), the inspector, and the ledger.
+- **One formula.** `Grid#upkeepAt(cell)` is what `upkeep()` sums, what the
+  inspector prints and what the ledger totals; `Grid#upkeepOf(tool, size)` is
+  the same multiplier applied to a purchase not yet made. Same split as the
+  existing `sizeOf(cell)` vs `costOf(tool, size)`.
+- **The inspector's Tax row has three states, not two.** A house can read
+  *Connected* on both Water and Road and still earn nothing, because tax also
+  needs a souk in range — `Outside souk reach` is that state, and it was the
+  reported bug. `taxOf(grid, cell, K)` in `tick.js` is deliberately silent about
+  coverage so the two "earns nothing" cases stay tellable apart.
+- **`Grid#ledger(ruinedAt)` is structural only** — counts, per-type upkeep, and
+  the served/unserved/in-reach housing split. No tick constants, so it stays
+  node-testable beside `upkeep()`/`homes()`. The money comes from `derived`, the
+  same object the top bar paints from, so the ledger's footer *is* the treasury
+  delta decomposed rather than a second opinion. Its upkeep column must always
+  sum to `grid.upkeep()`; a test pins that.
+- Ledger is a **snapshot on open**, does not stop the clock, and does not block
+  the map (takeover's centred card, minus the scrim, `pointer-events-none` on the
+  wrapper). Escape is layered — closes the ledger first, drops the held tool only
+  once it is closed.
+- **Note for future browser work in this environment:** with the pane not
+  displayed there are *no* rAF callbacks, so the scene never renders, the camera
+  matrices stay stale and canvas picking cannot be driven at all. Plain-DOM UI
+  (panels, buttons, keyboard) is fully testable; anything behind a click on the
+  map is not. See `REPORT.md` §9 item 1b.
+- Verified here: `npm test` and `php artisan test` green (75 tests / 460
+  assertions), `npm run build` clean, and the ledger opened against a real
+  166-day save — 18 served / 11 taxed / 7 outside souk reach, upkeep column 96 =
+  footer 96, footer Net +14/day = the top bar's delta.

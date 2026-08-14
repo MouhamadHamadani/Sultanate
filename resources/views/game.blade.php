@@ -77,6 +77,13 @@
                             class="border border-edge px-2 py-1 text-[10px] text-dim hover:border-gold">{{ $glyph }}</button>
                 @endforeach
             </div>
+
+            {{-- The arithmetic behind the treasury delta. Its own section, same
+                 treatment as the speed group beside it. --}}
+            <div class="flex items-center border-l border-hairline px-4">
+                <button data-hud="ledger-toggle" title="What is standing, and what it costs to keep"
+                        class="label-mono border border-edge px-2.5 py-1.5 hover:border-gold hover:text-gold">Ledger</button>
+            </div>
         </div>
 
         {{-- ── build panel ────────────────────────────────────────────── --}}
@@ -123,7 +130,19 @@
                                 <span class="block text-[13px] leading-tight font-medium text-parchment">{{ $p['label'] }}</span>
                                 <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ $p['desc'] }}</span>
                             </span>
-                            <span class="font-mono text-[11px] whitespace-nowrap text-gold">{{ $p['cost'] }}</span>
+                            {{-- What it costs once, and what it costs every day
+                                 after. The second figure is the one players were
+                                 discovering only from the treasury delta going
+                                 quiet — a well is 350 to build and 10/day to
+                                 keep, and both belong on the button. Prices are
+                                 catalog, i.e. the default (1×1) tier; the size
+                                 buttons below carry the scaled pair. --}}
+                            <span class="text-right whitespace-nowrap">
+                                <span class="block font-mono text-[11px] leading-tight text-gold">{{ $p['cost'] }}</span>
+                                @if ($p['upkeep'] > 0)
+                                    <span class="block font-mono text-[10px] leading-tight text-rust">−{{ $p['upkeep'] }}/day</span>
+                                @endif
+                            </span>
                         </button>
                     @endforeach
                 @endforeach
@@ -159,6 +178,12 @@
                                 <span class="block text-[11px] leading-tight">{{ $s['label'] }}</span>
                                 <span class="block text-[9px] leading-tight opacity-55">{{ $s['footprint'] }}×{{ $s['footprint'] }}</span>
                                 <span class="block font-mono text-[10px] leading-tight" data-part="price"></span>
+                                {{-- Both figures scale with the tier, so both
+                                     are filled in by main.js rather than printed
+                                     from config here — a tier's price and its
+                                     daily bill must always be the pair the sim
+                                     would actually charge. --}}
+                                <span class="block font-mono text-[9px] leading-tight text-rust" data-part="upkeep"></span>
                             </button>
                         @endforeach
                     </div>
@@ -186,6 +211,19 @@
             {{-- Filled by main.js from diagnose(); hidden while the town is well. --}}
             <div class="pointer-events-auto mt-auto hidden border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-[#1a0f0a]/95 backdrop-blur"
                  data-hud="alert"></div>
+        </div>
+
+        {{-- ── building ledger ────────────────────────────────────────── --}}
+        {{-- Same centred card as the takeover panel below, deliberately — but
+             pointer-events-none on the wrapper and no scrim, because this one
+             is read-only: the clock keeps running, the map stays clickable, and
+             nothing behind it is blocked. A scrim would promise modality the
+             panel does not have. --}}
+        <div class="pointer-events-none absolute inset-0 z-10 hidden items-center justify-center"
+             data-hud="ledger">
+            <div class="pointer-events-auto max-h-[calc(100vh-140px)] w-96 overflow-y-auto border border-edge bg-panel/97 shadow-2xl backdrop-blur
+                        [scrollbar-color:var(--color-edge)_transparent] [scrollbar-width:thin]"
+                 data-part="body"></div>
         </div>
 
         {{-- ── another session took this town over ────────────────────── --}}

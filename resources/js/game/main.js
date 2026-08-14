@@ -6,7 +6,7 @@
  * DOM diffing and a continuous rAF loop cannot share a page.
  */
 import { Grid } from './grid.js';
-import { tick, diagnose, advanceDecay, residentsOf } from './tick.js';
+import { tick, diagnose, advanceDecay, residentsOf, taxOf } from './tick.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
 import { createSaver } from './save.js';
@@ -170,6 +170,13 @@ function paintAlert() {
         </div>`;
 }
 
+/*
+ * Inspector values that mean "something here needs fixing", and so print in
+ * rust. A cost is not a fault: an upkeep figure is just the bill, while
+ * "outside souk reach" is a house earning nothing and worth the alarm.
+ */
+const FAULT = /not connected|not served|outside souk|collapsed|failing/i;
+
 function paintInspector() {
     const box = hud('inspector');
 
@@ -206,6 +213,28 @@ function paintInspector() {
     // its top-left corner rather than the whole of what is selected.
     const span = grid.footprintOf(cell);
 
+    // Every structure bills every day, and until this row existed the only
+    // evidence was the treasury delta going quiet after a placement.
+    const upkeep = grid.upkeepAt(cell);
+
+    /*
+     * Why this house earns nothing, in three answers rather than two.
+     *
+     * A dwelling can be watered AND roaded — both rows above reading
+     * "Connected" — and still collect no tax, because tax also needs a souk
+     * within reach. That state had no name anywhere on screen, which made it
+     * the one failure a player could stare straight at and not see.
+     */
+    const taxRow = () => {
+        if (!home) return '—';
+        if (ruined) return 'Nothing — collapsed';
+        if (!cell.watered || !cell.roaded) return 'Not served';
+        // The same mask tick() collects against, not a second reading of it.
+        if (!grid.coverage('tax')[grid.idx(x, y)]) return 'Outside souk reach';
+
+        return `${taxOf(grid, cell, K)}/day`;
+    };
+
     const rows = [
         ['Cell', span > 1 ? `${x}, ${y} — ${span}×${span}` : `${x}, ${y}`],
         ['Type', ruined ? 'ruin' : cell.type],
@@ -219,6 +248,8 @@ function paintInspector() {
         // houses nobody, and printing what it *would* hold would contradict the
         // capacity figure the HUD is showing at the same time.
         ['Residents', home ? String(residentsOf(grid, cell, K)) : '—'],
+        ['Tax', taxRow()],
+        ['Upkeep', upkeep ? `−${upkeep}/day` : '—'],
         // Which trade good a souk deals in. Its radius is on the Coverage row
         // above; between them that is the whole of what a souk does.
         ['Goods', p?.category ?? '—'],
@@ -232,7 +263,7 @@ function paintInspector() {
         <div class="grid grid-cols-2 gap-px bg-hairline">
             ${rows.map(([k, v]) => `<div class="bg-panel px-3.5 py-2.5">
                 <div class="label-mono mb-1">${k}</div>
-                <div class="text-[13px] ${/not connected|collapsed|failing/i.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
+                <div class="text-[13px] ${FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
             </div>`).join('')}
         </div>
         <button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
@@ -242,6 +273,117 @@ function paintInspector() {
     hud('demolish').addEventListener('click', () => demolish(x, y));
     scene.showCoverage(x, y, reach ?? 0, span);
 }
+
+/**
+ * The building ledger: what is standing, and what it costs to keep standing.
+ *
+ * A snapshot taken when it opens, not a live view — the same contract
+ * paintInspector() has, and the panel is meant to be opened, read and closed
+ * rather than left up. It does not stop the clock or block the map: the numbers
+ * simply age until it is reopened.
+ *
+ * Every figure here is one the sim already computed. The structural half —
+ * counts, per-type upkeep, and how the housing splits — is `Grid#ledger()`; the
+ * money is `derived`, the same object the top bar is painted from, so the
+ * footer is literally the arithmetic behind the treasury delta rather than a
+ * second opinion about it.
+ */
+function paintLedger() {
+    const rows = grid.ledger(K.ruined_at);
+    const net = derived.income - derived.upkeep;
+
+    // The tick's income loop has exactly one source — housing tax — so this is
+    // that figure, not a re-derivation of it. See the comment on it in tick.js.
+    const tax = derived.income;
+
+    const cell = (v, cls = 'text-parchment') =>
+        `<td class="px-3 py-1.5 text-right font-mono text-[12px] ${cls}">${v}</td>`;
+
+    const body = rows.map((r) => {
+        const main = `<tr class="border-t border-hairline">
+            <td class="px-3.5 py-1.5 text-[12px] text-parchment">${r.label}</td>
+            ${cell(r.count, 'text-muted')}
+            ${cell(r.upkeep ? `−${r.upkeep}` : '—', r.upkeep ? 'text-rust' : 'text-[#4a3d29]')}
+        </tr>`;
+
+        if (!r.homes) return main;
+
+        // Housing is the only row that earns, so it is the only one that has to
+        // explain itself. Three states, not two: a house can be fully served
+        // and still be outside every souk's reach, which is the case a player
+        // cannot otherwise see.
+        const { served, unserved, taxed, untaxed, ruined } = r.homes;
+        const note = (label, n, cls) => (n
+            ? `<div class="flex justify-between ${cls}"><span>${label}</span><span class="font-mono">${n}</span></div>`
+            : '');
+
+        return `${main}
+            <tr><td colspan="3" class="bg-[#150f0a] px-3.5 py-2 text-[11px] leading-relaxed">
+                ${note('Served', served, 'text-muted')}
+                ${note('— earning tax', taxed, 'pl-3 text-[#7f9b6a]')}
+                ${note('— outside souk reach', untaxed, 'pl-3 text-rust')}
+                ${note('Not served', unserved, 'text-rust')}
+                ${note('Collapsed', ruined, 'text-rust')}
+                <div class="mt-1 flex justify-between border-t border-hairline pt-1 text-parchment">
+                    <span>Tax collected</span><span class="font-mono">${tax}/day</span>
+                </div>
+            </td></tr>`;
+    }).join('');
+
+    hud('ledger').querySelector('[data-part="body"]').innerHTML = `
+        <div class="flex items-center justify-between border-b border-hairline px-4 py-3">
+            <div>
+                <div class="label-mono mb-1">Ledger</div>
+                <div class="font-display text-xl text-parchment">Day ${stats.tick_count}</div>
+            </div>
+            <button data-part="close" class="px-1 text-lg leading-none text-[#4a3d29] hover:text-parchment"
+                    title="Close">×</button>
+        </div>
+
+        ${rows.length ? `<table class="w-full">
+            <thead><tr class="text-left">
+                <th class="label-mono px-3.5 py-2">Standing</th>
+                <th class="label-mono px-3 py-2 text-right">No.</th>
+                <th class="label-mono px-3 py-2 text-right">Upkeep</th>
+            </tr></thead>
+            <tbody>${body}</tbody>
+        </table>` : `<p class="px-4 py-6 text-center text-xs text-muted">Nothing built yet.</p>`}
+
+        <div class="border-t border-hairline bg-[#150f0a] px-4 py-3 text-[12px]">
+            <div class="flex justify-between py-0.5">
+                <span class="text-muted">Income</span>
+                <span class="font-mono text-[#7f9b6a]">+${derived.income}/day</span>
+            </div>
+            <div class="flex justify-between py-0.5">
+                <span class="text-muted">Upkeep</span>
+                <span class="font-mono text-rust">−${derived.upkeep}/day</span>
+            </div>
+            <div class="mt-1 flex justify-between border-t border-hairline pt-1.5">
+                <span class="text-parchment">Net</span>
+                <span class="font-mono ${net >= 0 ? 'text-[#7f9b6a]' : 'text-rust'}">${net >= 0 ? '+' : '−'}${Math.abs(net)}/day</span>
+            </div>
+        </div>`;
+
+    hud('ledger').querySelector('[data-part="close"]').addEventListener('click', () => toggleLedger(false));
+}
+
+/** @param {boolean} [open] force a state; omit to flip it. */
+function toggleLedger(open) {
+    const box = hud('ledger');
+    const show = open ?? box.classList.contains('hidden');
+
+    // `hidden` off, `flex` on — the wrapper centres its card with flexbox, so
+    // dropping `hidden` alone would leave it display:block and off-centre.
+    box.classList.toggle('hidden', !show);
+    box.classList.toggle('flex', show);
+    hud('ledger-toggle').classList.toggle('border-gold', show);
+    hud('ledger-toggle').classList.toggle('text-gold', show);
+
+    // Painted on the way in only: a snapshot, deliberately.
+    if (show) paintLedger();
+}
+
+const ledgerOpen = () => !hud('ledger').classList.contains('hidden');
 
 /* ── actions ──────────────────────────────────────────────────────────── */
 
@@ -264,8 +406,13 @@ function paintSizes() {
         btn.classList.toggle('border-edge', !on);
         btn.classList.toggle('text-dim', !on && open);
         btn.classList.toggle('opacity-35', !open);
+        // Price and daily bill together, both read off the grid at this tier so
+        // the pair on screen is the pair the sim will actually charge.
+        const daily = grid.upkeepOf(tool, id);
         btn.querySelector('[data-part="price"]').textContent =
             sizable ? grid.costOf(tool, id) : '';
+        btn.querySelector('[data-part="upkeep"]').textContent =
+            sizable && daily ? `−${daily}/d` : '';
     });
 }
 
@@ -457,8 +604,16 @@ hud('collapse-panel').addEventListener('click', () => {
     hud('collapse-panel').title = off ? 'Show the build panel' : 'Hide the build panel';
 });
 
+hud('ledger-toggle').addEventListener('click', () => toggleLedger());
+
 window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') cancel();
+    if (e.key !== 'Escape') return;
+
+    // Layered: Escape closes the ledger if it is up, and only drops the held
+    // tool once it is not. Otherwise dismissing a read-only panel would also
+    // throw away whatever the player was in the middle of placing.
+    if (ledgerOpen()) toggleLedger(false);
+    else cancel();
 });
 
 hud('sizes').querySelectorAll('[data-size]').forEach((btn) => {

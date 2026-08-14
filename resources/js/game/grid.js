@@ -107,6 +107,29 @@ export class Grid {
         return Math.round(p.cost * (p.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).cost : 1));
     }
 
+    /**
+     * What a placeable would cost to *run* at this size, before it is built.
+     *
+     * The mirror of costOf, and the same split sizeOf/costOf already make: this
+     * one answers "what would this purchase bill me", upkeepAt answers "what is
+     * this cell billing me". The BUILD panel needs the first, the inspector and
+     * the ledger need the second, and both have to be the figure the tick
+     * actually charges — so there is one formula, in upkeepAt, and this is it
+     * applied to a tier nothing is standing on yet.
+     */
+    upkeepOf(toolId, size = this.defaultSize) {
+        const p = this.placeables[toolId];
+        if (!p) return 0;
+
+        return Math.round((p.upkeep ?? 0) * (p.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).upkeep : 1));
+    }
+
+    /** Daily running cost of one placed cell — 0 for empty ground. */
+    upkeepAt(cell) {
+        const p = this.placeableAt(cell);
+        return p ? Math.round((p.upkeep ?? 0) * this.sizeOf(cell).upkeep) : 0;
+    }
+
     /** How many cells across a placed structure is: N of an NxN block. */
     footprintOf(cell) {
         return this.sizeOf(cell).footprint ?? 1;
@@ -543,10 +566,76 @@ export class Grid {
             if (c.type === EMPTY) continue;
             if (c.type === 'residential' && c.decay >= ruinedAt) continue;
 
-            const p = this.placeableAt(c);
-            if (p) total += Math.round((p.upkeep ?? 0) * this.sizeOf(c).upkeep);
+            total += this.upkeepAt(c);
         }
         return total;
+    }
+
+    /**
+     * What is standing, by type: one row per distinct thing on the map, with
+     * how many of it there are and what they cost to run between them.
+     *
+     * Structural on purpose, like upkeep() and homes() beside it — no tick
+     * constants, so it runs under plain node and cannot drift from the bill it
+     * is explaining. It goes as far as the *counts* of housing that is served,
+     * unserved and inside a souk's reach, because all three of those are
+     * geometry; what it deliberately does not do is turn any of that into
+     * money, which needs `tax_per_watered_home` and belongs with tick().
+     *
+     * Rows come back in catalog order — the order the BUILD panel lists them —
+     * so a row here and a button there stay in the same relative place, and a
+     * town does not reshuffle its ledger as it is built.
+     *
+     * @param {number} ruinedAt decay at which a dwelling counts collapsed
+     * @returns {Array<{key, label, count, upkeep, homes?}>} `key` is
+     *          `building ?? type`, the same resolution placeableAt() makes
+     */
+    ledger(ruinedAt = Infinity) {
+        const taxable = this.coverage('tax');
+        const rank = new Map(Object.values(this.placeables).map((p, i) => [p, i]));
+        const rows = new Map();
+
+        for (let y = 0; y < this.h; y++) {
+            for (let x = 0; x < this.w; x++) {
+                const c = this.at(x, y);
+                if (c.type === EMPTY) continue;
+
+                const p = this.placeableAt(c);
+                if (!p) continue;
+
+                const key = c.building ?? c.type;
+                let row = rows.get(key);
+                if (!row) {
+                    row = { key, label: p.label, count: 0, upkeep: 0, order: rank.get(p) ?? 0 };
+                    rows.set(key, row);
+                }
+
+                const ruined = c.type === 'residential' && c.decay >= ruinedAt;
+
+                row.count++;
+                // Nobody maintains rubble — the same exemption upkeep() makes,
+                // so the column here sums to the figure in the HUD.
+                if (!ruined) row.upkeep += this.upkeepAt(c);
+
+                if (c.type !== 'residential') continue;
+
+                // Why a house earns nothing is the whole question this panel
+                // exists to answer, and there are three different answers.
+                row.homes ??= { served: 0, unserved: 0, taxed: 0, untaxed: 0, ruined: 0 };
+
+                if (ruined) {
+                    row.homes.ruined++;
+                } else if (c.watered && c.roaded) {
+                    row.homes.served++;
+                    if (taxable[this.idx(x, y)]) row.homes.taxed++;
+                    else row.homes.untaxed++;
+                } else {
+                    row.homes.unserved++;
+                }
+            }
+        }
+
+        return [...rows.values()].sort((a, b) => a.order - b.order);
     }
 
     /** Autosave payload: only non-empty tiles. An absence means "cleared". */

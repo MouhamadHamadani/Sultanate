@@ -188,6 +188,27 @@ flag and the side its door faces.
 A house pays `tax_per_watered_home` only when it is **served** **and** inside a
 souk's radius. Souk placement is therefore the main economic lever.
 
+That is two conditions, so there are **three** states a dwelling can be in, and
+until this addendum only two of them had a name on screen:
+
+| | Water | Road | earns |
+|---|---|---|---|
+| not served | either is missing | | nothing |
+| served, no stall in reach | Connected | Connected | **nothing** |
+| served and collected | Connected | Connected | `tax × households` |
+
+The middle row is the one that was invisible. A house could read *Connected* on
+both rows the inspector showed and still earn nothing, with no row anywhere
+saying why — the failure a player is least able to guess at, because the panel
+appeared to be telling them everything was fine. The inspector now carries a Tax
+row with all three answers, `Outside souk reach` among them.
+
+`taxOf(grid, cell, K)` in `tick.js` answers "what would this house pay", and is
+deliberately silent on whether a stall can collect it: folding the coverage check
+in would collapse exactly the two states that most need telling apart. Shared
+with the inspector for the same reason `residentsOf` is — the panel must never
+print a figure the income maths did not count.
+
 ### Souk categories
 There are three souks — meat, wool and dates — identical on cost, upkeep, radius
 and tax, differing only in the trade good they carry and the colour of the
@@ -447,6 +468,26 @@ the largest legal town is wide. It is not a win button — 9,350 to build and
 600 population. It is the end of a ladder that is priced consistently all the way
 up, and it is cheaper per covered cell to build several small ones.
 
+### Where the money shows up
+The economy above was always real; for a long time it was not **legible**. A well
+is 350 to build and 10/day to keep, and the only evidence of the second figure
+was the treasury delta going quiet after you placed it. Upkeep now appears in
+four places, all of them the same number:
+
+- **BUILD panel button** — the one-time cost in gold, `−N/day` under it in rust.
+  Placeables that are free to keep (road) print nothing rather than `−0/day`.
+- **Size buttons** — price *and* daily bill per tier, both filled in by `main.js`
+  off `Grid#costOf`/`Grid#upkeepOf`, so the pair on screen is the pair the sim
+  will charge at that tier.
+- **Inspector** — an Upkeep row for anything standing, and the Tax row above.
+- **Ledger** — per type, and summed in a footer that is the arithmetic behind the
+  treasury delta rather than a second view of it.
+
+One formula underneath all four: `Grid#upkeepAt(cell)` is what `upkeep()` sums,
+what the inspector prints and what the ledger totals, and `Grid#upkeepOf(tool,
+size)` is that same multiplier applied to a purchase nothing is standing on yet.
+The split mirrors the one `sizeOf(cell)` and `costOf(tool, size)` already make.
+
 **The garden is priced not to replace an order building.** At radius 2 it costs
 less per cell to run than a hakim but far more to build, and it eats a tile.
 Carpeting the map in gardens costs 37 tiles and 74/day; four hakims cover the
@@ -573,6 +614,27 @@ the illustration of it.
   INFRASTRUCTURE / HOUSING / TRADE / SERVICES in catalog order, and all eleven
   placeables get a live thumbnail — each a distinct, non-blank 72×72 PNG framed
   to its own bounds — while Demolish correctly keeps its `✕` glyph.
+- **The ledger, against a real 166-day town.** Opened on a save with 18 houses,
+  18 roads, 8 channels, a well, two souks and two hakims. Rows came out in
+  catalog order, souks listed separately, and the road row printed `—` rather
+  than `−0`. The housing row read **18 served, 11 earning tax, 7 outside souk
+  reach** — seven houses reading fully connected and collecting nothing, which is
+  the reported complaint, named. The upkeep column summed to 96, the footer's
+  Upkeep read −96/day, and the top bar's treasury delta read +14/day against the
+  footer's Net of +14/day: the panel reconciles with the number it explains.
+- **Upkeep on the build controls.** Every placeable button prints its daily bill
+  under its price, and road — the one that is free to keep — prints nothing at
+  all. The size buttons carry both figures per tier and update live: housing
+  reads 60/−2, 300/−10, 660/−22 and a mosque 850/−38, 4250/−190, 9350/−418,
+  matching §7's multipliers exactly.
+- **Escape is layered.** With a tool held and the ledger open, the first Escape
+  closed the ledger and left the status line still reading PLACING WELL; the
+  second dropped the tool to READY. The toggle button and the card's `×` both
+  close it, and the button lights gold while it is up.
+- **The three tax states occur and read correctly on that same save** — computed
+  through the built `grid.js` against the live boot payload: house (12,6) Water
+  Connected / Road Connected / Tax `10/day`; house (10,6) Water Connected / Road
+  Connected / Tax `Outside souk reach`; the well Upkeep `−10/day`, a road `—`.
 
 ### NOT verified — read this before trusting the above
 
@@ -595,6 +657,18 @@ the illustration of it.
    rather than a small building adrift in a clearing, whether `lift` 1.5 is
    enough height for a 3-cell base or leaves it looking squat, and whether the
    thumbnails are legible at 30px.
+
+1b. **The inspector's two new rows were verified as values, not as pixels.**
+   Without compositing there are no `requestAnimationFrame` callbacks, so the
+   scene never renders, the camera's matrices are never updated, and the
+   raycast that turns a click into a selected cell cannot work — which means no
+   cell can be selected in this environment and `paintInspector()` cannot be
+   driven for a specific tile. The Tax and Upkeep strings were therefore computed
+   through the built `grid.js` against the live boot payload (above), and the
+   values are covered by `grid-tick.test.mjs`; what is unverified is only the DOM
+   insertion of those two rows, which goes through the same `rows.map()` template
+   the seven existing rows already use. The ledger *is* verified end to end,
+   because it is plain DOM behind a button and needs no raycast.
 
 2. **The save-conflict client branch was never exercised end to end.** The server
    side has four tests including the stale-tab scenario; the client's 409
@@ -650,6 +724,11 @@ the illustration of it.
 | **Every tier got a footprint, and the ladder was rebased onto `small`** | Growing medium to 2×2 and large to 3×3 meant the tier that occupies one cell had to be the one the catalog prices, or the number on the BUILD panel button would have described nothing you could buy. So `small` became the ×1.0 anchor with exactly the absolute figures `medium` used to carry (60 to build, 2 upkeep, 12 residents, 10 tax), and the old sub-unit "half a house" tier is gone. The alternatives were worse: leaving `medium` at ×1.0 and letting it hold 1.0 households on four cells made it strictly dominated by four cottages, and fixing *that* by rebasing `tax_per_watered_home` and `residents_per_home` would have churned every catalog number, every doc table and every test expectation to land in the same place. This way the catalog is untouched, `place(x, y, tool)` with no tier still means "one cell, catalog price", and `hero.js` and every default-tier test kept their exact behaviour. |
 | **One multiplier for cost, upkeep and households — f² + 25%** | Rather than tune three curves against each other per tier. A tier on f² cells is worth 25% more than the f² cottages it displaces, and charging that same 25% on the money means payback is *identical* on every tier (7.5 days flat). That is the design goal stated outright — a bigger building is never a better return, only a denser one — expressed as one number instead of a table of near-misses. It also makes the ladder auditable at a glance: 1, 5, 11. |
 | **Default tier is `small`, in config** | Batch 2 could default to `medium` harmlessly because medium was a 1×1 stat difference. It is now a 2×2 commitment of ground the player never pointed at, with no refund — a first-time player clicking "Housing plot" would lose three cells they may have been saving for a channel. So the default is the tier that puts a building exactly where it was clicked. It lives in `config('sultanate.default_size')` and crosses in the boot payload, so the panel's initial state and `Grid#place`'s fallback cannot drift; the size buttons print each tier's span next to its price so opting up is informed. |
+| **The ledger splits structural from monetary, along the line Grid already draws** | `Grid#ledger()` counts what is standing, totals its upkeep and splits housing into served / unserved / in-reach — all geometry, no tick constants, so it runs under plain node beside `upkeep()` and `homes()` and cannot drift from the bill it is explaining. What it deliberately does **not** do is turn any of that into money. The tax figure is `derived.income`, straight off the object the top bar is already painted from, because the tick's income loop has exactly one source. So the panel adds no third opinion about the economy: its upkeep column sums to `grid.upkeep()` and its footer is the treasury delta, decomposed. |
+| **Ledger rows in catalog order, not upkeep-descending** | Upkeep-descending answers "what is costing me most" one glance faster, but reorders itself as the town is built, so the row you were reading moves. Catalog order matches the BUILD panel's own grouping, keeps a row and its button in the same relative place, and stays put between openings so two readings are comparable. The list is at most eleven rows and the per-row figure is right there, so the sort buys little. |
+| **One ledger row per souk category, not a merged "Souk"** | The three are economically identical, which is an argument for merging — but the BUILD panel lists them separately, so a merged row would be the only figure on screen that reconciles against nothing. Separate rows mean every number in the ledger maps 1:1 to something the player can already point at. |
+| **The ledger is a snapshot, and does not stop the clock** | Painted on the way in only, the same contract `paintInspector()` has: it repaints on selection or edit, not every tick. It is a panel to open, read and close. It reuses the takeover modal's centred card but drops the scrim and takes `pointer-events-none` on the wrapper — a scrim would promise a modality it does not have, and the map stays clickable behind it. Escape is layered: it closes the ledger if the ledger is up, and only drops the held tool once it is not, so dismissing a read-only panel never throws away a placement in progress. |
+| **Rust means a fault, not a cost** | The inspector already coloured "Not connected" rust. "Outside souk reach" and "Not served" join it — those are houses earning nothing. An upkeep figure does not: it is the bill working as designed, and colouring it as an alarm would teach players to read every well as broken. |
 | **The seeder writes `size` explicitly** | It used to lean on the tiles column default of `'medium'`, which was fine while medium meant a 1×1 at ×1.0. The moment medium became a 2×2 at ×5, every building in the starter town silently became a block with five times the upkeep, and `SeededTownTest` caught it as a −613/day starter town. The seeder now writes `config('sultanate.default_size')`, and `TownSaveController` reads the same value when a payload omits the field — "no tier named" has to mean the base unit, not whichever tier is currently called medium. |
 | **No confirmation dialog on demolish** | The cost of a mistake is one building, and a modal on every tile would make clearing a quarter unbearable — which is the case the sticky mode exists for. The "no refund" rule is stated in three places instead: the panel row, the inspector button, and the status line after every clear. |
 
@@ -739,20 +818,19 @@ resources/js/game/save.js             83
 resources/js/game/thumbnails.js      113
 database/seeders/DatabaseSeeder.php  162
 app/Http/Controllers/TownSaveCtrl    171
-resources/js/game/tick.js            215
+resources/js/game/tick.js            238
 resources/js/game/buildings.js       398
 config/sultanate.php                 443
-resources/js/game/main.js            535
-resources/js/game/grid.js            575
+resources/js/game/grid.js            664
 resources/js/game/scene.js           669
-                             total  3,912 lines
+resources/js/game/main.js            694
+                             total  4,179 lines
 
-tests/                              2,848 lines
+tests/                              2,981 lines
 ```
 
-Roughly 0.73 lines of test per line of source, concentrated on the things that
+Roughly 0.71 lines of test per line of source, concentrated on the things that
 are hard to check by eye: the water/tick arithmetic, the geometry, and the save
-endpoint. This batch added ~110 lines of source and ~205 of test, and half the
-source lines are the reasoning beside the size table — growing every tier a real
-footprint was almost entirely a config edit, which is what writing the batch
-before it generic in N bought.
+endpoint. The upkeep-visibility addendum added ~265 lines of source and ~135 of
+test, and computed nothing new — every figure it puts on screen was already
+being calculated somewhere the player could not see it.
