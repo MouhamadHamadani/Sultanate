@@ -7,6 +7,7 @@ use App\Livewire\Leaderboard;
 use App\Livewire\TownDashboard;
 use App\Models\Tile;
 use App\Models\Town;
+use App\Support\TownState;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
@@ -29,7 +30,7 @@ Route::middleware('auth')->group(function () {
         $tiles = $town->tiles()
             ->where('type', '!=', 'empty')
             ->with('building:id,tile_id,building_type')
-            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size']);
+            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level']);
 
         return view('game', [
             'town' => $town,
@@ -45,6 +46,8 @@ Route::middleware('auth')->group(function () {
                 'modeRules' => config('sultanate.modes.'.$town->mode)
                     ?? config('sultanate.modes.'.config('sultanate.default_mode')),
                 'fallen' => $town->fallen_at !== null,
+                // Cast so that an empty state reaches the client as `{}`, not `[]`.
+                'state' => (object) TownState::sanitize(TownState::upgrade($town->state, $town->state_version)),
                 'ranks' => config('sultanate.ranks'),
                 'fall' => config('sultanate.fall'),
                 'tiles' => $tiles->map(fn (Tile $t) => [
@@ -58,10 +61,12 @@ Route::middleware('auth')->group(function () {
                     'building' => $t->building?->building_type,
                     'decay' => $t->decay,
                     'size' => $t->size,
+                    'level' => $t->level,
                 ]),
                 'placeables' => config('sultanate.placeables'),
                 'sizes' => config('sultanate.sizes'),
                 'defaultSize' => config('sultanate.default_size'),
+                'levels' => config('sultanate.levels'),
                 'tick' => config('sultanate.tick'),
                 'saveUrl' => route('towns.save', $town),
             ],

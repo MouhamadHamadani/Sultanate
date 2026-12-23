@@ -41,7 +41,9 @@ the two can't drift. Never hardcode a game number in JS; add it here.
   town size is now chosen per-town, not fixed at 24×20.
 - `main.js` — glue: boots the Grid + Scene, owns the rAF loop and the plain-
   DOM HUD bindings.
-- `save.js` — autosave client (debounced POST, conflict/takeover handling).
+- `save.js` — autosave client (debounced POST, conflict/takeover handling, and
+  `resumeSave()`, which `main.js` awaits before drawing so a reload cannot 409
+  itself; `REPORT.md` §11 item 4q).
 
 ## Testing in this environment
 
@@ -298,7 +300,8 @@ the §10 decisions log; the numbers themselves are all in `config/sultanate.php`
   `App\Support\SaveCeilings` is pure maths (no DB, request or clock) and bounds
   `tick_count`, `treasury`, `population` and `peak_population` by what an honest
   client could have produced since the last save; the controller stores
-  `min(posted, ceiling)` and logs `save clamped`. Only increases are limited. The
+  `min(posted, ceiling)` and logs `save clamped`. Only increases are limited, except that since
+  batch 1 the price of what was built also comes off the treasury ceiling. The
   ceilings are deliberately upper bounds; nothing here is a replay of the sim.
 - **Peak is posted, and clamped.** The client sends its in-memory
   `peak_population` with every autosave (otherwise a peak reached and lost inside
@@ -330,3 +333,24 @@ the §10 decisions log; the numbers themselves are all in `config/sultanate.php`
   The leaderboard
   now stamps FALLEN from `fallen_at`, not from population 0 (129 tests / 654).
   Still open for the owner: `REPORT.md` §11 item 4j.
+
+## Batch 1: foundation (2026-12-23)
+
+Branch `v1-batch-1-foundation`. Rules and figures are in `REPORT.md` §6, §7 and
+§10; open items in §11 (4m–4q).
+
+- **Homeless residents leave** (`tick.homeless_leave_share`), which closes 4j: a
+  town with its houses demolished drains and can fall. The alert card says so, and
+  a fallable town with people but no house opens paused. **The owner had not
+  confirmed the rule when it was built.**
+- **Building levels 1–3** for houses and souks (`config('sultanate.levels')`,
+  `tiles.level`). One multiplier path, `Grid#multipliersOf`; go through
+  `levelOf` / `upgradeCost` / `upgrade`, not `cell.level`.
+- **`towns.state`** (JSON + `state_version`) through `App\Support\TownState`. The
+  schema is empty; a new key needs a schema entry with its owner (client/server).
+- **The server diffs each autosave** (`App\Support\SaveSpend`): purchases come off
+  the treasury ceiling, and illegal builds are logged but stored while
+  `save_validation.enforce` is `false`. Read §11 item 4n before turning it on.
+- `scripts/pacing.mjs` prints the rank-climb table; re-run it after tuning.
+- Known older bug, not fixed: reloading a running town can stop its autosave
+  (§11 item 4q).

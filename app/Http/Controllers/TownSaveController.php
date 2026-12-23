@@ -6,6 +6,8 @@ use App\Models\Building;
 use App\Models\Tile;
 use App\Models\Town;
 use App\Support\SaveCeilings;
+use App\Support\SaveSpend;
+use App\Support\TownState;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -62,6 +64,9 @@ class TownSaveController extends Controller
             // ponytail: make both `required` once no pre-v2 clients can be open.
             'tiles.*.connected_to_road' => 'sometimes|nullable|boolean',
             'tiles.*.size' => ['sometimes', 'nullable', Rule::in(array_keys(config('sultanate.sizes')))],
+            // `sometimes`: a tab loaded before levels shipped sends none, and
+            // its rows are stored at level 1.
+            'tiles.*.level' => 'sometimes|integer|between:1,'.max(array_keys(config('sultanate.levels'))),
 
             // `sometimes` for the same reason as decay: a tab loaded before
             // versioning shipped keeps saving unguarded rather than losing the
@@ -88,10 +93,15 @@ class TownSaveController extends Controller
             }
         }
 
+        // Deliberately not validated: a rule could only turn a bad `state` into
+        // a 422, which is fatal to the client. TownState drops what it does not
+        // allow, and anything that is not an array leaves the stored one alone.
+        $state = $request->input('state');
+
         $conflict = null;
         $fallenMeanwhile = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, &$conflict, &$fallenMeanwhile) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, &$conflict, &$fallenMeanwhile) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
@@ -128,40 +138,81 @@ class TownSaveController extends Controller
                 'population' => $current->population,
                 'tick_count' => $current->tick_count,
             ];
-            $storedTiles = $current->tiles()->where('type', 'residential')->get(['type', 'size'])
-                ->map(fn ($t) => ['type' => $t->type, 'size' => $t->size])->all();
-            $postedTiles = $tiles->map(fn ($t) => ['type' => $t['type'], 'size' => $t['size'] ?? null])
-                ->values()->all();
+            // Keyed like the posted tiles, so enforcement can put one back.
+            $storedTiles = $current->tiles()->where('type', '!=', 'empty')
+                ->with('building:id,tile_id,building_type')
+                ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'])
+                ->mapWithKeys(fn ($t) => [$t->x.':'.$t->y => $t->only(
+                    ['x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'],
+                ) + ['building' => $t->building?->building_type]]);
 
-            $safe = SaveCeilings::clamp(
-                ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
-                $stored, $storedTiles, $postedTiles, $elapsed,
-            );
-            $clamped = $safe['clamped'];
+            // Ceilings for a given layout: the stats, then the posted peak.
+            $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed) {
+                $old = $storedTiles->values()->all();
+                $new = $layout->values()->all();
+                $added = SaveSpend::added($old, $new);
 
-            // The posted peak gets the population ceiling too: run it through
-            // the same clamp as if it were the population, over the same tick
-            // window (the already-clamped count), and read the population back.
-            //
-            // Only a peak strictly above the stored one can change anything, so
-            // only that one is examined. An honest client re-posts its peak on
-            // every autosave, including after the town has shrunk below it; a
-            // peak that cannot raise the stored value is ignored, not clamped,
-            // so it neither flags nor logs.
-            $peak = 0;
-            if (isset($data['peak_population']) && $data['peak_population'] > $current->peak_population) {
-                $peakRun = SaveCeilings::clamp(
-                    ['treasury' => $safe['treasury'], 'population' => $data['peak_population'], 'tick_count' => $safe['tick_count']],
-                    $stored, $storedTiles, $postedTiles, $elapsed,
+                $safe = SaveCeilings::clamp(
+                    ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
+                    $stored, $old, $new, $elapsed,
+                    SaveSpend::spend($old, $new), $added,
                 );
-                $peak = $peakRun['population'];
-                if ($peak !== (int) $data['peak_population']) {
-                    $clamped[] = 'peak_population';
+
+                // The posted peak gets the population ceiling too: run it
+                // through the same clamp as if it were the population, over the
+                // same tick window (the already-clamped count), and read the
+                // population back.
+                //
+                // Only a peak strictly above the stored one can change anything,
+                // so only that one is examined. An honest client re-posts its
+                // peak on every autosave, including after the town has shrunk
+                // below it; a peak that cannot raise the stored value is
+                // ignored, not clamped, so it neither flags nor logs.
+                $peak = 0;
+                if (isset($data['peak_population']) && $data['peak_population'] > $current->peak_population) {
+                    $peak = SaveCeilings::clamp(
+                        ['treasury' => $safe['treasury'], 'population' => $data['peak_population'], 'tick_count' => $safe['tick_count']],
+                        $stored, $old, $new, $elapsed, 0, $added,
+                    )['population'];
+
+                    if ($peak !== (int) $data['peak_population']) {
+                        $safe['clamped'][] = 'peak_population';
+                    }
+                }
+
+                return [$safe, $peak];
+            };
+
+            [$safe, $peak] = $limit($tiles);
+
+            // Rank gates read the peak as this save leaves it: one reached
+            // since the last save counts.
+            $illegal = SaveSpend::illegal(
+                $storedTiles->values()->all(), $tiles->values()->all(),
+                $current->grid_w, $current->grid_h,
+                max($current->peak_population, $peak, $safe['population']),
+            );
+
+            if ($illegal) {
+                Log::warning('save invalid', ['town' => $town->id, 'tiles' => array_slice($illegal, 0, 20)]);
+
+                if (config('sultanate.save_validation.enforce')) {
+                    foreach ($illegal as ['x' => $x, 'y' => $y]) {
+                        $key = $x.':'.$y;
+                        if ($storedTiles->has($key)) {
+                            $tiles->put($key, $storedTiles->get($key));
+                        } else {
+                            $tiles->forget($key);
+                        }
+                    }
+
+                    // What never landed raises no ceiling either.
+                    [$safe, $peak] = $limit($tiles);
                 }
             }
 
-            if ($clamped) {
-                Log::warning('save clamped', ['town' => $town->id, 'fields' => $clamped]);
+            if ($safe['clamped']) {
+                Log::warning('save clamped', ['town' => $town->id, 'fields' => $safe['clamped']]);
             }
 
             // Server-owned high-water mark: never lowered, and every figure
@@ -180,7 +231,16 @@ class TownSaveController extends Controller
                 && $safe['population'] === 0
                 && $storedPeak >= config('sultanate.fall.min_peak');
 
-            $town->update([
+            // Merged against the locked row, so server-owned keys are current.
+            // The object cast keeps an empty state stored as `{}`, not `[]`.
+            // A state from a newer version (the code was rolled back) has keys
+            // this code would drop, so it is not rewritten at all.
+            $stateUpdate = is_array($state) && $current->state_version <= TownState::VERSION ? [
+                'state' => (object) TownState::merge(TownState::upgrade($current->state, $current->state_version), $state),
+                'state_version' => TownState::VERSION,
+            ] : [];
+
+            $town->update($stateUpdate + [
                 'save_version' => $current->save_version + 1,
                 'treasury' => $safe['treasury'],
                 'population' => $safe['population'],
@@ -200,6 +260,7 @@ class TownSaveController extends Controller
                 'connected_to_road' => false,
                 'decay' => 0,
                 'size' => 'medium',
+                'level' => 1,
             ]);
 
             if ($tiles->isEmpty()) {
@@ -221,9 +282,10 @@ class TownSaveController extends Controller
                     // would otherwise have every building quadruple its ground
                     // and multiply its upkeep on the way in.
                     'size' => $t['size'] ?? config('sultanate.default_size'),
+                    'level' => $t['level'] ?? 1,
                 ])->values()->all(),
                 ['town_id', 'x', 'y'],
-                ['type', 'connected_to_water', 'connected_to_road', 'decay', 'size'],
+                ['type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'],
             );
 
             $built = $tiles->filter(fn ($t) => ! empty($t['building']));
@@ -235,14 +297,18 @@ class TownSaveController extends Controller
             $ids = $town->tiles()->get(['id', 'x', 'y'])->keyBy(fn ($t) => $t->x.':'.$t->y);
 
             $sizes = config('sultanate.sizes');
+            $levels = config('sultanate.levels');
 
-            Building::insert($built->map(function ($t, $key) use ($ids, $placeables, $sizes) {
+            Building::insert($built->map(function ($t, $key) use ($ids, $placeables, $sizes, $levels) {
                 $p = $placeables->firstWhere('building', $t['building']);
-                // Radius is server-owned: it is derived from the catalog and the
-                // tier, never read off the request.
+                // Radius is server-owned: it is derived from the catalog, the
+                // tier and the level, never read off the request.
                 $scale = ($p['sizes'] ?? false)
                     ? $sizes[$t['size'] ?? 'medium']['radius']
                     : 1;
+                if ($p['levels'] ?? false) {
+                    $scale *= $levels[$t['level'] ?? 1]['radius'];
+                }
 
                 return [
                     'tile_id' => $ids[$key]->id,

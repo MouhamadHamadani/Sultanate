@@ -6,16 +6,25 @@
  * DOM diffing and a continuous rAF loop cannot share a page.
  */
 import { Grid } from './grid.js';
-import { tick, diagnose, advanceDecay, residentsOf, taxOf } from './tick.js';
-import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt } from './progression.js';
+import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade } from './tick.js';
+import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker } from './progression.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
-import { createSaver } from './save.js';
+import { createSaver, resumeSave } from './save.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
 
+// After a reload this page can be older than the closing save of the one it
+// replaced (see save.js). Settled before anything is drawn or ticks, so there is
+// no play to lose by loading again.
+if (await resumeSave({ url: boot.saveUrl, version: boot.town.save_version ?? 0 })) {
+    location.reload();
+    await new Promise(() => {}); // the stale page goes no further
+}
+
 const MS_PER_TICK = K.ms_per_day; // at speed 1; the ▶▶ buttons multiply this
+const TOP_LEVEL = Math.max(1, ...Object.keys(boot.levels).map(Number));
 
 /*
  * Demolish rides the same `tool` slot as the placeables rather than a parallel
@@ -37,6 +46,7 @@ const grid = new Grid({
     tiles: boot.tiles,
     placeables,
     sizes,
+    levels: boot.levels,
     defaultSize,
 });
 
@@ -237,10 +247,12 @@ function declareFall() {
     saver.flush();
 }
 
-/** The design's decline card: names the quarter that is failing, or hides. */
+/** The design's decline card: the homeless, else the quarter that is failing, or hides. */
 function paintAlert() {
     const box = hud('alert');
-    const worst = diagnose(grid, K);
+    const worst = homelessAlert(grid, K, {
+        population: stats.population, peak, canFall: boot.modeRules.can_fall, fall: boot.fall,
+    }) ?? diagnose(grid, K);
 
     if (!worst) {
         box.classList.add('hidden');
@@ -252,7 +264,7 @@ function paintAlert() {
         <div class="px-4 py-3">
             <div class="mb-1.5 flex items-center gap-2">
                 <span class="size-1.5 animate-decline bg-rust"></span>
-                <span class="font-mono text-[9px] tracking-[.15em] text-rust uppercase">${worst.quarter} quarter</span>
+                <span class="font-mono text-[9px] tracking-[.15em] text-rust uppercase">${worst.title ?? `${worst.quarter} quarter`}</span>
             </div>
             <p class="text-xs leading-relaxed text-[#d3b9a8]">${worst.message}</p>
         </div>`;
@@ -318,15 +330,17 @@ function paintInspector() {
         if (ruined) return 'Nothing — collapsed';
         if (!cell.watered || !cell.roaded) return 'Not served';
         // The same mask tick() collects against, not a second reading of it.
-        if (!grid.coverage('tax')[grid.idx(x, y)]) return 'Outside souk reach';
+        const trade = grid.tradeCoverage()[grid.idx(x, y)];
+        if (!trade) return 'Outside souk reach';
 
-        return `${taxOf(grid, cell, K)}/day`;
+        return `${taxOf(grid, cell, K, trade)}/day`;
     };
 
     const rows = [
         ['Cell', span > 1 ? `${x}, ${y} — ${span}×${span}` : `${x}, ${y}`],
         ['Type', ruined ? 'ruin' : cell.type],
         ['Size', built?.sizes ? (sizes[cell.size]?.label ?? cell.size) : '—'],
+        ...(built?.levels && !ruined ? [['Level', `${grid.levelOf(cell)} of ${TOP_LEVEL}`]] : []),
         ['Water', home ? (cell.watered ? 'Connected' : 'Not connected') : '—'],
         // A house needs a road as much as it needs water, so the inspector has
         // to name it — otherwise a fed house earning nothing is a mystery.
@@ -354,12 +368,48 @@ function paintInspector() {
                 <div class="text-[13px] ${FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
             </div>`).join('')}
         </div>
+        ${!fallen && built?.levels ? `<button data-hud="upgrade" class="h-20 w-full overflow-hidden border-t border-hairline px-4 text-xs text-parchment enabled:hover:text-gold disabled:cursor-default disabled:text-dim"></button>` : ''}
         ${fallen ? '' : `<button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
             Demolish — no refund
         </button>`}`;
 
+    // The second click of a double-click lands on the repainted button, and
+    // would buy another level with no refund.
+    hud('upgrade')?.addEventListener('click', (e) => { if (e.detail < 2) upgrade(x, y); });
     hud('demolish')?.addEventListener('click', () => demolish(x, y));
     scene.showCoverage(x, y, reach ?? 0, span);
+    paintUpgrade();
+}
+
+/** Everything upgradeBlocker needs that changes as the days pass. */
+const purse = () => ({ treasury: stats.treasury, peak, ranks, ruinedAt: K.ruined_at });
+
+/**
+ * The Upgrade button's text and disabled state. The rest of the inspector is a
+ * snapshot, but this one spends money, so it is repainted every day and after
+ * every edit.
+ *
+ * Its height is fixed, and it goes invisible rather than leaving the flow:
+ * Demolish sits right below, and must never slide under a waiting pointer.
+ */
+function paintUpgrade() {
+    const btn = hud('upgrade');
+    if (!btn || !selected) return;
+
+    const [x, y] = selected;
+    const cell = grid.at(x, y);
+    const home = cell.type === 'residential';
+    // Rubble cannot be upgraded, and a house can collapse while it is inspected.
+    btn.classList.toggle('invisible', home && cell.decay >= K.ruined_at);
+
+    const reason = upgradeBlocker(grid, x, y, purse());
+    const gain = previewUpgrade(grid, x, y, K); // null at the top level
+    btn.disabled = reason !== null;
+    btn.innerHTML = [
+        gain ? `<span class="block">Upgrade to level ${grid.levelOf(cell) + 1} — ${grid.upgradeCost(cell)}</span>
+            <span class="block text-[11px] text-muted">+${home ? `${gain.residents} residents` : `${gain.reach} cells reach`}, +${gain.tax} tax/day</span>` : '',
+        reason ? `<span class="block text-[11px] ${gain ? 'text-rust' : ''}">${reason}</span>` : '',
+    ].join('');
 }
 
 /**
@@ -609,6 +659,7 @@ function refreshAfterEdit() {
     // A tier can unlock as the town grows, and the price shown must follow the
     // selected tool.
     paintSizes();
+    paintUpgrade();
 }
 
 function place(x, y) {
@@ -632,6 +683,24 @@ function place(x, y) {
     stats.treasury -= cost;
     refreshAfterEdit();
     status(`${p.label} placed at ${x}, ${y}`);
+}
+
+/** Raise the inspected building one level. Checked again here, at the moment of spending. */
+function upgrade(x, y) {
+    if (fallen) return;
+
+    const reason = upgradeBlocker(grid, x, y, purse());
+    if (reason) {
+        status(reason);
+        return;
+    }
+
+    const cell = grid.at(x, y);
+    stats.treasury -= grid.upgradeCost(cell);
+    grid.upgrade(x, y);
+    refreshAfterEdit();
+    paintInspector(); // new figures, and the coverage ring at the new reach
+    status(`${grid.placeableAt(cell).label} upgraded to level ${grid.levelOf(cell)}`);
 }
 
 /**
@@ -793,6 +862,7 @@ function frame(now) {
             paintAlert();
             paintSizes();
             paintLocks();
+            paintUpgrade();
             announceRankUp();
 
             // Only redraw the town when a house actually falls — a full mesh
@@ -831,11 +901,12 @@ if (fallen) {
     // Already lost before this visit: nothing runs and nothing is ever saved.
     saver.stop();
     showFallen();
-} else if (emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall)) {
+} else if (emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall, grid.homes().length)) {
     // Running would lose this town within seconds of opening it. Building works
     // while paused, so hold the clock until the player starts it.
     setSpeed(0);
-    status(`This town is empty. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
+    const trouble = stats.population ? 'No house stands' : 'This town is empty';
+    status(`${trouble}. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
 } else {
     setSpeed(1);
 }

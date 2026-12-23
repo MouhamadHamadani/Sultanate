@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Support\SaveCeilings;
+use App\Support\SaveSpend;
 use Tests\TestCase;
 
 class SaveCeilingsTest extends TestCase
@@ -118,6 +119,20 @@ class SaveCeilingsTest extends TestCase
         $this->assertContains('population', $r['clamped']);
     }
 
+    /** Capacity counts each building that can have stood: a level rise replaces, a rebuild adds. */
+    public function test_the_window_is_bounded_per_cell(): void
+    {
+        $house = fn (int $level, string $size = 'small') => ['x' => 1, 'y' => 1, 'type' => 'residential',
+            'building' => null, 'size' => $size, 'level' => $level];
+        $held = fn (array $from, array $to) => SaveCeilings::clamp(
+            $this->state(0, 999, 100), $this->state(0, 0, 0), [$from], [$to], 60, 0, SaveSpend::added([$from], [$to]),
+        )['population'];
+
+        $this->assertSame(24, $held($house(1), $house(3)), 'raised in place: once, at the new level');
+        $this->assertSame(30, $held($house(2), $house(1)), 'demolished and bought again: both');
+        $this->assertSame(72, $held($house(1), $house(1, 'medium')), 'replaced by another size: both');
+    }
+
     public function test_population_declines_are_never_clamped(): void
     {
         $tiles = $this->houses(1);
@@ -150,5 +165,32 @@ class SaveCeilingsTest extends TestCase
         // medium = 5 households, null = default (small = 1).
         $this->assertSame(60, SaveCeilings::maxDailyTax($tiles));
         $this->assertSame(72, SaveCeilings::capacity($tiles));
+    }
+
+    public function test_levels_raise_a_homes_tax_and_capacity(): void
+    {
+        $tiles = [
+            ['type' => 'residential', 'size' => 'small', 'level' => 3],
+            ['type' => 'residential', 'size' => 'medium', 'level' => 2],
+            ['type' => 'residential', 'size' => 'small'],
+        ];
+
+        // 20 + 75 + 10, and 24 + 90 + 12.
+        $this->assertSame(105, SaveCeilings::maxDailyTax($tiles));
+        $this->assertSame(126, SaveCeilings::capacity($tiles));
+        $this->assertSame(SaveCeilings::growthPerTick($this->houses(3)), SaveCeilings::growthPerTick($tiles));
+    }
+
+    public function test_the_best_souk_in_the_layout_multiplies_every_home_once(): void
+    {
+        $home = ['type' => 'residential', 'size' => 'small', 'level' => 3, 'building' => null];
+        $souk = fn (int $level) => ['type' => 'service', 'size' => 'small', 'level' => $level, 'building' => 'souk_wool'];
+
+        $this->assertSame(22, SaveCeilings::maxDailyTax([$home, $souk(2)]));
+        $this->assertSame(24, SaveCeilings::maxDailyTax([$home, $souk(2), $souk(3), $souk(1)]), 'no stacking');
+
+        // Only a souk trades: a level on anything else is worth nothing.
+        $well = ['type' => 'service', 'size' => 'medium', 'level' => 3, 'building' => 'well'];
+        $this->assertSame(20, SaveCeilings::maxDailyTax([$home, $well]));
     }
 }

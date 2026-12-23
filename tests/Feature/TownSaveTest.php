@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\Building;
 use App\Models\Town;
 use App\Models\User;
+use App\Support\TownState;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
@@ -54,6 +56,71 @@ class TownSaveTest extends TestCase
         ], $stats, ['tiles' => $tiles]);
     }
 
+    public function test_a_save_without_state_leaves_the_stored_state_alone(): void
+    {
+        $town = $this->town();
+        DB::table('towns')->where('id', $town->id)->update(['state' => '{"kept":1}', 'state_version' => 0]);
+
+        // A tab loaded before state shipped, then ones sending something that
+        // is not an object at all.
+        foreach ([[], ['state' => null], ['state' => 'banana'], ['state' => 5], ['state' => true], ['state' => '']] as $extra) {
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([], $extra))
+                ->assertOk();
+
+            $row = DB::table('towns')->where('id', $town->id)->first();
+            $this->assertSame('{"kept":1}', $row->state);
+            $this->assertEquals(0, $row->state_version);
+        }
+    }
+
+    public function test_garbage_state_never_rejects_a_save_and_stores_nothing(): void
+    {
+        $town = $this->town();
+
+        $deep = 'x';
+        for ($i = 0; $i < 100; $i++) {
+            $deep = ['k' => $deep];
+        }
+
+        $garbage = [
+            'object' => ['junk' => 1],
+            'list' => [1, 2, 3],
+            'empty' => [],
+            'deep' => $deep,
+            'huge' => ['junk' => str_repeat('x', 200000), 'more' => array_fill(0, 5000, 'y')],
+        ];
+
+        foreach ($garbage as $name => $state) {
+            DB::table('towns')->where('id', $town->id)->update(['state' => '{"stale":1}', 'state_version' => 0]);
+
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([], ['state' => $state]))
+                ->assertOk();
+
+            $row = DB::table('towns')->where('id', $town->id)->first();
+            // An object, not `[]`, and with nothing the schema does not name.
+            $this->assertSame('{}', $row->state, $name);
+            $this->assertEquals(TownState::VERSION, $row->state_version, $name);
+        }
+    }
+
+    /** After a code rollback the stored state has keys this code cannot know: leave it be. */
+    public function test_a_state_from_a_newer_version_is_not_overwritten(): void
+    {
+        $town = $this->town();
+        $town->forceFill(['state' => ['newer' => 1], 'state_version' => TownState::VERSION + 1])->save();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['state' => ['junk' => 2]]))
+            ->assertOk();
+
+        $town->refresh();
+        $this->assertSame(['newer' => 1], $town->state);
+        $this->assertSame(TownState::VERSION + 1, $town->state_version);
+        $this->assertSame(1, $town->save_version, 'the rest of the save still lands');
+    }
+
     public function test_a_new_town_starts_with_a_full_blank_grid(): void
     {
         $town = $this->town();
@@ -74,13 +141,13 @@ class TownSaveTest extends TestCase
                 ['x' => 10, 'y' => 9, 'type' => 'service', 'connected_to_water' => true, 'building' => 'well'],
                 ['x' => 10, 'y' => 10, 'type' => 'water', 'connected_to_water' => true, 'building' => null],
                 ['x' => 11, 'y' => 10, 'type' => 'residential', 'connected_to_water' => true, 'building' => null],
-            ]))
+            ], ['treasury' => 3685])) // 4120 less 350 + 25 + 60
             ->assertOk()
             ->assertJsonStructure(['saved_at']);
 
         $town->refresh();
 
-        $this->assertSame(4120, $town->treasury);
+        $this->assertSame(3685, $town->treasury);
         $this->assertSame(1344, $town->population);
         $this->assertSame(58, $town->order_level);
         $this->assertSame(41, $town->tick_count);
@@ -100,14 +167,14 @@ class TownSaveTest extends TestCase
         $tower = ['x' => 5, 'y' => 5, 'type' => 'service', 'connected_to_water' => false, 'building' => 'watchtower'];
 
         $this->actingAs($town->user)
-            ->postJson(route('towns.save', $town), $this->payload([$tower]))
+            ->postJson(route('towns.save', $town), $this->payload([$tower], ['treasury' => 3640])) // less 480
             ->assertOk();
 
         $this->assertSame(1, Building::count());
 
         // Second save omits it — that is how a demolition reaches the server.
         $this->actingAs($town->user)
-            ->postJson(route('towns.save', $town), $this->payload([]))
+            ->postJson(route('towns.save', $town), $this->payload([], ['treasury' => 3640]))
             ->assertOk();
 
         $this->assertSame(0, Building::count());
@@ -122,7 +189,7 @@ class TownSaveTest extends TestCase
             ->postJson(route('towns.save', $town), $this->payload([
                 ['x' => 3, 'y' => 3, 'type' => 'residential', 'connected_to_water' => false, 'building' => null, 'decay' => 100],
                 ['x' => 4, 'y' => 3, 'type' => 'residential', 'connected_to_water' => true, 'building' => null, 'decay' => 12],
-            ]))
+            ], ['treasury' => 4000])) // less two houses
             ->assertOk();
 
         $this->assertSame(100, $town->tiles()->where(['x' => 3, 'y' => 3])->value('decay'));
@@ -132,24 +199,27 @@ class TownSaveTest extends TestCase
     public function test_it_persists_road_connection_and_building_size(): void
     {
         $town = $this->town();
+        // A large house (660), a small one (60) and a large mosque (9350), which
+        // take a City and do not stand on one another.
+        $town->update(['treasury' => 20000, 'peak_population' => 600]);
 
         $this->actingAs($town->user)
             ->postJson(route('towns.save', $town), $this->payload([
                 ['x' => 2, 'y' => 2, 'type' => 'residential', 'connected_to_water' => true,
                     'connected_to_road' => true, 'building' => null, 'size' => 'large'],
-                ['x' => 3, 'y' => 2, 'type' => 'residential', 'connected_to_water' => true,
+                ['x' => 5, 'y' => 2, 'type' => 'residential', 'connected_to_water' => true,
                     'connected_to_road' => false, 'building' => null, 'size' => 'small'],
-                ['x' => 4, 'y' => 2, 'type' => 'service', 'connected_to_water' => false,
+                ['x' => 8, 'y' => 2, 'type' => 'service', 'connected_to_water' => false,
                     'connected_to_road' => true, 'building' => 'mosque', 'size' => 'large'],
-            ]))
+            ], ['treasury' => 9930]))
             ->assertOk();
 
         $tile = fn ($x) => $town->tiles()->where(['x' => $x, 'y' => 2])->first();
 
         $this->assertTrue($tile(2)->connected_to_road);
         $this->assertSame('large', $tile(2)->size);
-        $this->assertFalse($tile(3)->connected_to_road);
-        $this->assertSame('small', $tile(3)->size);
+        $this->assertFalse($tile(5)->connected_to_road);
+        $this->assertSame('small', $tile(5)->size);
 
         // Coverage is server-owned at the tier too: a large mosque's reach comes
         // from the catalog times the size table, never from the request.
@@ -165,12 +235,12 @@ class TownSaveTest extends TestCase
             ->postJson(route('towns.save', $town), $this->payload([
                 ['x' => 6, 'y' => 6, 'type' => 'residential', 'connected_to_water' => true,
                     'connected_to_road' => true, 'building' => null, 'size' => 'large'],
-            ]))->assertOk();
+            ], ['treasury' => 3460]))->assertOk(); // less 660
 
         // Demolishing must not leave a large plot behind for whatever is built
         // there next — the same trap decay had.
         $this->actingAs($town->user)
-            ->postJson(route('towns.save', $town), $this->payload([]))->assertOk();
+            ->postJson(route('towns.save', $town), $this->payload([], ['treasury' => 3460]))->assertOk();
 
         $tile = $town->tiles()->where(['x' => 6, 'y' => 6])->first();
         $this->assertSame('medium', $tile->size);
@@ -199,7 +269,7 @@ class TownSaveTest extends TestCase
         $this->actingAs($town->user)
             ->postJson(route('towns.save', $town), $this->payload([
                 ['x' => 3, 'y' => 3, 'type' => 'residential', 'connected_to_water' => true, 'building' => null],
-            ]))
+            ], ['treasury' => 4060])) // less 60
             ->assertOk();
 
         $this->assertSame(0, $town->tiles()->where(['x' => 3, 'y' => 3])->value('decay'));
@@ -211,13 +281,13 @@ class TownSaveTest extends TestCase
         $ruin = ['x' => 5, 'y' => 5, 'type' => 'residential', 'connected_to_water' => false, 'building' => null, 'decay' => 100];
 
         $this->actingAs($town->user)
-            ->postJson(route('towns.save', $town), $this->payload([$ruin]))->assertOk();
+            ->postJson(route('towns.save', $town), $this->payload([$ruin], ['treasury' => 4060]))->assertOk();
         $this->assertSame(100, $town->tiles()->where(['x' => 5, 'y' => 5])->value('decay'));
 
         // Demolishing the plot must not leave the rot behind for whatever is
         // built there next.
         $this->actingAs($town->user)
-            ->postJson(route('towns.save', $town), $this->payload([]))->assertOk();
+            ->postJson(route('towns.save', $town), $this->payload([], ['treasury' => 4060]))->assertOk();
 
         $this->assertSame(0, $town->tiles()->where(['x' => 5, 'y' => 5])->value('decay'));
     }
@@ -256,15 +326,15 @@ class TownSaveTest extends TestCase
         $town = $this->townSavedAgo(100);
 
         // 100 s at 8x is 400 ticks of headroom; 141 - 41 = 100 ticks claimed.
-        // One small house earns at most 10 a day, with the 25% slack on top:
-        // 4120 + floor(100 * 10 * 1.25) = 5370.
+        // One small house earns at most 10 a day, with the 25% slack on top, and
+        // it cost 60: 4120 + floor(100 * 10 * 1.25) - 60 = 5310.
         $this->actingAs($town->user)
             ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
                 'treasury' => 2000000000, 'population' => 0, 'tick_count' => 141,
             ]))
             ->assertOk();
 
-        $this->assertSame(5370, $town->fresh()->treasury);
+        $this->assertSame(5310, $town->fresh()->treasury);
         $this->assertSame(141, $town->fresh()->tick_count);
     }
 
@@ -392,7 +462,7 @@ class TownSaveTest extends TestCase
 
         $this->actingAs($town->user)
             ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
-                'population' => 3, 'tick_count' => 41, 'treasury' => 4120, 'peak_population' => 50,
+                'population' => 3, 'tick_count' => 41, 'treasury' => 4060, 'peak_population' => 50,
             ]))
             ->assertOk();
 
@@ -407,7 +477,7 @@ class TownSaveTest extends TestCase
 
         $this->actingAs($town->user)
             ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
-                'population' => 100, 'tick_count' => 41, 'treasury' => 4120, 'peak_population' => 400,
+                'population' => 100, 'tick_count' => 41, 'treasury' => 4060, 'peak_population' => 400,
             ]))
             ->assertOk();
 
@@ -513,7 +583,7 @@ class TownSaveTest extends TestCase
         $this->actingAs($town->user)
             ->postJson(route('towns.save', $town), $this->payload([
                 ['x' => 5, 'y' => 5, 'type' => 'service', 'connected_to_water' => false, 'building' => 'watchtower'],
-            ], ['save_version' => 0]))
+            ], ['treasury' => 3640, 'save_version' => 0])) // less 480
             ->assertOk();
 
         // Tab B has been open since before that, still believes version 0, and
@@ -797,5 +867,441 @@ class TownSaveTest extends TestCase
             $this->assertStringContainsString("data-size=\"{$id}\"", $html);
         }
         $this->assertStringContainsString('data-part="price"', $html);
+    }
+
+    private function leveledHouse(int $x, int $level): array
+    {
+        return ['x' => $x, 'y' => 2, 'type' => 'residential', 'connected_to_water' => true,
+            'connected_to_road' => true, 'building' => null, 'size' => 'small', 'level' => $level];
+    }
+
+    private function leveledSouk(int $level): array
+    {
+        return ['x' => 2, 'y' => 3, 'type' => 'service', 'connected_to_water' => false,
+            'building' => 'souk_meat', 'size' => 'small', 'level' => $level];
+    }
+
+    private function levelAt(Town $town, int $x, int $y): int
+    {
+        return (int) $town->tiles()->where(['x' => $x, 'y' => $y])->value('level');
+    }
+
+    public function test_a_level_persists_and_comes_back_in_the_boot_json(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload(
+                [$this->leveledHouse(2, 3), $this->leveledSouk(2)],
+                ['treasury' => 3570], // less 165 and 385
+            ))
+            ->assertOk();
+
+        $this->assertSame(3, $this->levelAt($town, 2, 2));
+        $this->assertSame(2, $this->levelAt($town, 2, 3));
+        // 4 x 1.0 x 1.25: the souk's reach is server-owned at its level too.
+        $this->assertSame(5, Building::first()->coverage_radius);
+
+        $html = $this->actingAs($town->user)->get(route('play', $town))->assertOk()->getContent();
+        preg_match('/id="sultanate-boot"[^>]*>(.*?)<\/script>/s', $html, $m);
+        $tiles = collect(json_decode($m[1], true)['tiles'])->keyBy(fn ($t) => $t['x'].':'.$t['y']);
+
+        $this->assertSame(3, $tiles['2:2']['level']);
+        $this->assertSame(2, $tiles['2:3']['level']);
+    }
+
+    public function test_it_rejects_a_level_outside_the_table(): void
+    {
+        $town = $this->town();
+
+        foreach ([0, 4, 'x'] as $level) {
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([
+                    array_merge($this->house(), ['level' => $level]),
+                ]))
+                ->assertUnprocessable();
+        }
+    }
+
+    public function test_a_save_without_level_stores_1_even_over_an_upgrade(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->leveledHouse(2, 3)], ['treasury' => 3955]))
+            ->assertOk();
+
+        // A tab loaded before levels shipped: it keeps saving, and every row is
+        // reset and rewritten, so what it cannot name goes back to level 1.
+        $old = $this->leveledHouse(2, 1);
+        unset($old['level']);
+        Log::spy();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$old], ['treasury' => 3955]))
+            ->assertOk();
+
+        $this->assertSame(1, $this->levelAt($town, 2, 2));
+        // The level it could not name is not charged for again.
+        $this->assertSame(3955, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_demolishing_resets_the_level(): void
+    {
+        $town = $this->town();
+
+        foreach ([[$this->leveledHouse(2, 3)], []] as $tiles) {
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload($tiles, ['treasury' => 3955]))
+                ->assertOk();
+        }
+
+        $this->assertSame(1, $this->levelAt($town, 2, 2));
+    }
+
+    /**
+     * Ten level 3 houses under a level 3 souk: 24 residents each, and
+     * round(10 x 2 x 1.2) = 24 a day each. Thirty days of that is 7,200, and the
+     * ceiling (x 1.25) is 9,000. Read as level 1 homes it would be 3,750 and a
+     * capacity of 120. Building it cost 10 x 165 + 605 = 2,255.
+     */
+    public function test_an_honest_level_3_town_is_not_clamped(): void
+    {
+        Log::spy();
+        // peak 300: level 3 needs the Town rank.
+        $town = $this->townSavedAgo(60, ['treasury' => 1000, 'population' => 100, 'peak_population' => 300]);
+        $tiles = array_merge(array_map(fn ($x) => $this->leveledHouse($x, 3), range(2, 11)), [$this->leveledSouk(3)]);
+
+        // The posted layout is the only one that knows about the levels.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($tiles, [
+                'treasury' => 5945, 'population' => 240, 'tick_count' => 71,
+            ]))
+            ->assertOk();
+
+        $town->refresh();
+        $this->assertSame(5945, $town->treasury);
+        $this->assertSame(240, $town->population);
+        Log::shouldNotHaveReceived('warning');
+
+        // And now the stored one is: everything is demolished in the same
+        // window, and the tax earned before that still counts, to the coin.
+        $town->update(['last_saved_at' => now()->subSeconds(60)]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], [
+                'treasury' => 5945 + 9000, 'population' => 240, 'tick_count' => 101,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(14945, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    private function smallHouse(int $x, int $level = 1): array
+    {
+        return $this->leveledHouse($x, $level);
+    }
+
+    private function road(int $x): array
+    {
+        return ['x' => $x, 'y' => 6, 'type' => 'road', 'connected_to_water' => false, 'building' => null,
+            'size' => 'medium', 'level' => 1];
+    }
+
+    private function well(int $x): array
+    {
+        return ['x' => $x, 'y' => 8, 'type' => 'service', 'connected_to_water' => true, 'building' => 'well',
+            'size' => 'medium', 'level' => 1];
+    }
+
+    /** Post a layout with the clock paused, so the treasury only moves by what was spent. */
+    private function paused(Town $town, int $treasury, array $tiles): void
+    {
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($tiles, [
+                'treasury' => $treasury, 'population' => 0, 'tick_count' => 41,
+            ]))
+            ->assertOk();
+
+        $this->assertSame($treasury, $town->fresh()->treasury);
+    }
+
+    public function test_honest_building_is_neither_clamped_nor_flagged(): void
+    {
+        Log::spy();
+        $town = $this->townSavedAgo(15, ['treasury' => 3000, 'peak_population' => 100]);
+
+        // Several purchases at once: 350 + 10 + 60.
+        $this->paused($town, 2580, [$this->well(1), $this->road(1), $this->smallHouse(1)]);
+        // Buy and demolish inside one window: a road bought, the house gone.
+        $this->paused($town, 2560, [$this->well(1), $this->road(1), $this->road(2)]);
+        // Buy, then upgrade: 60, then 45 more.
+        $this->paused($town, 2500, [$this->well(1), $this->road(1), $this->road(2), $this->smallHouse(1)]);
+        $this->paused($town, 2455, [$this->well(1), $this->road(1), $this->road(2), $this->smallHouse(1, 2)]);
+
+        // Upkeep alone can take the treasury below zero.
+        $town->update(['treasury' => -40]);
+        $this->paused($town, -40, [$this->well(1)]);
+
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    private function tileAt(Town $town, int $x, int $y)
+    {
+        return $town->tiles()->where(['x' => $x, 'y' => $y])->first();
+    }
+
+    /** A level 2 house (needs Village) and a mosque (needs City), posted by a hamlet. */
+    private function postAboveRank(Town $town): void
+    {
+        $mosque = ['x' => 8, 'y' => 8, 'type' => 'service', 'connected_to_water' => false, 'building' => 'mosque',
+            'size' => 'small', 'level' => 1];
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->smallHouse(2, 2), $mosque, $this->road(3)], [
+                'treasury' => 100, 'population' => 0, 'tick_count' => 41,
+            ]))
+            ->assertOk();
+    }
+
+    public function test_shadow_mode_logs_an_illegal_build_and_stores_it(): void
+    {
+        $this->assertFalse(config('sultanate.save_validation.enforce'));
+        $town = $this->townSavedAgo(15);
+        $this->paused($town, 4060, [$this->smallHouse(2)]);
+        Log::spy();
+
+        $this->postAboveRank($town);
+
+        $this->assertSame(2, $this->levelAt($town, 2, 2));
+        $this->assertSame('service', $this->tileAt($town, 8, 8)->type);
+        $this->assertSame(1, Building::count());
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => $message === 'save invalid'
+                && $context['town'] === $town->id
+                && $context['tiles'] === [['kind' => 'level', 'x' => 2, 'y' => 2], ['kind' => 'rank', 'x' => 8, 'y' => 8]])
+            ->once();
+    }
+
+    public function test_enforce_mode_reverts_or_drops_an_illegal_build(): void
+    {
+        config(['sultanate.save_validation.enforce' => true]);
+        $town = $this->townSavedAgo(15);
+        $this->paused($town, 4060, [['decay' => 30] + $this->smallHouse(2)]);
+        Log::spy();
+
+        $this->postAboveRank($town);
+
+        // The house goes back to what was stored, the mosque never lands, and
+        // the legal road beside them is kept.
+        $house = $this->tileAt($town, 2, 2);
+        $this->assertSame([1, 30, 'residential'], [(int) $house->level, $house->decay, $house->type]);
+        $this->assertSame('empty', $this->tileAt($town, 8, 8)->type);
+        $this->assertSame('road', $this->tileAt($town, 3, 6)->type);
+        $this->assertSame(0, Building::count());
+
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message) => $message === 'save invalid')->once();
+    }
+
+    public function test_a_dropped_house_raises_no_population_ceiling(): void
+    {
+        config(['sultanate.save_validation.enforce' => true]);
+        $town = $this->townSavedAgo(100);
+        $large = ['size' => 'large'] + $this->smallHouse(2);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$large], [
+                'population' => 132, 'tick_count' => 141, 'peak_population' => 132,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(0, $town->fresh()->population);
+        $this->assertSame(0, $town->fresh()->peak_population);
+    }
+
+    public function test_the_peak_reached_in_this_window_unlocks_the_build(): void
+    {
+        Log::spy();
+        $town = $this->townSavedAgo(100, ['population' => 96, 'peak_population' => 96]);
+        $homes = array_map(fn ($x) => $this->smallHouse($x), range(2, 11));
+        $souk = $this->leveledSouk(1);
+
+        // 100 was reached and lost between saves; the meat souk needs it.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([...$homes, $souk], [
+                'population' => 99, 'tick_count' => 141, 'peak_population' => 100,
+            ]))
+            ->assertOk();
+
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    private function built(string $what, int $x, int $y, string $size = 'small'): array
+    {
+        $p = config("sultanate.placeables.$what");
+
+        return ['x' => $x, 'y' => $y, 'type' => $p['tile'], 'building' => $p['building'], 'size' => $size,
+            'connected_to_water' => true, 'connected_to_road' => true, 'level' => 1];
+    }
+
+    /** A town already holding `$tiles`, saved `$secondsAgo` ago with `$treasury`. */
+    private function townHolding(array $tiles, int $treasury = 4120, int $secondsAgo = 15): Town
+    {
+        $town = $this->townSavedAgo($secondsAgo, ['peak_population' => 300]);
+
+        // Claiming no money at all is always under the ceiling.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($tiles, ['treasury' => -100000, 'population' => 0]))
+            ->assertOk();
+
+        $town->refresh()->update(['treasury' => $treasury, 'last_saved_at' => now()->subSeconds($secondsAgo)]);
+
+        return $town;
+    }
+
+    /** Post with the clock paused and expect the treasury to be cut back to `$to`. */
+    private function assertPausedClamp(Town $town, int $claimed, array $tiles, int $to): void
+    {
+        Log::spy();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($tiles, [
+                'treasury' => $claimed, 'population' => 0, 'tick_count' => 41,
+            ]))
+            ->assertOk();
+
+        $this->assertSame($to, $town->fresh()->treasury);
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => $message === 'save clamped'
+                && $context['town'] === $town->id
+                && $context['fields'] === ['treasury'])
+            ->once();
+    }
+
+    public function test_a_paused_build_lands_exactly_on_the_ceiling(): void
+    {
+        $town = $this->townHolding([]);
+        Log::spy();
+
+        $this->paused($town, 4060, [$this->smallHouse(2)]);
+        Log::shouldNotHaveReceived('warning');
+
+        // One coin more than the price allows.
+        $this->assertPausedClamp($this->townHolding([]), 4061, [$this->smallHouse(2)], 4060);
+    }
+
+    public function test_a_level_jump_is_charged_every_step(): void
+    {
+        $town = $this->townHolding([$this->smallHouse(2)]);
+        Log::spy();
+
+        // 45 into level 2, 60 into level 3.
+        $this->paused($town, 4015, [$this->smallHouse(2, 3)]);
+        Log::shouldNotHaveReceived('warning');
+
+        $this->assertPausedClamp($this->townHolding([$this->smallHouse(2)]), 4016, [$this->smallHouse(2, 3)], 4015);
+    }
+
+    public function test_a_free_level_jump_is_clamped(): void
+    {
+        $this->assertPausedClamp($this->townHolding([$this->smallHouse(2)]), 4120, [$this->smallHouse(2, 3)], 4015);
+    }
+
+    public function test_an_unpaid_building_is_clamped(): void
+    {
+        $this->assertPausedClamp($this->townHolding([]), 4120, [$this->well(1)], 3770);
+        // Spending something is not the same as spending the price.
+        $this->assertPausedClamp($this->townHolding([]), 4110, [$this->smallHouse(2)], 4060);
+    }
+
+    /**
+     * Build the replacements first, then clear the old homes, all between two
+     * saves: both sets pay tax for a while, which neither end layout shows on
+     * its own. 10,613 is what Grid and tick() give for this town after 7 days
+     * (19 old homes, 4 medium ones built beside them, 1,200 spent).
+     */
+    public function test_homes_replaced_new_first_in_one_window_are_not_clamped(): void
+    {
+        [$kept, $old, $new] = $this->replacement();
+
+        $town = $this->townHolding([...$kept, ...$old], 10000);
+        Log::spy();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([...$kept, ...$new], [
+                'treasury' => 10613, 'population' => 0, 'tick_count' => 48,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(10613, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    /**
+     * 19 small homes (228 people), 4 medium built beside them, 14 days, the 19
+     * demolished, 3 more days: all inside one 15 s window at 8x. The town holds
+     * 228 + 240 = 468 in between, which neither end layout shows. The posted
+     * figures are what Grid and tick() give for this sequence.
+     */
+    public function test_a_peak_reached_while_homes_are_replaced_is_kept(): void
+    {
+        [$kept, $old, $new] = $this->replacement();
+
+        $town = $this->townHolding([...$kept, ...$old], 10000);
+        $town->update(['population' => 228, 'peak_population' => 228]);
+        Log::spy();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([...$kept, ...$new], [
+                'treasury' => 12747, 'population' => 240, 'tick_count' => 58, 'peak_population' => 468,
+            ]))
+            ->assertOk();
+
+        $town->refresh();
+        $this->assertSame(12747, $town->treasury);
+        $this->assertSame(240, $town->population);
+        $this->assertSame(468, $town->peak_population);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    /** An upgraded cell holds one building: it is bounded at the new level, not at both. */
+    public function test_an_upgrade_in_place_is_counted_once(): void
+    {
+        $town = $this->townSavedAgo(15);
+        $this->paused($town, 4060, [$this->smallHouse(2)]);
+        $town->refresh()->update(['last_saved_at' => now()->subSeconds(15)]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->smallHouse(2, 2)], [
+                'treasury' => 999999, 'population' => 30, 'tick_count' => 71, 'peak_population' => 30,
+            ]))
+            ->assertOk();
+
+        $town->refresh();
+        // 4060 + floor(30 ticks * 15 tax * 1.25) - 45 for level 2.
+        $this->assertSame([4577, 18, 18], [$town->treasury, $town->population, $town->peak_population]);
+    }
+
+    /** The town the two replacement tests share: [what stays, the old homes, the new ones]. */
+    private function replacement(): array
+    {
+        $kept = [$this->built('well', 9, 5)];
+        foreach (range(0, 18) as $x) {
+            array_push($kept, $this->built('road', $x, 3), $this->built('road', $x, 8));
+            if ($x !== 9) {
+                $kept[] = $this->built('channel', $x, 5);
+            }
+        }
+        foreach ([[3, 2], [9, 2], [15, 2], [2, 9], [6, 9]] as [$x, $y]) {
+            $kept[] = $this->built('souk_dates', $x, $y);
+        }
+
+        $old = array_map(fn ($x) => $this->built('housing', $x, 4), range(0, 18));
+        $new = array_map(fn ($x) => $this->built('housing', $x, 6, 'medium'), [1, 3, 5, 7]);
+
+        return [$kept, $old, $new];
     }
 }

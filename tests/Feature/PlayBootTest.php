@@ -109,10 +109,34 @@ class PlayBootTest extends TestCase
         $this->assertStringContainsString('Found a new town', $m[0]);
     }
 
+    public function test_boot_carries_an_empty_state_as_an_object(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+        // Junk that reached the column by some other road stays on the server.
+        $town->forceFill(['state' => ['junk' => 1]])->save();
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()->getContent();
+
+        // Checked on the raw text: decoded, `{}` and `[]` look the same, and in
+        // the browser an array would drop every key set on it when re-posted.
+        $this->assertStringContainsString('"state":{}', $html);
+    }
+
     public function test_boot_tick_constants_carry_the_day_length(): void
     {
         $boot = $this->boot();
 
         $this->assertSame(2000, $boot['tick']['ms_per_day']);
+    }
+
+    public function test_boot_carries_the_building_levels(): void
+    {
+        $boot = $this->boot();
+
+        $this->assertSame([1, 2, 3], array_keys($boot['levels']));
+        $this->assertSame(0.75, $boot['levels'][2]['cost']);
+        $this->assertSame('town', $boot['levels'][3]['rank']);
+        $this->assertTrue($boot['placeables']['housing']['levels']);
     }
 }

@@ -6,7 +6,8 @@
  * rules are asserted against the real shipped numbers without needing PHP.
  */
 import assert from 'node:assert/strict';
-import { emptyAtBoot, fallDaysLeft, fallStep, isUnlocked, lockReason, rankIndex, rankProgress, unlocksAt } from '../../resources/js/game/progression.js';
+import { emptyAtBoot, fallDaysLeft, fallStep, isUnlocked, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker } from '../../resources/js/game/progression.js';
+import { Grid } from '../../resources/js/game/grid.js';
 
 const ranks = [
     { id: 'hamlet', label: 'Hamlet', min_pop: 0 },
@@ -185,10 +186,72 @@ const fall = { grace_days: 5, min_peak: 12 };
     }
 }
 
+/* ── emptyAtBoot: people but no house at all is about to be empty ─────── */
+{
+    assert.equal(emptyAtBoot(30, 30, true, false, fall, 0), true);
+    assert.equal(emptyAtBoot(30, 30, true, false, fall, 1), false, 'one house, standing or not, holds it');
+    assert.equal(emptyAtBoot(30, 30, false, false, fall, 0), false, 'relaxed');
+    assert.equal(emptyAtBoot(30, 30, true, true, fall, 0), false, 'already fallen');
+    assert.equal(emptyAtBoot(11, 11, true, false, fall, 0), false, 'below min_peak');
+}
+
 /* ── fallDaysLeft ─────────────────────────────────────────────────────── */
 {
     assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((z) => fallDaysLeft(z, fall)), [5, 4, 3, 2, 1, 0, 0]);
     assert.equal(fallDaysLeft(1, { grace_days: 3, min_peak: 12 }), 2, 'the grace period is read from config');
+}
+
+/* ── upgradeBlocker: why the next level is not on offer ───────────────── */
+{
+    const g = new Grid({
+        w: 12, h: 12,
+        placeables: {
+            road: { tile: 'road', building: null, cost: 10, upkeep: 0 },
+            housing: { tile: 'residential', building: null, cost: 60, upkeep: 2, sizes: true, levels: true },
+            channel: { tile: 'water', building: null, cost: 25, upkeep: 1 },
+            well: { tile: 'service', building: 'well', radius: 9, role: 'water', cost: 350, upkeep: 10 },
+            souk: { tile: 'service', building: 'souk', radius: 4, role: 'tax', cost: 220, upkeep: 5, sizes: true, levels: true },
+        },
+        sizes: { small: { households: 1, cost: 1, upkeep: 1, radius: 1, footprint: 1 } },
+        levels: {
+            1: { cost: 0, households: 1, tax: 1, upkeep: 1, radius: 1, trade: 1, rank: 'hamlet' },
+            2: { cost: 0.75, households: 1.5, tax: 1.5, upkeep: 1.5, radius: 1.25, trade: 1.1, rank: 'village' },
+            3: { cost: 1, households: 2, tax: 2, upkeep: 2, radius: 1.5, trade: 1.2, rank: 'town' },
+        },
+    });
+    const why = (x, y, over = {}) => upgradeBlocker(g, x, y, { treasury: 10000, peak: 1000, ranks, ruinedAt: 240, ...over });
+
+    g.place(1, 1, 'housing');
+    g.place(9, 9, 'souk');
+    g.place(0, 0, 'well');
+
+    assert.equal(why(0, 0), 'Cannot be upgraded');
+    assert.equal(why(5, 5), 'Cannot be upgraded', 'empty ground');
+    assert.equal(why(-1, 0), 'Cannot be upgraded', 'off the grid');
+
+    // Order matters: rank is named before the water and road it is also missing.
+    assert.equal(why(1, 1, { peak: 99, treasury: 0 }), 'Unlocks at Village (100 population)');
+    assert.equal(why(1, 1, { peak: 100, treasury: 0 }), 'Needs water and a road');
+    assert.equal(why(9, 9, { treasury: 0 }), 'No house in reach');
+
+    g.place(1, 0, 'channel');
+    g.place(2, 1, 'road');
+    g.place(9, 8, 'housing');
+
+    for (const [x, y, cost] of [[1, 1, 45], [9, 9, 165]]) {
+        assert.equal(why(x, y, { treasury: cost - 1, peak: 100 }), 'Not enough coins');
+        assert.equal(why(x, y, { treasury: cost, peak: 100 }), null);
+    }
+
+    g.upgrade(1, 1);
+    assert.equal(why(1, 1, { peak: 299 }), 'Unlocks at Town (300 population)');
+    assert.equal(why(1, 1, { peak: 300 }), null);
+
+    g.upgrade(1, 1);
+    assert.equal(why(1, 1, { peak: 0, treasury: 0 }), 'Max level', 'named before anything else about money or rank');
+
+    g.at(9, 8).decay = 240;
+    assert.equal(why(9, 9), 'No house in reach', 'rubble is not a house');
 }
 
 console.log('progression self-check passed');

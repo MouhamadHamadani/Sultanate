@@ -76,6 +76,28 @@ export function lockReason(placeable, peak, ranks) {
 }
 
 /**
+ * Why the building on (x, y) cannot be upgraded right now, or null when it can.
+ * Checked in a fixed order, so the reason named is the first thing to fix.
+ * `peak` is max(peak, population), as for every rank gate.
+ */
+export function upgradeBlocker(grid, x, y, { treasury, peak, ranks, ruinedAt }) {
+    const a = grid.anchorOf(x, y);
+    if (!a || !grid.placeableAt(a.cell)?.levels) return 'Cannot be upgraded';
+
+    const cost = grid.upgradeCost(a.cell);
+    if (cost === null) return 'Max level';
+
+    const locked = lockReason(grid.levels[grid.levelOf(a.cell) + 1], peak, ranks);
+    if (locked) return locked;
+
+    if (!grid.isWorking(a.x, a.y, ruinedAt)) {
+        return a.cell.type === 'residential' ? 'Needs water and a road' : 'No house in reach';
+    }
+
+    return treasury < cost ? 'Not enough coins' : null;
+}
+
+/**
  * Labels of the placeables that this rung unlocks, in catalog order, for the
  * "you reached Town — new: …" toast. Only placeables that name this rung
  * count; unranked ones belong to the first rung implicitly and are not news.
@@ -103,21 +125,23 @@ export function fallStep(zeroDays, population, peak, fall) {
 }
 
 /**
- * Whether a town being opened is already empty and able to fall, so that simply
- * starting the clock would begin its countdown. The caller opens it paused with
- * a warning instead: at speed 1 the grace period is over in seconds, before a
- * returning player has looked round. Same conditions as fallStep, asked before
- * the first day.
+ * Whether a town being opened is already empty, or has people but no house at
+ * all and is about to be, and is able to fall, so that simply starting the clock
+ * would lose it. The caller opens it paused with a warning instead: at speed 1
+ * the grace period is over in seconds, before a returning player has looked
+ * round. For an empty town these are fallStep's conditions, asked before the
+ * first day.
  *
  * @param {number} population live population
  * @param {number} peak       max(stored peak, population)
  * @param {boolean} canFall   the mode's `can_fall` flag
  * @param {boolean} fallen    already recorded as fallen
  * @param {{min_peak: number}} fall
+ * @param {number} [houses]   residential plots standing, ruins included
  * @returns {boolean}
  */
-export function emptyAtBoot(population, peak, canFall, fallen, fall) {
-    return Boolean(canFall) && !fallen && !(population > 0) && num(peak) >= fall.min_peak;
+export function emptyAtBoot(population, peak, canFall, fallen, fall, houses = Infinity) {
+    return Boolean(canFall) && !fallen && (!(population > 0) || houses === 0) && num(peak) >= fall.min_peak;
 }
 
 /**

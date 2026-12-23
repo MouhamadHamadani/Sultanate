@@ -374,6 +374,7 @@ export class Scene {
                     mask: cell.type === 'water'
                         ? this.grid.autotileMask(x, y, (n) => n.type === 'water')
                         : 0,
+                    level: this.grid.levelOf(cell),
                 });
 
                 const { scale = 1, lift = 1 } = this.grid.sizeOf(cell);
