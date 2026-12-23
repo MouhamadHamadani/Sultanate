@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
 import { tick, diagnose, advanceDecay, residentsOf, taxOf } from '../../resources/js/game/tick.js';
+import { emptyAtBoot, fallStep } from '../../resources/js/game/progression.js';
 
 // Trimmed mirror of config/sultanate.php.
 const souk = (category) => ({
@@ -49,6 +50,7 @@ const K = {
     repair_per_wet_tick: 20,
     ruined_at: 240,
     growth_bonus_per_category: 0.15,
+    homeless_leave_share: 0.25,
 };
 
 const build = () => new Grid({ w: 12, h: 12, tiles: [], placeables: P, sizes: SIZES });
@@ -1161,6 +1163,102 @@ const served = (g, x, y, size = 'medium') => {
         days++;
     }
     assert.ok(days > 5, `emptying takes time, saw ${days} days`);
+}
+
+/* ── people with no roof leave, so demolishing cannot dodge the fall ──── */
+{
+    const g = build();   // every house demolished: nothing left standing
+    const fall = { grace_days: 5, min_peak: 12 };
+    let s = { treasury: 0, population: 1000, order_level: 100, tick_count: 0 };
+
+    assert.equal(tick(g, s, K).population, 750, 'a quarter of the homeless leave each day');
+
+    let days = 0;
+    while (s.population > 0 && days < 30) {
+        const next = tick(g, s, K).population;
+        assert.ok(next < s.population, `day ${days + 1}: ${s.population} -> ${next} must fall`);
+        s = { ...s, population: next };
+        days++;
+    }
+    assert.equal(s.population, 0, `an empty map empties within 30 days, still ${s.population}`);
+
+    let zeroDays = 0;
+    for (let d = 1; d <= fall.grace_days; d++) {
+        s = { ...s, population: tick(g, s, K).population };
+        assert.equal(s.population, 0, 'and never goes negative');
+        const step = fallStep(zeroDays, s.population, 1000, fall);
+        zeroDays = step.zeroDays;
+        assert.equal(step.fallen, d === fall.grace_days, `empty day ${d}`);
+    }
+}
+
+/* ── the overflow drains to what the remaining roofs hold ─────────────── */
+{
+    const g = build();
+    g.place(5, 5, 'housing');   // one sound house, room 12, dry so not growing
+    let s = { treasury: 0, population: 100, order_level: 100, tick_count: 0 };
+
+    assert.equal(tick(g, s, K).population, 78, '100 - ceil(88 x 0.25)');
+
+    for (let d = 0; d < 30 && s.population > 12; d++) {
+        const next = tick(g, s, K).population;
+        assert.ok(next < s.population && next >= 12, `${s.population} -> ${next}`);
+        s = { ...s, population: next };
+    }
+    assert.equal(s.population, 12, 'it settles at the room there is, not below');
+}
+
+/* ── dry houses and ruins are still roofs: decay is exactly as before ─── */
+{
+    const g = build();
+    g.place(1, 1, 'housing');
+    g.place(5, 5, 'housing');
+    g.place(9, 9, 'housing');
+    g.at(9, 9).decay = K.ruined_at;   // room 36, ruin included
+    const after = (grid, population) =>
+        tick(grid, { treasury: 0, population, order_level: 100, tick_count: 0 }, K).population;
+
+    assert.equal(after(g, 36), 33, 'one per house per day, at exactly the room there is');
+    assert.equal(after(g, 30), 27, 'more than the standing houses hold, but the ruin counts');
+    assert.equal(after(g, 2), 0, 'floored at zero');
+
+    const big = build();
+    big.place(1, 1, 'housing', 'large');
+    assert.equal(after(big, 132), 131, 'room is measured in households, not houses');
+}
+
+/* ── a healthy town never notices the rule ────────────────────────────── */
+{
+    const g = build();
+    g.place(0, 0, 'well');
+    g.place(1, 0, 'channel');
+    served(g, 1, 1, 'small');
+    let population = 0;
+    for (let d = 1; d <= 20; d++) {
+        population = tick(g, { treasury: 0, population, order_level: 100, tick_count: 0 }, K).population;
+        assert.equal(population, Math.min(d, 12), `day ${d}: one a day, up to the roof count`);
+    }
+}
+
+/* ── relaxed mode empties too, but still cannot fall ──────────────────── */
+{
+    const g = build();
+    g.place(5, 5, 'housing');
+    g.clear(5, 5);
+    let population = 200;
+    for (let d = 0; d < 30; d++) {
+        advanceDecay(g, K, { ruin: false });
+        population = tick(g, { treasury: 0, population, order_level: 100, tick_count: 0 }, K).population;
+    }
+    assert.equal(population, 0);
+    assert.equal(emptyAtBoot(0, 200, false, false, { grace_days: 5, min_peak: 12 }), false);
+}
+
+/* ── a payload without the share is the old rule, never NaN ───────────── */
+{
+    const { homeless_leave_share, ...old } = K;
+    const out = tick(build(), { treasury: 0, population: 1000, order_level: 100, tick_count: 0 }, old);
+    assert.equal(out.population, 1000);
 }
 
 /* ── decay survives a save round-trip ─────────────────────────────────── */

@@ -165,6 +165,17 @@ export function tick(grid, stats, K) {
     // evaporating in the tick the last well fails.
     let population = stats.population + K.growth_per_tick * growth - K.decline_per_tick * shrinking;
     if (population > stats.population) population = Math.min(population, capacity);
+
+    // People with no roof at all leave. `shrinking` counts houses, so with the
+    // houses demolished nothing shrank: the population froze and a dying town
+    // never fell. Dry homes and ruins still count as roofs — they already bleed
+    // above, so ordinary decay is untouched. A share of the overflow rather than
+    // a flat rate, because demolition must not be slower than neglect.
+    const room = all.reduce((n, h) => n + Math.round(K.residents_per_home * h.households), 0);
+    if (stats.population > room) {
+        const leaving = Math.ceil((stats.population - room) * (K.homeless_leave_share ?? 0));
+        population = Math.min(population, stats.population - leaving);
+    }
     population = Math.max(0, population);
 
     const upkeep = grid.upkeep(K.ruined_at);

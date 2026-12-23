@@ -507,6 +507,14 @@ return [
         'decline_per_tick' => 1,
 
         /*
+         * Share of the homeless (people beyond what every standing house, dry
+         * and ruined ones included, could hold) who leave each day, rounded up.
+         * Without it, demolishing every house froze the population and the town
+         * could never fall. 0.25 empties 1,000 people in 22 days.
+         */
+        'homeless_leave_share' => 0.25,
+
+        /*
          * Souk categories. A served home grows faster for each of the three
          * trade goods that reaches it — 1x at none, 1.45x at all three.
          *
