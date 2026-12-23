@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { tick, diagnose, advanceDecay, residentsOf, taxOf, previewUpgrade } from '../../resources/js/game/tick.js';
+import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade } from '../../resources/js/game/tick.js';
 import { emptyAtBoot, fallStep } from '../../resources/js/game/progression.js';
 
 // Trimmed mirror of config/sultanate.php.
@@ -1252,6 +1252,27 @@ const served = (g, x, y, size = 'medium') => {
     }
     assert.equal(population, 0);
     assert.equal(emptyAtBoot(0, 200, false, false, { grace_days: 5, min_peak: 12 }), false);
+}
+
+/* ── the alert card names the people with no home ─────────────────────── */
+{
+    const g = build();
+    const town = { population: 100, peak: 100, canFall: true, fall: { grace_days: 5, min_peak: 12 } };
+    const says = (over = {}) => homelessAlert(g, K, { ...town, ...over })?.message ?? null;
+
+    assert.equal(diagnose(g, K), null, 'no house: the quarter diagnosis has nothing to say');
+    assert.match(says(), /^100 people have no home and are leaving\./);
+    assert.match(says(), /falls after 5 days without people/);
+    assert.doesNotMatch(says({ canFall: false }), /falls/, 'relaxed: leaving, never falling');
+    assert.doesNotMatch(says({ population: 11, peak: 11 }), /falls/, 'below min_peak nothing falls');
+    assert.equal(says({ population: 0 }), null);
+
+    g.place(5, 5, 'housing');   // dry, and still room for 12
+    assert.equal(says(), '88 people have no home and are leaving.');
+    g.at(5, 5).decay = K.ruined_at;
+    assert.equal(says(), '88 people have no home and are leaving.', 'a ruin is still room');
+    assert.equal(says({ population: 13 }), '1 person has no home and is leaving.');
+    assert.equal(says({ population: 12 }), null, 'everyone has a roof');
 }
 
 /* ── a payload without the share is the old rule, never NaN ───────────── */

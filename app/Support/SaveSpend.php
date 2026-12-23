@@ -54,12 +54,37 @@ class SaveSpend
         foreach (self::added($stored, $posted) as $t) {
             // An upgrade is the difference. Anything else is a new purchase:
             // demolishing is never refunded.
-            $total += self::cost($t) - ($t['change'] === 'level' && $t['level'] > ($t['from']['level'] ?? 1)
-                ? self::cost($t['from'])
-                : 0);
+            $total += self::cost($t) - (self::raised($t) ? self::cost($t['from']) : 0);
         }
 
         return $total;
+    }
+
+    /**
+     * Every tile that can have stood since the stored save, given what was
+     * `$added` to it: a level raised in place replaces its stored tile, anything
+     * else bought stands beside what was there, demolished since or not.
+     */
+    public static function stood(array $stored, array $added): array
+    {
+        $raised = [];
+        foreach ($added as $t) {
+            if (self::raised($t)) {
+                $raised[$t['x'].':'.$t['y']] = true;
+            }
+        }
+
+        if ($raised) {
+            $stored = array_filter($stored, fn ($t) => ! isset($raised[$t['x'].':'.$t['y']]));
+        }
+
+        return array_merge($stored, $added);
+    }
+
+    /** Whether an added tile is the standing building, gone up a level. */
+    private static function raised(array $tile): bool
+    {
+        return $tile['change'] === 'level' && $tile['level'] > ($tile['from']['level'] ?? 1);
     }
 
     /**

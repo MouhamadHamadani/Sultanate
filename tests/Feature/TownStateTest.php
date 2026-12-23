@@ -130,6 +130,20 @@ class TownStateTest extends TestCase
         );
     }
 
+    public function test_a_post_never_changes_a_stored_server_value(): void
+    {
+        $schema = [
+            'note' => ['type' => 'string', 'owner' => 'client'],
+            'spent' => ['type' => 'int', 'owner' => 'server', 'max' => 10],
+            'ledger' => ['type' => 'list', 'owner' => 'server', 'max_items' => 1],
+            'memo' => ['type' => 'string', 'owner' => 'server', 'max_length' => 2],
+        ];
+        // Over its max, over max_items, over max_length and over the byte cap.
+        $stored = ['spent' => 70, 'ledger' => [1, 2], 'memo' => str_repeat('x', 20000)];
+
+        $this->assertSame($stored, TownState::merge($stored, ['note' => 'hi', 'spent' => 0], $schema));
+    }
+
     public function test_a_new_town_has_an_empty_versioned_state(): void
     {
         $town = Town::startFor(User::factory()->create(), 'Fresh');

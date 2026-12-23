@@ -71,10 +71,11 @@ class SaveCeilings
      * count. Tick and population figures that went down are always accepted.
      * The treasury ceiling also takes off `$spend`, the price of what was built
      * since the stored save, so it applies even to a treasury that fell: paying
-     * less than the price is caught. Population and growth use whichever of the
-     * stored and posted layouts is more generous, since the player may have
-     * built or demolished between the two saves; tax also counts `$added`
-     * (SaveSpend::added) on top of the stored tiles.
+     * less than the price is caught. Tax, growth and capacity are bounded over
+     * every building that can have stood between the two saves
+     * (SaveSpend::stood, given `$added` = SaveSpend::added): homes built before
+     * the old ones are demolished pay tax and hold people alongside them, which
+     * neither end layout shows.
      *
      * @return array{treasury:int, population:int, tick_count:int, clamped:list<string>}
      */
@@ -97,15 +98,11 @@ class SaveCeilings
 
         $dTicks = max(0, $ticks - $storedTicks);
 
-        // A union, not only the larger layout: homes built before the old ones
-        // are demolished pay tax alongside them, which neither end shows, and
-        // with `$spend` taken off there is no other room for it. An upgraded
-        // cell counts at both levels, which only loosens a window in which the
-        // upgrade was also charged for.
-        $maxTax = max(
-            self::maxDailyTax($postedTiles),
-            self::maxDailyTax(array_merge($storedTiles, $added)),
-        );
+        $stood = SaveSpend::stood($storedTiles, $added);
+        // The posted layout still counts for a caller that passes no `$added`.
+        $best = fn (callable $of) => max($of($postedTiles), $of($stood));
+
+        $maxTax = $best(self::maxDailyTax(...));
         $treasuryCeiling = (int) $stored['treasury']
             + (int) floor($dTicks * $maxTax * $limits['treasury_slack'])
             - $spend;
@@ -117,11 +114,9 @@ class SaveCeilings
         }
 
         $storedPop = (int) $stored['population'];
-        $growthLayout = self::growthPerTick($postedTiles) > self::growthPerTick($storedTiles) ? $postedTiles : $storedTiles;
-        $capacityLayout = self::capacity($postedTiles) > self::capacity($storedTiles) ? $postedTiles : $storedTiles;
         $popCeiling = min(
-            $storedPop + $dTicks * self::growthPerTick($growthLayout),
-            max($storedPop, self::capacity($capacityLayout)),
+            $storedPop + $dTicks * $best(self::growthPerTick(...)),
+            max($storedPop, $best(self::capacity(...))),
         );
 
         $population = (int) $posted['population'];

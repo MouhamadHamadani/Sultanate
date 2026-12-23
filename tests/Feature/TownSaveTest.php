@@ -105,6 +105,22 @@ class TownSaveTest extends TestCase
         }
     }
 
+    /** After a code rollback the stored state has keys this code cannot know: leave it be. */
+    public function test_a_state_from_a_newer_version_is_not_overwritten(): void
+    {
+        $town = $this->town();
+        $town->forceFill(['state' => ['newer' => 1], 'state_version' => TownState::VERSION + 1])->save();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['state' => ['junk' => 2]]))
+            ->assertOk();
+
+        $town->refresh();
+        $this->assertSame(['newer' => 1], $town->state);
+        $this->assertSame(TownState::VERSION + 1, $town->state_version);
+        $this->assertSame(1, $town->save_version, 'the rest of the save still lands');
+    }
+
     public function test_a_new_town_starts_with_a_full_blank_grid(): void
     {
         $town = $this->town();
@@ -919,12 +935,16 @@ class TownSaveTest extends TestCase
         // reset and rewritten, so what it cannot name goes back to level 1.
         $old = $this->leveledHouse(2, 1);
         unset($old['level']);
+        Log::spy();
 
         $this->actingAs($town->user)
             ->postJson(route('towns.save', $town), $this->payload([$old], ['treasury' => 3955]))
             ->assertOk();
 
         $this->assertSame(1, $this->levelAt($town, 2, 2));
+        // The level it could not name is not charged for again.
+        $this->assertSame(3955, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
     }
 
     public function test_demolishing_resets_the_level(): void
@@ -1205,6 +1225,69 @@ class TownSaveTest extends TestCase
      */
     public function test_homes_replaced_new_first_in_one_window_are_not_clamped(): void
     {
+        [$kept, $old, $new] = $this->replacement();
+
+        $town = $this->townHolding([...$kept, ...$old], 10000);
+        Log::spy();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([...$kept, ...$new], [
+                'treasury' => 10613, 'population' => 0, 'tick_count' => 48,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(10613, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    /**
+     * 19 small homes (228 people), 4 medium built beside them, 14 days, the 19
+     * demolished, 3 more days: all inside one 15 s window at 8x. The town holds
+     * 228 + 240 = 468 in between, which neither end layout shows. The posted
+     * figures are what Grid and tick() give for this sequence.
+     */
+    public function test_a_peak_reached_while_homes_are_replaced_is_kept(): void
+    {
+        [$kept, $old, $new] = $this->replacement();
+
+        $town = $this->townHolding([...$kept, ...$old], 10000);
+        $town->update(['population' => 228, 'peak_population' => 228]);
+        Log::spy();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([...$kept, ...$new], [
+                'treasury' => 12747, 'population' => 240, 'tick_count' => 58, 'peak_population' => 468,
+            ]))
+            ->assertOk();
+
+        $town->refresh();
+        $this->assertSame(12747, $town->treasury);
+        $this->assertSame(240, $town->population);
+        $this->assertSame(468, $town->peak_population);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    /** An upgraded cell holds one building: it is bounded at the new level, not at both. */
+    public function test_an_upgrade_in_place_is_counted_once(): void
+    {
+        $town = $this->townSavedAgo(15);
+        $this->paused($town, 4060, [$this->smallHouse(2)]);
+        $town->refresh()->update(['last_saved_at' => now()->subSeconds(15)]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->smallHouse(2, 2)], [
+                'treasury' => 999999, 'population' => 30, 'tick_count' => 71, 'peak_population' => 30,
+            ]))
+            ->assertOk();
+
+        $town->refresh();
+        // 4060 + floor(30 ticks * 15 tax * 1.25) - 45 for level 2.
+        $this->assertSame([4577, 18, 18], [$town->treasury, $town->population, $town->peak_population]);
+    }
+
+    /** The town the two replacement tests share: [what stays, the old homes, the new ones]. */
+    private function replacement(): array
+    {
         $kept = [$this->built('well', 9, 5)];
         foreach (range(0, 18) as $x) {
             array_push($kept, $this->built('road', $x, 3), $this->built('road', $x, 8));
@@ -1219,16 +1302,6 @@ class TownSaveTest extends TestCase
         $old = array_map(fn ($x) => $this->built('housing', $x, 4), range(0, 18));
         $new = array_map(fn ($x) => $this->built('housing', $x, 6, 'medium'), [1, 3, 5, 7]);
 
-        $town = $this->townHolding([...$kept, ...$old], 10000);
-        Log::spy();
-
-        $this->actingAs($town->user)
-            ->postJson(route('towns.save', $town), $this->payload([...$kept, ...$new], [
-                'treasury' => 10613, 'population' => 0, 'tick_count' => 48,
-            ]))
-            ->assertOk();
-
-        $this->assertSame(10613, $town->fresh()->treasury);
-        Log::shouldNotHaveReceived('warning');
+        return [$kept, $old, $new];
     }
 }

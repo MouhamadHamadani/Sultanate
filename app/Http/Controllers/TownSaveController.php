@@ -150,11 +150,12 @@ class TownSaveController extends Controller
             $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed) {
                 $old = $storedTiles->values()->all();
                 $new = $layout->values()->all();
+                $added = SaveSpend::added($old, $new);
 
                 $safe = SaveCeilings::clamp(
                     ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
                     $stored, $old, $new, $elapsed,
-                    SaveSpend::spend($old, $new), SaveSpend::added($old, $new),
+                    SaveSpend::spend($old, $new), $added,
                 );
 
                 // The posted peak gets the population ceiling too: run it
@@ -171,7 +172,7 @@ class TownSaveController extends Controller
                 if (isset($data['peak_population']) && $data['peak_population'] > $current->peak_population) {
                     $peak = SaveCeilings::clamp(
                         ['treasury' => $safe['treasury'], 'population' => $data['peak_population'], 'tick_count' => $safe['tick_count']],
-                        $stored, $old, $new, $elapsed,
+                        $stored, $old, $new, $elapsed, 0, $added,
                     )['population'];
 
                     if ($peak !== (int) $data['peak_population']) {
@@ -232,7 +233,9 @@ class TownSaveController extends Controller
 
             // Merged against the locked row, so server-owned keys are current.
             // The object cast keeps an empty state stored as `{}`, not `[]`.
-            $stateUpdate = is_array($state) ? [
+            // A state from a newer version (the code was rolled back) has keys
+            // this code would drop, so it is not rewritten at all.
+            $stateUpdate = is_array($state) && $current->state_version <= TownState::VERSION ? [
                 'state' => (object) TownState::merge(TownState::upgrade($current->state, $current->state_version), $state),
                 'state_version' => TownState::VERSION,
             ] : [];

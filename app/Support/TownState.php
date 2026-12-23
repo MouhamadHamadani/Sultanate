@@ -61,8 +61,11 @@ class TownState
      * Keep only what the schema allows. Never throws and never refuses: this
      * sits on the autosave path, where a rejection would end the session. The
      * result always survives json_encode.
+     *
+     * `$kept` is put in front of the result exactly as given. It counts towards
+     * the byte cap but is never what gets dropped to meet it.
      */
-    public static function sanitize(array $raw, ?array $schema = null): array
+    public static function sanitize(array $raw, ?array $schema = null, array $kept = []): array
     {
         $schema ??= self::schema();
         $clean = [];
@@ -90,28 +93,24 @@ class TownState
         }
 
         $cap = config('sultanate.save_limits.state_max_bytes');
-        while ($clean !== [] && strlen(json_encode($clean)) > $cap) {
+        while ($clean !== [] && strlen(json_encode($kept + $clean)) > $cap) {
             array_pop($clean);
         }
 
-        return $clean;
+        return $kept + $clean;
     }
 
     /**
      * What to store after a save: client-owned keys from the post, server-owned
-     * keys from storage. Whatever the client says about a server key is ignored.
+     * keys from storage, untouched. Whatever the client says about a server key
+     * is ignored.
      */
     public static function merge(array $stored, array $posted, ?array $schema = null): array
     {
         $schema ??= self::schema();
         $server = array_filter($schema, fn (array $rule) => $rule['owner'] === 'server');
 
-        // Server keys first, so the byte cap (which drops from the end) takes
-        // client data before it takes theirs.
-        return self::sanitize(
-            array_intersect_key($stored, $server) + array_intersect_key($posted, array_diff_key($schema, $server)),
-            $schema,
-        );
+        return self::sanitize($posted, array_diff_key($schema, $server), array_intersect_key($stored, $server));
     }
 
     /** The scalar entries of a list or map, keys preserved, all of them encodable. */

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Support\SaveCeilings;
+use App\Support\SaveSpend;
 use Tests\TestCase;
 
 class SaveCeilingsTest extends TestCase
@@ -116,6 +117,20 @@ class SaveCeilingsTest extends TestCase
 
         $this->assertSame(12, $r['population']);
         $this->assertContains('population', $r['clamped']);
+    }
+
+    /** Capacity counts each building that can have stood: a level rise replaces, a rebuild adds. */
+    public function test_the_window_is_bounded_per_cell(): void
+    {
+        $house = fn (int $level, string $size = 'small') => ['x' => 1, 'y' => 1, 'type' => 'residential',
+            'building' => null, 'size' => $size, 'level' => $level];
+        $held = fn (array $from, array $to) => SaveCeilings::clamp(
+            $this->state(0, 999, 100), $this->state(0, 0, 0), [$from], [$to], 60, 0, SaveSpend::added([$from], [$to]),
+        )['population'];
+
+        $this->assertSame(24, $held($house(1), $house(3)), 'raised in place: once, at the new level');
+        $this->assertSame(30, $held($house(2), $house(1)), 'demolished and bought again: both');
+        $this->assertSame(72, $held($house(1), $house(1, 'medium')), 'replaced by another size: both');
     }
 
     public function test_population_declines_are_never_clamped(): void

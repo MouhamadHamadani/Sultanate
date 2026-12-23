@@ -125,21 +125,23 @@ export function fallStep(zeroDays, population, peak, fall) {
 }
 
 /**
- * Whether a town being opened is already empty and able to fall, so that simply
- * starting the clock would begin its countdown. The caller opens it paused with
- * a warning instead: at speed 1 the grace period is over in seconds, before a
- * returning player has looked round. Same conditions as fallStep, asked before
- * the first day.
+ * Whether a town being opened is already empty, or has people but no house at
+ * all and is about to be, and is able to fall, so that simply starting the clock
+ * would lose it. The caller opens it paused with a warning instead: at speed 1
+ * the grace period is over in seconds, before a returning player has looked
+ * round. For an empty town these are fallStep's conditions, asked before the
+ * first day.
  *
  * @param {number} population live population
  * @param {number} peak       max(stored peak, population)
  * @param {boolean} canFall   the mode's `can_fall` flag
  * @param {boolean} fallen    already recorded as fallen
  * @param {{min_peak: number}} fall
+ * @param {number} [houses]   residential plots standing, ruins included
  * @returns {boolean}
  */
-export function emptyAtBoot(population, peak, canFall, fallen, fall) {
-    return Boolean(canFall) && !fallen && !(population > 0) && num(peak) >= fall.min_peak;
+export function emptyAtBoot(population, peak, canFall, fallen, fall, houses = Infinity) {
+    return Boolean(canFall) && !fallen && (!(population > 0) || houses === 0) && num(peak) >= fall.min_peak;
 }
 
 /**

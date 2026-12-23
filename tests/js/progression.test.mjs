@@ -186,6 +186,15 @@ const fall = { grace_days: 5, min_peak: 12 };
     }
 }
 
+/* ── emptyAtBoot: people but no house at all is about to be empty ─────── */
+{
+    assert.equal(emptyAtBoot(30, 30, true, false, fall, 0), true);
+    assert.equal(emptyAtBoot(30, 30, true, false, fall, 1), false, 'one house, standing or not, holds it');
+    assert.equal(emptyAtBoot(30, 30, false, false, fall, 0), false, 'relaxed');
+    assert.equal(emptyAtBoot(30, 30, true, true, fall, 0), false, 'already fallen');
+    assert.equal(emptyAtBoot(11, 11, true, false, fall, 0), false, 'below min_peak');
+}
+
 /* ── fallDaysLeft ─────────────────────────────────────────────────────── */
 {
     assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((z) => fallDaysLeft(z, fall)), [5, 4, 3, 2, 1, 0, 0]);

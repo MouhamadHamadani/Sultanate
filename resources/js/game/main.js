@@ -6,7 +6,7 @@
  * DOM diffing and a continuous rAF loop cannot share a page.
  */
 import { Grid } from './grid.js';
-import { tick, diagnose, advanceDecay, residentsOf, taxOf, previewUpgrade } from './tick.js';
+import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade } from './tick.js';
 import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker } from './progression.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
@@ -239,10 +239,12 @@ function declareFall() {
     saver.flush();
 }
 
-/** The design's decline card: names the quarter that is failing, or hides. */
+/** The design's decline card: the homeless, else the quarter that is failing, or hides. */
 function paintAlert() {
     const box = hud('alert');
-    const worst = diagnose(grid, K);
+    const worst = homelessAlert(grid, K, {
+        population: stats.population, peak, canFall: boot.modeRules.can_fall, fall: boot.fall,
+    }) ?? diagnose(grid, K);
 
     if (!worst) {
         box.classList.add('hidden');
@@ -254,7 +256,7 @@ function paintAlert() {
         <div class="px-4 py-3">
             <div class="mb-1.5 flex items-center gap-2">
                 <span class="size-1.5 animate-decline bg-rust"></span>
-                <span class="font-mono text-[9px] tracking-[.15em] text-rust uppercase">${worst.quarter} quarter</span>
+                <span class="font-mono text-[9px] tracking-[.15em] text-rust uppercase">${worst.title ?? `${worst.quarter} quarter`}</span>
             </div>
             <p class="text-xs leading-relaxed text-[#d3b9a8]">${worst.message}</p>
         </div>`;
@@ -330,7 +332,7 @@ function paintInspector() {
         ['Cell', span > 1 ? `${x}, ${y} — ${span}×${span}` : `${x}, ${y}`],
         ['Type', ruined ? 'ruin' : cell.type],
         ['Size', built?.sizes ? (sizes[cell.size]?.label ?? cell.size) : '—'],
-        ...(built?.levels ? [['Level', `${grid.levelOf(cell)} of ${TOP_LEVEL}`]] : []),
+        ...(built?.levels && !ruined ? [['Level', `${grid.levelOf(cell)} of ${TOP_LEVEL}`]] : []),
         ['Water', home ? (cell.watered ? 'Connected' : 'Not connected') : '—'],
         // A house needs a road as much as it needs water, so the inspector has
         // to name it — otherwise a fed house earning nothing is a mystery.
@@ -891,11 +893,12 @@ if (fallen) {
     // Already lost before this visit: nothing runs and nothing is ever saved.
     saver.stop();
     showFallen();
-} else if (emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall)) {
+} else if (emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall, grid.homes().length)) {
     // Running would lose this town within seconds of opening it. Building works
     // while paused, so hold the clock until the player starts it.
     setSpeed(0);
-    status(`This town is empty. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
+    const trouble = stats.population ? 'No house stands' : 'This town is empty';
+    status(`${trouble}. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
 } else {
     setSpeed(1);
 }
