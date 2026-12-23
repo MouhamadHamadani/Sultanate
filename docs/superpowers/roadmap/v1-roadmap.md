@@ -89,6 +89,10 @@ is merged by Mouhamad.
    up late in that climb, so a later batch needs something to spend it on.
 3. **World.** Seeded terrain (river, hills, mountains, blocked tiles), bigger
    default town, buy-more-land expansion, the grid growing without breaking saves.
+   Settled with Mouhamad on 2026-12-23: a 50×50 map per town, the middle 30×30
+   owned at founding, 16 blocks of 10×10 to buy (2,000 coins, then 2,000 more
+   each), and the river waters channels that touch it. No size choice at founding.
+   *Prompt: `BATCH-3-PROMPT.md`.*
 4. **Economy depth.** Producer buildings and supply connections for the souks,
    city hall (tax lever, census), residents' demands panel, more services (clinic
    or hospital, police, school, library).
@@ -121,7 +125,6 @@ is merged by Mouhamad.
 
 - Fourth souk good (fish)? Producers for each good: names and footprints.
 - City hall: any job beyond tax and census? Remove if not needed.
-- Real city size at founding, and the price curve for expansion.
 - Bilingual (Arabic/English) text: when? Cheapest before more batches add strings.
 - Is a second, specialised city in v2, and does it share the supply system?
 
