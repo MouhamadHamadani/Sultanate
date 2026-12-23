@@ -553,12 +553,12 @@ return [
         ['id' => 'people_1000', 'chain' => 'people', 'title' => 'Reach 1,000 people', 'kind' => 'peak', 'target' => 1000, 'reward' => ['coins' => 1200]],
         ['id' => 'homes_10', 'chain' => 'building', 'title' => 'Have 10 houses standing', 'kind' => 'homes', 'target' => 10, 'reward' => ['coins' => 100]],
         ['id' => 'homes_25', 'chain' => 'building', 'title' => 'Have 25 houses standing', 'kind' => 'homes', 'target' => 25, 'reward' => ['coins' => 200]],
-        ['id' => 'souks_3', 'chain' => 'building', 'title' => 'Open a meat, a wool and a date souk', 'kind' => 'souk_goods', 'target' => 3, 'reward' => ['coins' => 300]],
+        ['id' => 'souks_3', 'chain' => 'building', 'title' => 'Open a meat, a wool and a date souk (Village)', 'kind' => 'souk_goods', 'target' => 3, 'reward' => ['coins' => 300]],
         ['id' => 'homes_50', 'chain' => 'building', 'title' => 'Have 50 houses standing', 'kind' => 'homes', 'target' => 50, 'reward' => ['coins' => 400]],
-        ['id' => 'level2_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 2', 'kind' => 'level', 'level' => 2, 'target' => 1, 'reward' => ['coins' => 200]],
-        ['id' => 'level2_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 2 or higher', 'kind' => 'level', 'level' => 2, 'target' => 5, 'reward' => ['coins' => 400]],
-        ['id' => 'level3_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 3', 'kind' => 'level', 'level' => 3, 'target' => 1, 'reward' => ['coins' => 500]],
-        ['id' => 'level3_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 3', 'kind' => 'level', 'level' => 3, 'target' => 5, 'reward' => ['coins' => 900]],
+        ['id' => 'level2_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 2 (Village)', 'kind' => 'level', 'level' => 2, 'target' => 1, 'reward' => ['coins' => 200]],
+        ['id' => 'level2_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 2 or higher (Village)', 'kind' => 'level', 'level' => 2, 'target' => 5, 'reward' => ['coins' => 400]],
+        ['id' => 'level3_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 3 (Town)', 'kind' => 'level', 'level' => 3, 'target' => 1, 'reward' => ['coins' => 500]],
+        ['id' => 'level3_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 3 (Town)', 'kind' => 'level', 'level' => 3, 'target' => 5, 'reward' => ['coins' => 900]],
     ],
 
     /*
@@ -586,10 +586,12 @@ return [
         /*
          * The most people the whole town takes in on a day, as bands of
          * [from_population, newcomers_per_10_days]: the last band reached
-         * applies, and trade goods multiply it (below). Growth per house alone
+         * applies, and trade goods raise it (below). Growth per house alone
          * put Village on day 4 and 1,000 people on day 31, about a minute of
-         * play. Only a net rise is capped: declines, and money (tax is per
-         * house), are computed as before.
+         * play. Only a net rise above the town's peak is capped: regrowth
+         * after a loss goes at the per-house rate, and money (tax is per
+         * house) does not depend on it. A day's decline is scaled by how full
+         * the houses are.
          *
          * Set against `node scripts/pacing.mjs`, which fails if a milestone
          * drifts more than 25% from: 100 people on day 30, 300 on 120, 600 on
@@ -626,9 +628,11 @@ return [
          *     to the growth pool, as it did before categories existed, so this
          *     cannot read as an invisible tax on a town that ignores it.
          *
-         * 0.15 sizes it against the climb it shortens: the bonus, averaged over
-         * served homes, multiplies both what those homes take in and the town's
-         * `arrivals` cap, so all three goods everywhere bring people 1.45x as
+         * 0.15 sizes it against the climb it shortens. It raises what each
+         * reached home takes in, and the town's `arrivals` cap: each good adds
+         * 0.15 of the band's rate once it reaches as many homes as that rate
+         * brings people a day (less for fewer), and a home no souk reaches
+         * never lowers it. So all three goods bring people up to 1.45x as
          * fast. Worth 440 and 10/day to a player racing the leaderboard's
          * peak-population metric, never worth it to one who just wants the town
          * solvent.

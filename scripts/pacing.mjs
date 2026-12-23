@@ -119,7 +119,8 @@ function play({ w, h }) {
 
         const before = stats.population;
         advanceDecay(grid, K);
-        const day = tick(grid, stats, K);
+        // This player never loses anyone, so the peak is the population.
+        const day = tick(grid, { ...stats, peak: before }, K);
         taxed += day.income;
         stats = {
             treasury: day.treasury,

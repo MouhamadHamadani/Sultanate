@@ -7,8 +7,10 @@ use App\Models\User;
 use App\Support\Goals;
 use App\Support\TownState;
 use Database\Seeders\DatabaseSeeder;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -164,6 +166,36 @@ class GoalsTest extends TestCase
 
         $this->assertSame(['goals_done' => ['homes_10', 'people_50', 'people_100']], $state);
         $this->assertSame([], Goals::baseline([], [], 0));
+    }
+
+    public function test_goal_keys_that_are_not_arrays_read_as_empty(): void
+    {
+        foreach (['homes_10', 7, true] as $junk) {
+            $state = ['goals_done' => $junk, 'goals_pending' => $junk];
+
+            $this->assertSame(
+                ['goals_done' => ['homes_10'], 'goals_pending' => ['homes_10' => 100]],
+                Goals::award($state, $this->houses(10), 0),
+            );
+            $this->assertSame(['goals_done' => ['homes_10']], Goals::baseline($state, $this->houses(10), 0));
+            $this->assertSame([], Goals::award($state, [], 0));
+        }
+    }
+
+    /** Houses and no service building: the save that writes no buildings. */
+    public function test_the_reply_is_built_before_another_save_can_get_in(): void
+    {
+        $town = $this->newTown();
+        // Another page's claim, landing the moment the lock is released.
+        Event::listen(TransactionCommitted::class, fn () => DB::table('towns')
+            ->where('id', $town->id)->update(['state' => '{}', 'save_version' => 9]));
+
+        $this->save($town, $this->houses(10))
+            ->assertOk()
+            ->assertJsonPath('save_version', 1)
+            ->assertJsonPath('goals.pending.0.id', 'homes_10');
+
+        $this->assertSame(9, $town->fresh()->save_version, 'the other save did land');
     }
 
     public function test_the_first_save_awards_what_it_reaches(): void

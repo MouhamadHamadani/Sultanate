@@ -51,6 +51,7 @@ class Goals
     /** Mark what is already met as done, paying nothing. */
     public static function baseline(array $state, array $tiles, int $peak): array
     {
+        $state = self::readable($state);
         $progress = self::progress($tiles, $peak);
         foreach (config('sultanate.goals') as $goal) {
             if ($progress[$goal['id']] >= $goal['target'] && ! in_array($goal['id'], $state['goals_done'] ?? [], true)) {
@@ -64,12 +65,25 @@ class Goals
     /** As baseline(), and each newly met goal's coins become pending. */
     public static function award(array $state, array $tiles, int $peak): array
     {
+        $state = self::readable($state);
         $done = $state['goals_done'] ?? [];
         $state = self::baseline($state, $tiles, $peak);
 
         $rewards = array_column(config('sultanate.goals'), 'reward', 'id');
         foreach (array_diff($state['goals_done'] ?? [], $done) as $id) {
             $state['goals_pending'][$id] = $rewards[$id]['coins'];
+        }
+
+        return $state;
+    }
+
+    /** Without the goal keys that are not arrays, so a junk row reads as `[]`. */
+    private static function readable(array $state): array
+    {
+        foreach (['goals_done', 'goals_pending'] as $key) {
+            if (! is_array($state[$key] ?? [])) {
+                unset($state[$key]);
+            }
         }
 
         return $state;

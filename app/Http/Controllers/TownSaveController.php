@@ -104,8 +104,9 @@ class TownSaveController extends Controller
 
         $conflict = null;
         $fallenMeanwhile = null;
+        $reply = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, &$conflict, &$fallenMeanwhile) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, &$conflict, &$fallenMeanwhile, &$reply) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
@@ -283,10 +284,6 @@ class TownSaveController extends Controller
                 'level' => 1,
             ]);
 
-            if ($tiles->isEmpty()) {
-                return;
-            }
-
             Tile::upsert(
                 $tiles->map(fn ($t) => [
                     'town_id' => $town->id,
@@ -310,10 +307,6 @@ class TownSaveController extends Controller
 
             $built = $tiles->filter(fn ($t) => ! empty($t['building']));
 
-            if ($built->isEmpty()) {
-                return;
-            }
-
             $ids = $town->tiles()->get(['id', 'x', 'y'])->keyBy(fn ($t) => $t->x.':'.$t->y);
 
             $sizes = config('sultanate.sizes');
@@ -336,6 +329,11 @@ class TownSaveController extends Controller
                     'coverage_radius' => (int) round($p['radius'] * $scale),
                 ];
             })->values()->all());
+
+            // Read while the row is still locked: after the commit another
+            // page's claim could slip in, and this page would never be told of a
+            // reward. Every successful save must reach this line.
+            $reply = $this->savedResponse($town->refresh());
         });
 
         if ($fallenMeanwhile) {
@@ -354,7 +352,7 @@ class TownSaveController extends Controller
             ], 409);
         }
 
-        return $this->savedResponse($town->refresh());
+        return $reply;
     }
 
     private function savedResponse(Town $town)

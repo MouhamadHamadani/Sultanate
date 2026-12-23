@@ -99,12 +99,17 @@ export function taxOf(grid, cell, K, trade = 1) {
 /**
  * The most people who may arrive in town on `day`, from config's `tick.arrivals`
  * bands of `[from_population, newcomers_per_10_days]`. Days differ by one so
- * that any ten of them add up to the band's figure; `bonus` is the trade goods'.
+ * that any ten of them add up to the band's figure.
+ *
+ * `goods[g]` is how many served houses trade good `g` reaches. Each good adds
+ * `b` of the rate, over at most as many houses as the rate has people in ten
+ * days, so it only ever adds: a house no souk reaches changes nothing.
  */
-export function arrivalsOn(day, population, table, bonus = 1) {
+export function arrivalsOn(day, population, table, goods = [], b = 0) {
     const per10 = table.findLast(([from]) => population >= from)[1];
+    const total = per10 + b * goods.reduce((n, homes) => n + Math.min(homes * 10, per10), 0);
     // Divided last, so whole rates stay whole: no float drift across days.
-    const by = (d) => Math.floor((d * per10 * bonus) / 10);
+    const by = (d) => Math.floor((d * total) / 10);
 
     return by(day + 1) - by(day);
 }
@@ -134,12 +139,14 @@ export function homelessAlert(grid, K, { population, peak, canFall, fall }) {
     return { title: 'homeless', message };
 }
 
+/** `stats.peak`, optional, is the most people the town has held: regrowth up to it is not capped. */
 export function tick(grid, stats, K) {
     const trade = grid.tradeCoverage(); // 0 where no souk reaches
     const ordered = grid.coverage('order');
     // One mask per trade good. Merged tax coverage cannot answer "how many
     // different goods reach this house", which is the whole mechanic.
     const goods = Object.values(grid.coverageByCategory());
+    const goodHomes = goods.map(() => 0); // served houses each one reaches
     const all = grid.homes(K.ruined_at);
 
     // Rubble houses nobody, pays nothing, and cannot be blamed for disorder.
@@ -174,7 +181,13 @@ export function tick(grid, stats, K) {
         // A quarter with meat, wool and dates all in reach fills faster than
         // one with a single stall. Strictly additive: a home no souk reaches
         // contributes exactly 1, as it did before categories existed.
-        pool += 1 + (K.growth_bonus_per_category ?? 0) * goods.filter((m) => m[i]).length;
+        let reaching = 0;
+        goods.forEach((m, g) => {
+            if (!m[i]) return;
+            goodHomes[g]++;
+            reaching++;
+        });
+        pool += 1 + (K.growth_bonus_per_category ?? 0) * reaching;
     }
 
     // Blight counts against order whether the house is standing or fallen.
@@ -199,17 +212,26 @@ export function tick(grid, stats, K) {
     const shrinking = all.length - growing;
     if (!growing) capacity = 0;
 
+    // A shrinking house loses in proportion to how full the town's roofs are, so
+    // a half-empty town drains no faster than its share. Rounded up, so a dying
+    // town still reaches nothing.
+    const room = roomIn(all, K);
+    const loss = room
+        ? Math.ceil((K.decline_per_tick * shrinking * Math.min(stats.population, room)) / room)
+        : K.decline_per_tick * shrinking;
+
     // Growth stops at what the fed houses hold. That ceiling applies only on a
     // day with net growth, and then a town above it drops to it at once. On any
     // other day it is not applied: the town moves by growth minus decline (and
-    // the homeless share below can take more). The same day's net rise is also
-    // held to what the whole town can take in (`arrivals`); a fall never is.
-    let population = stats.population + K.growth_per_tick * growth - K.decline_per_tick * shrinking;
+    // the homeless share below can take more). A rise above the town's peak is
+    // also held to what the whole town can take in (`arrivals`); regrowth up to
+    // the peak is not, and nor is a fall.
+    let population = stats.population + K.growth_per_tick * growth - loss;
     if (population > stats.population) {
         const arrivals = K.arrivals
-            ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, pool / served)
+            ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, goodHomes, K.growth_bonus_per_category ?? 0)
             : Infinity;
-        population = Math.min(population, capacity, stats.population + arrivals);
+        population = Math.min(population, capacity, Math.max(stats.peak ?? 0, stats.population + arrivals));
     }
 
     // People with no roof at all leave. `shrinking` counts houses, so with the
@@ -217,7 +239,6 @@ export function tick(grid, stats, K) {
     // never fell. Dry homes and ruins still count as roofs — they already bleed
     // above, so ordinary decay is untouched. A share of the overflow, rounded up,
     // guarantees a demolished town drains to nothing rather than freezing.
-    const room = roomIn(all, K);
     if (stats.population > room) {
         const leaving = Math.ceil((stats.population - room) * (K.homeless_leave_share ?? 0));
         population = Math.min(population, stats.population - leaving);

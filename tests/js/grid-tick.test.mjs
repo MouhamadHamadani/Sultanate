@@ -1220,7 +1220,8 @@ const served = (g, x, y, size = 'medium') => {
 
     assert.equal(after(g, 36), 33, 'one per house per day, at exactly the room there is');
     assert.equal(after(g, 30), 27, 'more than the standing houses hold, but the ruin counts');
-    assert.equal(after(g, 2), 0, 'floored at zero');
+    assert.equal(after(g, 2), 1, 'a nearly empty town loses its share, rounded up');
+    assert.equal(after(g, 1), 0, 'never below zero');
 
     const big = build();
     big.place(1, 1, 'housing', 'large');
@@ -1577,9 +1578,9 @@ const home = (g, size = 'small') => {
 /* ── the town-wide cap on daily arrivals ──────────────────────────────── */
 {
     const table = [[0, 29], [100, 19], [300, 15]];
-    const total = (days, population, bonus) => {
+    const total = (days, population, goods, b) => {
         let n = 0;
-        for (let d = days.from; d < days.from + days.count; d++) n += arrivalsOn(d, population, table, bonus);
+        for (let d = days.from; d < days.from + days.count; d++) n += arrivalsOn(d, population, table, goods, b);
         return n;
     };
 
@@ -1593,7 +1594,8 @@ const home = (g, size = 'small') => {
         assert.equal(total({ from: 7, count: 10 }, population), per10, `band at ${population}`);
     }
 
-    assert.equal(total({ from: 0, count: 100 }, 0, 1.45), 420, 'trade goods raise the cap: floor(100 x 2.9 x 1.45)');
+    assert.equal(total({ from: 0, count: 100 }, 0, [99, 99, 99], 0.15), 420, 'trade goods raise the cap: floor(100 x 2.9 x 1.45)');
+    assert.equal(total({ from: 0, count: 100 }, 0, [1], 0.15), 305, 'a good in reach of one home: 29 + 0.15 x 10');
 }
 
 /* ── a served town grows by the cap, not by its house count ───────────── */
@@ -1609,9 +1611,9 @@ const home = (g, size = 'small') => {
         }
         return g;
     };
-    const run = (g, k, days, population = 0) => {
+    const run = (g, k, days, population = 0, peak) => {
         let s = { treasury: 0, population, order_level: 100, tick_count: 0 };
-        for (let d = 0; d < days; d++) s = tick(g, s, k);
+        for (let d = 0; d < days; d++) s = tick(g, { ...s, peak }, k);
         return s.population;
     };
 
@@ -1632,14 +1634,51 @@ const home = (g, size = 'small') => {
     // never turned into a decline.
     const mixed = street(8);
     for (const x of [1, 3, 5]) mixed.place(x, 8, 'housing');
-    assert.equal(run(mixed, K, 1, 40), 45);
+    // Three dry houses, the town 40 of 132 full: they cost ceil(3 x 40 / 132) = 1.
+    assert.equal(run(mixed, K, 1, 40), 47);
     assert.equal(run(mixed, CAPPED, 1, 40), 42);
 
-    // Net decline: exactly what it was before the cap.
+    // Net decline: the cap never touches it.
     const dying = street(1);
     for (const x of [1, 3, 5]) dying.place(x, 8, 'housing');
-    assert.equal(run(dying, K, 1, 30), 28);
-    assert.equal(run(dying, CAPPED, 1, 30), 28);
+    assert.equal(run(dying, K, 1, 30), 29);
+    assert.equal(run(dying, CAPPED, 1, 30), 29);
+
+    // The cap holds back only growth above the peak: a town that lost people
+    // regrows at one a house a day.
+    assert.equal(run(street(8), CAPPED, 1, 20, 90), 28, 'below the peak');
+    assert.equal(run(street(8), CAPPED, 1, 20, 25), 25, 'up to the peak, no further that day');
+    assert.equal(run(street(8), CAPPED, 1, 20, 20), 22, 'above the peak');
+
+    // A house no souk reaches never slows the town.
+    const unsouked = street(5);
+    unsouked.place(2, 3, 'souk_meat');
+    unsouked.place(3, 3, 'souk_wool');
+    unsouked.place(4, 3, 'souk_dates');
+    unsouked.place(10, 1, 'housing');
+    unsouked.place(10, 2, 'road');
+    assert(!Object.values(unsouked.coverageByCategory()).some((m) => m[unsouked.idx(10, 1)]));
+    assert.equal(run(unsouked, CAPPED, 10), 42);
+
+    // Each band brings its own rate.
+    const banded = { ...K, arrivals: [[0, 29], [40, 11]] };
+    assert.equal(run(street(8), banded, 10, 50), 61, 'the second band, not the first');
+}
+
+/* ── the daily loss follows how full the houses are ───────────────────── */
+{
+    const dry = build();
+    for (let x = 0; x < 10; x++) dry.place(x, 5, 'housing'); // room for 120
+    const after = (population) => tick(dry, { ...day0, population }, K).population;
+
+    assert.equal(after(120), 110, 'full: one a house');
+    assert.equal(after(130), 120, 'overfull: unchanged');
+    assert.equal(after(60), 55, 'half full: half as many');
+    assert.equal(after(1), 0, 'the last one still leaves');
+
+    let population = 120;
+    for (let d = 0; d < 200 && population > 0; d++) population = after(population);
+    assert.equal(population, 0, 'a town without service still empties');
 }
 
 console.log('grid + tick self-check passed');

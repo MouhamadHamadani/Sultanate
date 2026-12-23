@@ -80,10 +80,7 @@ async function load(tab, boot = render()) {
     const claims = createClaims();
     const page = { tab, treasury: boot.treasury, homes: boot.homes, conflicts: 0 };
     const pay = ({ pending }) => {
-        const rewards = claims.take(pending);
-        if (!rewards.length) return;
-        for (const r of rewards) page.treasury += r.reward;
-        page.saver.touch();
+        if (claims.pay(page, pending, false).rewards.length) page.saver.touch();
     };
     page.saver = createSaver({
         url: URL_,
@@ -141,6 +138,20 @@ async function paidOnce(label) {
     assert.deepEqual(claims.take([GOAL, second]), [second]);
     assert.deepEqual(claims.take(undefined), []);
     assert.deepEqual(claims.ids(), ['homes_10', 'people_50']);
+}
+
+/* ── pay() adds to the treasury once, and never to a fallen town ──────── */
+{
+    const claims = createClaims();
+    const town = { treasury: BASE };
+
+    assert.deepEqual(claims.pay(town, [GOAL], true), { rewards: [], coins: 0 });
+    assert.equal(town.treasury, BASE);
+    assert.deepEqual(claims.ids(), [], 'nothing is claimed, so it stays pending');
+
+    assert.deepEqual(claims.pay(town, [GOAL], false), { rewards: [GOAL], coins: REWARD });
+    assert.deepEqual(claims.pay(town, [GOAL], false), { rewards: [], coins: 0 });
+    assert.equal(town.treasury, BASE + REWARD);
 }
 
 /* ── the plain run: paid on one save, claimed on the next ─────────────── */

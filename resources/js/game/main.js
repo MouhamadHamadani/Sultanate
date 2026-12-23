@@ -269,19 +269,16 @@ function declareFall() {
  * next save carries the new treasury and names them, which retires them there.
  */
 function pay(goals) {
-    // A fallen town is never paid, though its save replies can still list some.
-    if (fallen) return;
-
-    const rewards = claims.take(goals?.pending);
+    const { rewards, coins } = claims.pay(stats, goals?.pending, fallen);
     if (!rewards.length) return;
 
-    const coins = rewards.reduce((sum, r) => sum + r.reward, 0);
-    stats.treasury += coins;
     saver.touch();
     paint();
     paintSizes();
     paintUpgrade();
-    status(`goal reached: ${rewards.map((r) => r.title).join(', ')} — +${coins}`);
+    // Several titles would wrap the status bar; the notice lists each one.
+    const what = rewards.length > 1 ? `${rewards.length} goals reached` : `goal reached: ${rewards[0].title}`;
+    status(`${what} — +${coins}`);
     announceGoals(rewards);
 }
 
@@ -920,7 +917,7 @@ function frame(now) {
             // the same tick that caused it.
             const { collapsed } = advanceDecay(grid, K, { ruin: boot.modeRules.ruin });
 
-            derived = tick(grid, stats, K);
+            derived = tick(grid, { ...stats, peak }, K);
             stats.treasury = derived.treasury;
             stats.population = derived.population;
             stats.order_level = derived.order_level;
