@@ -11,7 +11,7 @@ Generated 2026-08-12 against the working tree and the live dev database.
 ## 1. Verify it yourself
 
 ```bash
-php artisan test        # 254 passing, 12,017 assertions (2026-12-23); see §9
+php artisan test        # 255 passing, 12,025 assertions (2026-12-23); see §9
 npm test                # 8 self-checks (grid/tick, geometry, thumbnails, progression, save, goals, land, supply)
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
@@ -572,7 +572,7 @@ Day length is `config('sultanate.tick.ms_per_day')` (2000) because the server no
 needs the same number the loop uses.
 
 ### Building levels
-Houses and the three souks can be upgraded from level 1 to 3 in the inspector.
+Houses and the four souks can be upgraded from level 1 to 3 in the inspector.
 The numbers are in §7. Level 2 needs Village, level 3 needs Town (peak
 population, like every other lock). A building must also be working: a house
 watered, roaded and standing; a souk with at least one standing house in reach.
@@ -615,7 +615,7 @@ shows the first open goal of each.
 
 13 goals, **5,350 coins** in all. `scripts/pacing.mjs` fails if that reaches 15%
 of the tax the scripted player takes on the way to 1,000 people; today it is
-0.3% on each of the three pacing maps. Rubble counts as neither a house nor an upgraded building. Both
+0.4%, 0.6% and 0.4% on the three pacing maps. Rubble counts as neither a house nor an upgraded building. Both
 modes have the same goals and the same pay.
 
 **Paid exactly once.** Coins live in the client's treasury, so the server cannot
@@ -709,7 +709,9 @@ road. Without one it collects `tick.unsupplied_tax_share` (0.5) of it.
 | fish | Fish souk | Fishing dock | Village |
 
 A producer is one cell, with no sizes or levels and no coverage radius. A fishing
-dock must have a side on the river, so a town that owns no river cannot build one.
+dock must have a side on a river cell the town owns, so a town with no river on
+its land cannot build one until it buys a block that has some. River water is
+not affected: a channel on the bank is fed whoever owns the river.
 
 - **Joined** means road cells run orthogonally from a side of the producer to a
   side of the souk, any length. Any cell of a large souk's perimeter counts.
@@ -735,8 +737,8 @@ feeding. After the grace an unfed souk has a dull awning. An old town shows a
 notice with the days left, and opens paused the first time if it has a souk.
 
 **Server.** Producers go through the same cost and legality checks as anything
-else; a dock away from the river is logged `save invalid` (`river`) and stored,
-since `enforce` is off. The server does not work out which souks are fed: the
+else; a dock with no river of the town's own beside it is logged `save invalid`
+(`river`) and stored, since `enforce` is off. The server does not work out which souks are fed: the
 treasury ceiling assumes full tax (§11 4aa).
 
 ### What was built: spend accounting and shadow checks
@@ -941,8 +943,8 @@ is river or hill, and buys no land.
 | seed 2 | day 30 | day 122 | day 296 | day 585 |
 | seed 3 | day 30 | day 122 | day 296 | day 585 |
 
-The days match batch 2 because the arrivals cap still sets the pace. The player
-ends with 0.9 to 1.0 million coins, so all the land (272,000) takes only part of
+The days matched batch 2 because the arrivals cap still set the pace. The player
+ended with 0.9 to 1.0 million coins, so all the land (272,000) took only part of
 the late surplus.
 
 ### Supply (batch 4)
@@ -1091,7 +1093,7 @@ the illustration of it.
 | Buying land: price, adjacency, paid once, junk ignored, builds on unowned land, river and hill | `LandTest.php` | 15 |
 | Moving old towns onto maps, rollback, a moved town's `origin` | `WorldMigrationTest.php` | 11 |
 | Placement on a map, river water and its reach, buying in the grid, the purchase client, a moved town's looks and decay | `tests/js/land.test.mjs` | assertion script |
-| Starter town viability, every watered house is roaded, categories demonstrated | `SeededTownTest.php` | 7 |
+| Starter town viability, every watered house is roaded, categories demonstrated, every souk supplied by road, nothing on terrain or unowned land | `SeededTownTest.php` | 9 |
 | Mode defaults and `ranked` scope; hamlet can afford the core loop; every placeable names a rank on the ladder | `ModeTest.php` | 5 |
 | Boot JSON carries `modeRules`, ranks, fall and `fallen`; unknown stored mode falls back; the page carries the HUD hooks `main.js` binds to (rank strip, banner, fall card); no speed button faster than `save_limits.max_speed`; day length in the boot constants | `PlayBootTest.php` | 8 |
 | `SaveCeilings` maths: tick, treasury, population, growth per tick, capacity, size scaling, a maximum-speed play-through passing untouched | `SaveCeilingsTest.php` | 11 |
@@ -1191,7 +1193,7 @@ After the final review's two fixes: `php artisan test` **242 passed, 11,882
 assertions**; `npm test` all seven scripts; `npm run build` clean.
 
 Batch 4, measured on 2026-12-23 against branch `v1-batch-4-supply`:
-`php artisan test` **254 passed, 12,017 assertions** (SQLite); `npm test` all
+`php artisan test` **255 passed, 12,025 assertions** (SQLite); `npm test` all
 eight scripts; `npm run build` clean; `node scripts/pacing.mjs` matching §7. On
 the dev MySQL database (dumped first) the grace migration ran, was rolled back
 one step and run again; the 7 towns' tiles and buildings were unchanged.
@@ -1679,9 +1681,10 @@ producer-cell tie-break has no test.
 runs, an old town has no `supply_from`, collects half at once and saves that. A
 tab already open keeps the old rules until reloaded.
 
-4ad. **Some old towns cannot build a dock.** A moved town has river only outside
-its old ground, and a very large one none at all (4w), so its fish souk stays at
-half tax until it buys a block with river, if there is one.
+4ad. **Some old towns cannot build a dock yet.** A moved town has river only
+outside the box around its old blocks, so it may own none, and a very large one
+has no river at all (4w). Its fish souk stays at half tax until it buys a block
+with river, if there is one.
 
 4ae. **Small supply gaps.** A selected souk is not repainted when grace ends or a
 day passes, so its "full tax for N days" stays stale until the next click. With

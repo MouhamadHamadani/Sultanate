@@ -410,7 +410,8 @@ list is §9 item 7).
 - **A souk with no producer of its good joined by road collects half tax**
   (`tick.unsupplied_tax_share`). Four goods: dates, meat, wool, fish (new souk).
   Producers are `role => 'supply'` placeables; one feeds `feeds` (3) souks. The
-  fishing dock `needs_river`. Never pigs.
+  fishing dock `needs_river`: a river cell **the town owns** beside it
+  (`Grid#refusalReason` and `Land::river`, keep them in step). Never pigs.
 - **Derived in `Grid#recompute`** (`fed`, `feeding`, `isFed`), never stored or
   saved. Ask `Grid#canPlace` / `refusalReason`, not only `isFree`, before placing.
 - **Old towns have a grace day**, `state.supply_from` (server-owned, set by
