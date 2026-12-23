@@ -210,6 +210,20 @@
             </div>
         </div>
 
+        {{-- ── goals ──────────────────────────────────────────────────── --}}
+        {{-- Beside the build panel, standing on the status bar. No z-index, so
+             the ledger and the takeover card cover it. Filled by main.js from
+             the server's view of the goals; hidden while there is none. --}}
+        <div class="absolute bottom-12 left-[260px] hidden w-60 border border-edge bg-panel/95 backdrop-blur"
+             data-hud="goals">
+            <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
+                <span class="label-mono">Goals</span>
+                <button data-hud="collapse-goals" title="Hide the goals"
+                        class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
+            </div>
+            <div data-part="list"></div>
+        </div>
+
         {{-- ── inspector, with the decline alert pinned below it ──────── --}}
         <div class="pointer-events-none absolute right-3.5 top-[70px] bottom-12 flex w-72 flex-col gap-3">
             <div class="pointer-events-auto min-h-0 overflow-y-auto border border-edge bg-panel/95 backdrop-blur" data-hud="inspector">
@@ -228,15 +242,23 @@
                  data-hud="alert"></div>
         </div>
 
-        {{-- ── rank-up banner ─────────────────────────────────────────── --}}
-        {{-- The takeover card's shape in gold rather than rust: good news. It
+        {{-- ── rank-up banner and goal notice ─────────────────────────── --}}
+        {{-- The takeover card's shape in gold rather than rust: good news. Each
              hides itself after a few seconds and never takes a click, so it
-             cannot get between the player and the map. --}}
-        <div class="pointer-events-none absolute top-[70px] left-1/2 z-10 hidden w-80 -translate-x-1/2 border border-edge border-l-2 border-l-gold bg-panel p-6"
-             role="status" data-hud="rankup">
-            <div class="label-mono mb-3 text-gold">New rank</div>
-            <div class="font-display text-xl text-parchment" data-part="rank"></div>
-            <p class="mt-2 text-xs leading-relaxed text-muted" data-part="unlocks"></p>
+             cannot get between the player and the map. One column, so that
+             when both are up they stack rather than overlap. --}}
+        <div class="pointer-events-none absolute top-[70px] left-1/2 z-10 flex w-80 -translate-x-1/2 flex-col gap-3">
+            <div class="hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
+                 role="status" data-hud="rankup">
+                <div class="label-mono mb-3 text-gold">New rank</div>
+                <div class="font-display text-xl text-parchment" data-part="rank"></div>
+                <p class="mt-2 text-xs leading-relaxed text-muted" data-part="unlocks"></p>
+            </div>
+            <div class="hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
+                 role="status" data-hud="goal-done">
+                <div class="label-mono mb-3 text-gold">Goal reached</div>
+                <div class="flex flex-col gap-1 text-xs leading-relaxed text-parchment" data-part="list"></div>
+            </div>
         </div>
 
         {{-- ── building ledger ────────────────────────────────────────── --}}

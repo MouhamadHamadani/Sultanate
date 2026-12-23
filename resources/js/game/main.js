@@ -77,7 +77,8 @@ let fallSent = false;
 // is what keeps the rank-up banner quiet on load.
 let announcedRank = rankIndex(peak, ranks);
 let rankupTimer = null;
-const RANKUP_MS = 6000;
+let goalTimer = null;
+const RANKUP_MS = 6000; // how long the rank-up banner and the goal notice stay
 
 // Seed the HUD's derived figures without advancing anything — only the
 // water/capacity/income fields are read from this first call.
@@ -138,7 +139,10 @@ const saver = createSaver({
             ? `SAVED ${new Date(at).toLocaleTimeString()}`
             : `SAVE FAILED — ${error}`;
         hud('save').style.color = ok ? '' : 'var(--color-rust)';
-        if (ok) pay(reply.goals);
+        if (ok) {
+            pay(reply.goals);
+            paintGoals(reply.goals?.show);
+        }
     },
     onConflict: ({ message }) => {
         // Stop the clock too. Letting the sim run on in a session that can no
@@ -242,6 +246,7 @@ function showFallen() {
         btn.classList.add('opacity-35');
     });
     hud('build-panel').classList.add('hidden');
+    hud('goals').classList.add('hidden');
     paintInspector(); // its demolish button goes too
 
     const box = hud('fallen');
@@ -277,6 +282,41 @@ function pay(goals) {
     paintSizes();
     paintUpgrade();
     status(`goal reached: ${rewards.map((r) => r.title).join(', ')} — +${coins}`);
+    announceGoals(rewards);
+}
+
+/** The open goals, as the server last judged them: nothing is worked out here. */
+function paintGoals(show = []) {
+    const box = hud('goals');
+    // A save reply can arrive after the town has fallen.
+    box.classList.toggle('hidden', fallen || !show.length);
+    box.querySelector('[data-part="list"]').replaceChildren(...show.map((goal) => {
+        const row = document.createElement('div');
+        row.className = 'border-b border-[#1a150e] px-3.5 py-2 last:border-b-0';
+        row.innerHTML = `<div class="text-[12px] leading-snug text-parchment"></div>
+            <div class="mt-0.5 flex justify-between font-mono text-[11px]">
+                <span class="text-muted">${goal.progress.toLocaleString()} / ${goal.target.toLocaleString()}</span>
+                <span class="text-gold">+${goal.reward.toLocaleString()} coins</span>
+            </div>`;
+        row.firstElementChild.textContent = goal.title;
+
+        return row;
+    }));
+}
+
+/** Say which goals have just paid, one line each; hides itself. */
+function announceGoals(rewards) {
+    const box = hud('goal-done');
+    box.querySelector('[data-part="list"]').replaceChildren(...rewards.map((r) => {
+        const line = document.createElement('div');
+        line.textContent = `${r.title} · +${r.reward.toLocaleString()} coins`;
+
+        return line;
+    }));
+    box.classList.remove('hidden');
+
+    clearTimeout(goalTimer);
+    goalTimer = setTimeout(() => box.classList.add('hidden'), RANKUP_MS);
 }
 
 /** The design's decline card: the homeless, else the quarter that is failing, or hides. */
@@ -822,15 +862,20 @@ thumbnails(Object.keys(placeables).map(kindOfTool)).then((art) => {
 hud('clear-tool').addEventListener('click', () => selectTool(null));
 
 /*
- * Collapse the build panel. Purely a view state — nothing is persisted and,
- * deliberately, nothing is deselected: hiding the panel to see the ground
- * underneath it is most useful precisely when you are mid-placement.
+ * Collapse a panel to its header. Purely a view state — nothing is persisted
+ * and, deliberately, nothing is deselected: hiding the build panel to see the
+ * ground underneath it is most useful precisely when you are mid-placement.
  */
-hud('collapse-panel').addEventListener('click', () => {
-    const off = hud('build-body').classList.toggle('hidden');
-    hud('collapse-panel').textContent = off ? '▸' : '▾';
-    hud('collapse-panel').title = off ? 'Show the build panel' : 'Hide the build panel';
-});
+function collapses(button, body, what) {
+    button.addEventListener('click', () => {
+        const off = body.classList.toggle('hidden');
+        button.textContent = off ? '▸' : '▾';
+        button.title = `${off ? 'Show' : 'Hide'} ${what}`;
+    });
+}
+
+collapses(hud('collapse-panel'), hud('build-body'), 'the build panel');
+collapses(hud('collapse-goals'), hud('goals').querySelector('[data-part="list"]'), 'the goals');
 
 hud('ledger-toggle').addEventListener('click', () => toggleLedger());
 
@@ -948,6 +993,7 @@ if (fallen) {
 }
 paint();
 paintRank();
+paintGoals(boot.goals.show);
 paintInspector();
 paintAlert();
 requestAnimationFrame(frame);

@@ -109,6 +109,28 @@ class PlayBootTest extends TestCase
         $this->assertStringContainsString('Found a new town', $m[0]);
     }
 
+    public function test_the_page_carries_the_goal_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()->getContent();
+
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="goals"[^>]*>/', $html, $m), 'goals panel not found');
+        foreach (['absolute', 'bottom-12', 'left-[260px]', 'w-60', 'hidden'] as $class) {
+            $this->assertStringContainsString($class, $m[0]);
+        }
+        // No z-index: the ledger and the takeover card have to cover it.
+        $this->assertDoesNotMatchRegularExpression('/[" ]z-/', $m[0]);
+        $this->assertMatchesRegularExpression('/data-hud="goals".*?data-hud="collapse-goals".*?data-part="list"/s', $html);
+
+        // The banner and the notice share one top-centre column, so they stack.
+        $this->assertMatchesRegularExpression(
+            '/<div[^>]*left-1\/2[^>]*flex-col[^>]*>.*?data-hud="rankup".*?role="status"\s+data-hud="goal-done".*?data-part="list"/s',
+            $html,
+        );
+    }
+
     public function test_boot_carries_an_empty_state_as_an_object(): void
     {
         $user = User::factory()->create();
