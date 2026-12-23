@@ -642,7 +642,7 @@ return [
         ['id' => 'people_1000', 'chain' => 'people', 'title' => 'Reach 1,000 people', 'kind' => 'peak', 'target' => 1000, 'reward' => ['coins' => 1200]],
         ['id' => 'homes_10', 'chain' => 'building', 'title' => 'Have 10 houses standing', 'kind' => 'homes', 'target' => 10, 'reward' => ['coins' => 100]],
         ['id' => 'homes_25', 'chain' => 'building', 'title' => 'Have 25 houses standing', 'kind' => 'homes', 'target' => 25, 'reward' => ['coins' => 200]],
-        ['id' => 'souks_3', 'chain' => 'building', 'title' => 'Open a meat, a wool and a date souk (Village)', 'kind' => 'souk_goods', 'target' => 3, 'reward' => ['coins' => 300]],
+        ['id' => 'souks_3', 'chain' => 'building', 'title' => 'Open souks for three different goods (Village)', 'kind' => 'souk_goods', 'target' => 3, 'reward' => ['coins' => 300]],
         ['id' => 'homes_50', 'chain' => 'building', 'title' => 'Have 50 houses standing', 'kind' => 'homes', 'target' => 50, 'reward' => ['coins' => 400]],
         ['id' => 'level2_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 2 (Village)', 'kind' => 'level', 'level' => 2, 'target' => 1, 'reward' => ['coins' => 200]],
         ['id' => 'level2_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 2 or higher (Village)', 'kind' => 'level', 'level' => 2, 'target' => 5, 'reward' => ['coins' => 400]],
