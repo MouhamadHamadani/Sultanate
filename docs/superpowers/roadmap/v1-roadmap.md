@@ -102,8 +102,11 @@ is merged by Mouhamad.
    *Prompt: `BATCH-4-PROMPT.md`.* Built, and checked in a browser on
    2026-12-23 (`REPORT.md` §9 item 7 marks what was not). Old towns get 100 days. Pacing is unchanged, and producers take only 2 to 3% of a late
    town's surplus, so the late money still needs a sink.
-5. **Civic life.** City hall (tax lever, census), residents' demands panel, more
-   services (clinic or hospital, police, school, library). Split from batch 4.
+5. **Civic life.** City hall (census and tax setting) and residents' demands.
+   Settled with Mouhamad on 2026-12-23: school, health and faith are asked for from
+   Village, Town and City, and an ignored demand slows new arrivals. The watchtower
+   and hakim serve as police and clinic; the library moves to batch 6.
+   *Prompt: `BATCH-5-PROMPT.md`.*
 6. **Atmosphere and depth.** Day/night visual clock, research tree, events.
 7. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
    engine; bilingual text if decided; launch checklist (hosting, accounts, error
@@ -131,7 +134,6 @@ is merged by Mouhamad.
 
 ## Open questions
 
-- City hall: any job beyond tax and census? Remove if not needed.
 - Bilingual (Arabic/English) text: when? Cheapest before more batches add strings.
 - Is a second, specialised city in v2, and does it share the supply system?
 
