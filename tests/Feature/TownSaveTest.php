@@ -18,7 +18,7 @@ class TownSaveTest extends TestCase
 
     private function town(): Town
     {
-        $town = Town::startFor(User::factory()->create(), 'Qasr al-Malih');
+        $town = Town::startFor(User::factory()->create(), 'Qasr al-Malih', 24, 20);
 
         // The default payload below claims a mature town. Autosaves are clamped
         // to what an honest client could have reached since the stored save, so

@@ -39,7 +39,7 @@ export function advanceDecay(grid, K, { ruin = true } = {}) {
                 continue;
             }
 
-            cell.decay = Math.min(ceiling, cell.decay + dryRate(x, y, K));
+            cell.decay = Math.min(ceiling, cell.decay + dryRate(x - grid.ox, y - grid.oy, K));
             if (ruin && cell.decay >= K.ruined_at) collapsed++;
         }
     }

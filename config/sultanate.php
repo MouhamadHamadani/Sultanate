@@ -9,34 +9,37 @@
  */
 return [
 
-    'grid' => ['w' => 24, 'h' => 20],
-
     /*
-     * Town size, chosen once at founding (Town::startFor) and stored on the
-     * town itself — grid_w/grid_h were already per-town columns, so this only
-     * adds a way to pick them instead of always taking the 'grid' default
-     * above. 'medium' below intentionally matches 'grid' so an unspecified
-     * size (tests, the seeder) behaves exactly as it did before this existed.
+     * The map a town is founded on when no size is given: a river and hills
+     * (App\Support\Terrain) and land bought block by block (App\Support\Land).
+     * The terrain is generated once and stored on the town, so changing the
+     * generator numbers here leaves standing towns as they are.
+     *
+     *   map           - cells across and down
+     *   block         - cells across one block of land
+     *   start         - blocks across the square a new town owns, in the middle
+     *   price_step    - the n-th block bought costs n times this
+     *   river_width   - cells across the river; at least 2, or the river breaks
+     *                   up diagonally where the bank moves
+     *   river_run     - cells along the river between two places the bank may
+     *                   move (by one cell)
+     *   river_reach   - how far a channel on the bank carries water, as a well's
+     *                   radius does
+     *   hills         - how many round hills are tried (one that would break a
+     *                   guarantee is left out) and their radius in cells
+     *   min_buildable - least share of the starting square left buildable
      */
-    'town_sizes' => [
-        'small' => [
-            'label' => 'Small', 'w' => 16, 'h' => 14,
-            'desc' => 'A tight walled quarter. Quick to fill, easy to master.',
-        ],
-        'medium' => [
-            'label' => 'Medium', 'w' => 24, 'h' => 20,
-            'desc' => 'The classic footprint — room to grow without sprawl.',
-        ],
-        'large' => [
-            'label' => 'Large', 'w' => 34, 'h' => 28,
-            'desc' => 'A sultanate in waiting. Needs a real road network.',
-        ],
+    'world' => [
+        'map' => 50,
+        'block' => 10,
+        'start' => 3,
+        'price_step' => 2000,
+        'river_width' => 2,
+        'river_run' => 4,
+        'river_reach' => 9,
+        'hills' => ['count' => 12, 'min_radius' => 1, 'max_radius' => 3],
+        'min_buildable' => 0.8,
     ],
-
-    // Bounds for a custom-sized town. Floor keeps a well's 9-cell reach from
-    // covering the whole map; ceiling keeps the per-tick grid walk (and the
-    // mountain ring around it) cheap.
-    'town_size_bounds' => ['min' => 12, 'max' => 60],
 
     /*
      * Game mode, chosen once at founding (Town::startFor) and stored on the
@@ -596,7 +599,7 @@ return [
          * Set against `node scripts/pacing.mjs`, which fails if a milestone
          * drifts more than 25% from: 100 people on day 30, 300 on 120, 600 on
          * 300, 1,000 on 600, or about 1, 4, 10 and 20 minutes at 1x. It
-         * measures days 30, 122, 296 and 585 on all three sizes. The rate falls
+         * measures days 30, 122, 296 and 585 on maps 1, 2 and 3. The rate falls
          * from 2.9 people a day to 1.2 so each rank is a longer climb than the
          * last. Keep every band at 10 or more: under one a day, some days bring
          * nobody.

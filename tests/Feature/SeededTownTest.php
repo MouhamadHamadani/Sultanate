@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Tile;
 use App\Models\Town;
+use App\Support\Land;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -174,14 +175,29 @@ class SeededTownTest extends TestCase
 
     public function test_the_north_east_quarter_is_left_dry_on_purpose(): void
     {
-        // The design's whole premise needs somewhere visibly failing.
+        // The design's whole premise needs somewhere visibly failing. The
+        // corner is of the 24x20 street plan, which sits mid-map.
         $dry = $this->town->tiles()
             ->where('type', 'residential')
-            ->where('x', '>=', 19)
-            ->where('y', '<=', 6)
+            ->where('x', '>=', intdiv($this->town->grid_w - 24, 2) + 19)
+            ->where('y', '<=', intdiv($this->town->grid_h - 20, 2) + 6)
             ->count();
 
         $this->assertGreaterThan(0, $dry, 'the decline story needs a quarter beyond the water');
+    }
+
+    public function test_no_seeded_tile_sits_on_terrain_or_unowned_land(): void
+    {
+        $open = Land::open($this->town->map, $this->town->grid_w);
+        $this->assertNotNull($open, 'the seeded town should have a map');
+
+        $blocked = $this->town->tiles()->where('type', '!=', 'empty')->get()
+            ->reject(fn (Tile $t) => $open($t->x, $t->y))
+            ->map(fn (Tile $t) => "{$t->x},{$t->y}")
+            ->values()
+            ->all();
+
+        $this->assertSame([], $blocked, 'tiles that could not have been built: '.implode(' · ', $blocked));
     }
 
     public function test_seeding_twice_does_not_double_the_town(): void

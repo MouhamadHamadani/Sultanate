@@ -38,7 +38,7 @@ class GoalsTest extends TestCase
 
     private function newTown(?string $mode = null): Town
     {
-        return Town::startFor(User::factory()->create(), 'Goals', null, null, $mode);
+        return Town::startFor(User::factory()->create(), 'Goals', 24, 20, $mode);
     }
 
     private function save(Town $town, array $tiles, array $extra = []): TestResponse

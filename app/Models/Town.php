@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Support\Land;
+use App\Support\Terrain;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,7 +16,7 @@ class Town extends Model
     protected $fillable = [
         'user_id', 'name', 'era', 'mode', 'grid_w', 'grid_h',
         'treasury', 'population', 'peak_population', 'order_level', 'tick_count',
-        'last_saved_at', 'fallen_at', 'save_version', 'state', 'state_version',
+        'last_saved_at', 'fallen_at', 'save_version', 'state', 'state_version', 'map',
     ];
 
     /** Mirrors the column defaults so a freshly made town is never null here. */
@@ -57,6 +59,7 @@ class Town extends Model
             'last_saved_at' => 'datetime',
             'fallen_at' => 'datetime',
             'state' => 'array',
+            'map' => 'array',
         ];
     }
 
@@ -89,20 +92,40 @@ class Town extends Model
     /**
      * Blank grid for a brand-new town.
      *
-     * @param int|null $w defaults to the medium preset (== the old fixed
-     *                     grid) so every existing caller that doesn't pass a
-     *                     size keeps founding the same town it always did.
+     * With no size it is a map from config('sultanate.world'): river, hills and
+     * a starting square. With a size it is an open grid (`map` null): all of it
+     * buildable, nothing to buy. A side left out takes the map's.
+     *
      * @param string|null $mode a key of config('sultanate.modes'); null takes
      *                          config('sultanate.default_mode'), so callers
      *                          that predate modes found survival towns.
+     * @param int|null $seed terrain seed; null picks one at random
      */
-    public static function startFor(User $user, string $name, ?int $w = null, ?int $h = null, ?string $mode = null): self
+    public static function startFor(User $user, string $name, ?int $w = null, ?int $h = null, ?string $mode = null, ?int $seed = null): self
     {
+        $world = config('sultanate.world');
+        $mapped = $w === null && $h === null;
+        $w ??= $world['map'];
+        $h ??= $world['map'];
+        $map = null;
+
+        if ($mapped) {
+            $seed ??= random_int(0, 2147483647);
+            $map = [
+                'seed' => $seed,
+                'terrain' => Terrain::generate($world, $seed, $w, $h),
+                'block' => $world['block'],
+                'owned' => Land::startBlocks($w, $h, $world['block'], $world['start']),
+                'bought' => 0,
+            ];
+        }
+
         $town = $user->towns()->create([
             'name' => $name,
             'mode' => $mode ?? config('sultanate.default_mode'),
-            'grid_w' => $w ?? config('sultanate.grid.w'),
-            'grid_h' => $h ?? config('sultanate.grid.h'),
+            'grid_w' => $w,
+            'grid_h' => $h,
+            'map' => $map,
             'treasury' => config('sultanate.starting_treasury'),
         ]);
 

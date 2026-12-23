@@ -28,14 +28,24 @@ export class Grid {
      *        matches the config value on purpose. It must stay the base 1x1
      *        tier: `place(x, y, tool)` with no tier must never commit ground
      *        the caller did not ask for.
+     * @param {object|null} world the boot payload's map: `terrain` (one
+     *        character per cell: `.` buildable, `r` river, `h` hill), `block`,
+     *        `owned`, `bought`, `priceStep`, `riverReach` and `origin`. Null is
+     *        an open grid: everything buildable, nothing to buy.
      */
-    constructor({ w, h, tiles = [], placeables, sizes = {}, levels = {}, defaultSize = 'small' }) {
+    constructor({ w, h, tiles = [], placeables, sizes = {}, levels = {}, defaultSize = 'small', world = null }) {
         this.w = w;
         this.h = h;
         this.placeables = placeables;
         this.sizes = sizes;
         this.levels = levels;
         this.defaultSize = defaultSize;
+        // Copied, so buying land never writes into the boot payload.
+        this.world = world && { ...world, owned: new Set(world.owned) };
+        // Where (0, 0) of a town moved onto a map now lies. Whatever is derived
+        // from a cell's coordinates (its shape, how fast it rots) takes them
+        // from here, so it may be given negative ones.
+        [this.ox, this.oy] = world?.origin ?? [0, 0];
 
         // Buildings are stored by their building_type; the BUILD panel keys by
         // tool id. They happen to match today, so map explicitly rather than
@@ -248,10 +258,79 @@ export class Grid {
         return out;
     }
 
-    /** Can something be built here — empty, and not covered by a big neighbour. */
-    isFree(x, y) {
+    /** `.`, `r` or `h`. A grid without a world is all `.`. */
+    terrainAt(x, y) {
+        return (this.inBounds(x, y) && this.world?.terrain[this.idx(x, y)]) || '.';
+    }
+
+    /**
+     * The id of the land block a cell is in, `by * cols + bx`, or null without a
+     * world. App\Support\Land has the same block rules; keep the two in step.
+     */
+    blockAt(x, y) {
+        if (!this.world) return null;
+
+        const { block } = this.world;
+        return Math.floor(y / block) * Math.floor(this.w / block) + Math.floor(x / block);
+    }
+
+    owns(x, y) {
+        return this.inBounds(x, y) && (!this.world || this.world.owned.has(this.blockAt(x, y)));
+    }
+
+    /** Why the ground itself cannot be built on, or null when it can. */
+    blockedReason(x, y) {
+        const terrain = this.terrainAt(x, y);
+        if (terrain === 'r') return 'river';
+        if (terrain === 'h') return 'hill';
+
+        return this.inBounds(x, y) && !this.owns(x, y) ? 'not your land' : null;
+    }
+
+    /** Buildable ground, whether or not something already stands on it. */
+    isOpen(x, y) {
+        return this.inBounds(x, y) && this.blockedReason(x, y) === null;
+    }
+
+    /** Does a building stand on this cell, or cover it from a neighbour. */
+    isOccupied(x, y) {
         const c = this.at(x, y);
-        return Boolean(c) && c.type === EMPTY && !c.anchor;
+        return Boolean(c) && (c.type !== EMPTY || Boolean(c.anchor));
+    }
+
+    /** Can something be built here — open ground with nothing on it. */
+    isFree(x, y) {
+        return this.isOpen(x, y) && !this.isOccupied(x, y);
+    }
+
+    /** Ids of the blocks for sale: not owned, sharing an edge with one that is. */
+    buyable() {
+        if (!this.world) return [];
+
+        const { block, owned } = this.world;
+        const cols = Math.floor(this.w / block);
+        const count = cols * Math.floor(this.h / block);
+
+        return Array.from({ length: count }, (_, id) => id).filter((id) => !owned.has(id) && (
+            (id % cols > 0 && owned.has(id - 1))
+            || (id % cols < cols - 1 && owned.has(id + 1))
+            || owned.has(id - cols)
+            || owned.has(id + cols)
+        ));
+    }
+
+    /** Price of the next block: each one bought costs a step more than the last. */
+    landPrice() {
+        return this.world ? this.world.priceStep * (this.world.bought + 1) : Infinity;
+    }
+
+    /** Add a block for sale to the town. The money is the caller's business. */
+    buy(id) {
+        if (!this.buyable().includes(id)) return false;
+
+        this.world.owned.add(id);
+        this.world.bought++;
+        return true;
     }
 
     /**
@@ -401,33 +480,52 @@ export class Grid {
 
     /**
      * Water is a routing puzzle, not a radius check. It floods out of each well
-     * along channel tiles only, spending at most `radius` steps.
+     * along channel tiles only, spending at most `radius` steps. A channel on
+     * the river bank is fed too, as if a well of `riverReach` stood beside it.
+     *
+     * Every cell keeps the most reach any source gives it, and is expanded again
+     * when a better value arrives, so the order of the sources cannot matter.
      *
      * Pure over the current cell types, which is what lets previewWater() run it
      * against a hypothetical grid.
      */
     floodWater() {
-        const wet = new Uint8Array(this.w * this.h);
+        // Steps of reach left at each cell, plus one, so that 0 is dry.
+        const reach = new Uint16Array(this.w * this.h);
+        const queue = [];
+        const wetten = (x, y, left) => {
+            const i = this.idx(x, y);
+            if (reach[i] > left) return;
 
-        for (const src of this.sources('water')) {
-            wet[this.idx(src.x, src.y)] = 1;
-            let frontier = [[src.x, src.y]];
+            reach[i] = left + 1;
+            queue.push([x, y]);
+        };
 
-            for (let step = 0; step < src.radius && frontier.length; step++) {
-                const next = [];
-                for (const [cx, cy] of frontier) {
-                    for (const [nx, ny] of this.neighbours(cx, cy)) {
-                        const i = this.idx(nx, ny);
-                        if (wet[i] || this.cells[i].type !== 'water') continue;
-                        wet[i] = 1;
-                        next.push([nx, ny]);
-                    }
+        for (const src of this.sources('water')) wetten(src.x, src.y, src.radius);
+
+        if (this.world) {
+            this.cells.forEach((c, i) => {
+                if (c.type !== 'water') return;
+
+                const x = i % this.w;
+                const y = Math.floor(i / this.w);
+                if (this.neighbours(x, y).some(([nx, ny]) => this.terrainAt(nx, ny) === 'r')) {
+                    wetten(x, y, this.world.riverReach - 1);
                 }
-                frontier = next;
+            });
+        }
+
+        // The queue grows while it is walked; for...of picks up what is added.
+        for (const [cx, cy] of queue) {
+            const left = reach[this.idx(cx, cy)] - 1;
+            if (left < 1) continue;
+
+            for (const [nx, ny] of this.neighbours(cx, cy)) {
+                if (this.cells[this.idx(nx, ny)].type === 'water') wetten(nx, ny, left - 1);
             }
         }
 
-        return wet;
+        return Uint8Array.from(reach, Boolean);
     }
 
     /**

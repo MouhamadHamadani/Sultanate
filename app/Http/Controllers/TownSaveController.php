@@ -6,6 +6,7 @@ use App\Models\Building;
 use App\Models\Tile;
 use App\Models\Town;
 use App\Support\Goals;
+use App\Support\Land;
 use App\Support\SaveCeilings;
 use App\Support\SaveSpend;
 use App\Support\TownState;
@@ -101,12 +102,17 @@ class TownSaveController extends Controller
         // Ids of the goal rewards already in the posted treasury. Unvalidated
         // for the same reason; Goals::claim ignores what is not pending.
         $claimed = $request->input('claimed');
+        // Ids of the land blocks asked for; the client names the one block it is
+        // waiting on until a reply answers. Unvalidated too; Land::buy skips
+        // what the town cannot have. The posted treasury still holds the price
+        // of a block the client has had no answer for.
+        $buy = $request->input('buy');
 
         $conflict = null;
         $fallenMeanwhile = null;
         $reply = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, &$conflict, &$fallenMeanwhile, &$reply) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, $buy, &$conflict, &$fallenMeanwhile, &$reply) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
@@ -195,12 +201,31 @@ class TownSaveController extends Controller
 
             [$safe, $peak] = $limit($tiles);
 
+            // The server takes the price of land itself, out of the treasury it is
+            // about to store: a block is granted only if that can pay for it,
+            // and a refused one has cost nothing. An owned block is skipped, so
+            // one is paid for once however often it is posted.
+            [$map, $paid] = Land::buy(
+                $current->map, $current->grid_w, $current->grid_h, $buy,
+                config('sultanate.world.price_step'), $safe['treasury'],
+            );
+            $safe['treasury'] -= $paid;
+
+            // Only the ints are echoed or logged, never what else was posted.
+            $asked = is_array($buy) ? array_values(array_filter($buy, is_int(...))) : [];
+            $ignored = array_values(array_diff($asked, $map['owned'] ?? []));
+            if ($ignored) {
+                Log::warning('save land ignored', ['town' => $town->id, 'blocks' => array_slice($ignored, 0, 20)]);
+            }
+
             // Rank gates read the peak as this save leaves it: one reached
             // since the last save counts.
             $illegal = SaveSpend::illegal(
                 $storedTiles->values()->all(), $tiles->values()->all(),
                 $current->grid_w, $current->grid_h,
                 max($current->peak_population, $peak, $safe['population']),
+                // the map as bought: a block and a house on it may come together
+                Land::open($map, $current->grid_w),
             );
 
             if ($illegal) {
@@ -218,6 +243,7 @@ class TownSaveController extends Controller
 
                     // What never landed raises no ceiling either.
                     [$safe, $peak] = $limit($tiles);
+                    $safe['treasury'] -= $paid;
                 }
             }
 
@@ -261,7 +287,10 @@ class TownSaveController extends Controller
                 }
             }
 
-            $town->update($stateUpdate + [
+            // Only what was bought is written: no save takes land away.
+            $mapUpdate = $map === $current->map ? [] : ['map' => $map];
+
+            $town->update($stateUpdate + $mapUpdate + [
                 'save_version' => $current->save_version + 1,
                 'treasury' => $safe['treasury'],
                 'population' => $safe['population'],
@@ -333,7 +362,7 @@ class TownSaveController extends Controller
             // Read while the row is still locked: after the commit another
             // page's claim could slip in, and this page would never be told of a
             // reward. Every successful save must reach this line.
-            $reply = $this->savedResponse($town->refresh());
+            $reply = $this->savedResponse($town->refresh(), $asked);
         });
 
         if ($fallenMeanwhile) {
@@ -355,9 +384,13 @@ class TownSaveController extends Controller
         return $reply;
     }
 
-    private function savedResponse(Town $town)
+    /** @param list<int> $asked the block ids this request asked to buy */
+    private function savedResponse(Town $town, array $asked = [])
     {
         return response()->json([
+            // An id in `asked` and not in `owned` was refused: the client gives
+            // itself the price back.
+            'land' => $town->map === null ? null : ['owned' => $town->map['owned'], 'asked' => $asked],
             'saved_at' => $town->last_saved_at?->toIso8601String(),
             'save_version' => $town->save_version,
             'goals' => Goals::view(

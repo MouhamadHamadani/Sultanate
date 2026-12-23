@@ -226,11 +226,11 @@ const served = (g, x, y, size = 'medium') => {
     assert.equal(wide.at(5, 5).rotation, 90, 'found from a covered cell, on the east side');
 }
 
-/* ── a block still fits, and still refuses, on the smallest legal town ── */
+/* ── a block still fits, and still refuses, on a small open grid ──────── */
 {
-    // town_size_bounds.min is 12 and the smallest preset is 16x14, so a 3x3 is
-    // a real fraction of the map. Nothing about the block maths is relative to
-    // the grid, but that is worth an assertion rather than an assumption.
+    // On 12x12 a 3x3 is a real fraction of the map. Nothing about the block
+    // maths is relative to the grid, but that is worth an assertion rather than
+    // an assumption.
     const tiny = (w, h) => new Grid({ w, h, tiles: [], placeables: P, sizes: SIZES });
 
     for (const [w, h] of [[12, 12], [16, 14]]) {

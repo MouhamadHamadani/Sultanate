@@ -52,6 +52,17 @@ Route::middleware('auth')->group(function () {
                 // `connected_to_*` are sent for completeness; the client recomputes
                 // both from the grid on boot rather than trusting stored ones.
                 'tiles' => $tiles,
+                // Null is an open grid: everything buildable, nothing to buy.
+                'world' => $town->map === null ? null : [
+                    'terrain' => $town->map['terrain'],
+                    'block' => $town->map['block'],
+                    'owned' => $town->map['owned'],
+                    'bought' => $town->map['bought'],
+                    'priceStep' => config('sultanate.world.price_step'),
+                    'riverReach' => config('sultanate.world.river_reach'),
+                    // map.was is [w, h, ox, oy]: a town moved onto its map.
+                    'origin' => array_slice($town->map['was'] ?? [0, 0, 0, 0], 2),
+                ],
                 'placeables' => config('sultanate.placeables'),
                 'sizes' => config('sultanate.sizes'),
                 'defaultSize' => config('sultanate.default_size'),

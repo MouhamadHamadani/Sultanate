@@ -176,6 +176,21 @@
                     <span class="font-mono text-[11px] whitespace-nowrap text-[#4a3d29]">no refund</span>
                 </button>
 
+                {{-- Not a placeable either: the blocks and their prices are
+                     drawn on the map. An open-grid town has no land to buy. --}}
+                @if ($boot['world'])
+                    <button data-tool="land"
+                            class="flex w-full items-center gap-3 border-b border-[#1a150e] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
+                        <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
+                              data-part="glyph">▦</span>
+                        <span class="flex-1">
+                            <span class="block text-[13px] leading-tight font-medium text-parchment">Buy land</span>
+                            <span class="mt-0.5 block text-[11px] leading-snug text-muted">Grow the town, a block at a time</span>
+                        </span>
+                        <span class="font-mono text-[11px] whitespace-nowrap text-[#4a3d29]">no refund</span>
+                    </button>
+                @endif
+
                 {{-- Shown only while a placeable with size variants is selected;
                      main.js fills in each tier's price and greys the locked ones. --}}
                 <div class="hidden border-t border-hairline px-3.5 py-2.5" data-hud="sizes">
@@ -242,12 +257,27 @@
                  data-hud="alert"></div>
         </div>
 
-        {{-- ── rank-up banner and goal notice ─────────────────────────── --}}
-        {{-- The takeover card's shape in gold rather than rust: good news. Each
-             hides itself after a few seconds and never takes a click, so it
-             cannot get between the player and the map. One column, so that
-             when both are up they stack rather than overlap. --}}
+        {{-- ── buy-land card, rank-up banner and goal notice ──────────── --}}
+        {{-- The takeover card's shape in gold rather than rust: good news. The
+             banner and the notice hide themselves after a few seconds and never
+             take a click, so they cannot get between the player and the map.
+             One column, so that whatever is up stacks rather than overlaps; the
+             buy-land card comes first, so that nothing arriving can move its Buy
+             under a waiting pointer. The ledger below shares its z-index and so
+             covers all three. --}}
         <div class="pointer-events-none absolute top-[70px] left-1/2 z-10 flex w-80 -translate-x-1/2 flex-col gap-3">
+            <div class="pointer-events-auto hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
+                 data-hud="buy-land">
+                <div class="label-mono mb-3 text-gold">Buy this block</div>
+                <div class="font-display text-xl text-parchment" data-part="price"></div>
+                <p class="mt-2 mb-4 text-xs leading-relaxed text-muted">Nothing is refunded.</p>
+                <div class="flex gap-3">
+                    <button data-part="buy"
+                            class="bg-gold px-5 py-2.5 text-sm font-semibold text-ink enabled:hover:bg-gold-bright disabled:cursor-default disabled:opacity-35">Buy</button>
+                    <button data-part="cancel"
+                            class="border border-edge px-4 py-2.5 text-sm text-muted hover:border-gold hover:text-gold">Cancel</button>
+                </div>
+            </div>
             <div class="hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
                  role="status" data-hud="rankup">
                 <div class="label-mono mb-3 text-gold">New rank</div>

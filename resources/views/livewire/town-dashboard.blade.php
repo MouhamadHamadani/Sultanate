@@ -63,8 +63,8 @@
                 @endforeach
             </div>
 
-            {{-- isset, as with $sizePreset below: $mode is client-supplied, and a bogus
-                 one has to survive long enough to render its own validation error. --}}
+            {{-- isset: $mode is client-supplied, and a bogus one has to survive
+                 long enough to render its own validation error. --}}
             @if (isset($modes[$mode]))
                 <p class="mt-2.5 text-[11px] leading-relaxed text-muted">{{ $modes[$mode]['desc'] }}</p>
             @endif
@@ -72,46 +72,7 @@
             @error('mode') <p class="mt-2.5 text-xs text-rust">{{ $message }}</p> @enderror
         </div>
 
-        <div class="mb-4">
-            <span class="label-mono mb-2 block">Town size</span>
-            <div class="flex gap-1.5">
-                @foreach ($sizes as $id => $s)
-                    <button type="button" wire:click="selectSize('{{ $id }}')"
-                            class="flex-1 border px-3 py-2 text-left {{ $sizePreset === $id ? 'border-gold text-gold' : 'border-edge text-dim hover:border-gold' }}">
-                        <span class="block text-[13px] font-medium">{{ $s['label'] }}</span>
-                        <span class="block font-mono text-[10px] leading-tight">{{ $s['w'] }} × {{ $s['h'] }}</span>
-                    </button>
-                @endforeach
-                <button type="button" wire:click="selectSize('custom')"
-                        class="flex-1 border px-3 py-2 text-left {{ $sizePreset === 'custom' ? 'border-gold text-gold' : 'border-edge text-dim hover:border-gold' }}">
-                    <span class="block text-[13px] font-medium">Custom</span>
-                    <span class="block font-mono text-[10px] leading-tight">{{ $sizeBounds['min'] }}–{{ $sizeBounds['max'] }}</span>
-                </button>
-            </div>
-
-            @if ($sizePreset === 'custom')
-                <div class="mt-2.5 flex gap-3">
-                    <label class="flex flex-1 flex-col gap-1.5">
-                        <span class="label-mono">Width</span>
-                        <input type="number" wire:model="customW" min="{{ $sizeBounds['min'] }}" max="{{ $sizeBounds['max'] }}"
-                               class="border border-edge bg-ink px-3 py-2 text-sm text-parchment outline-none focus:border-gold">
-                        @error('customW') <span class="text-xs text-rust">{{ $message }}</span> @enderror
-                    </label>
-                    <label class="flex flex-1 flex-col gap-1.5">
-                        <span class="label-mono">Height</span>
-                        <input type="number" wire:model="customH" min="{{ $sizeBounds['min'] }}" max="{{ $sizeBounds['max'] }}"
-                               class="border border-edge bg-ink px-3 py-2 text-sm text-parchment outline-none focus:border-gold">
-                        @error('customH') <span class="text-xs text-rust">{{ $message }}</span> @enderror
-                    </label>
-                </div>
-            {{-- isset, not @else: $sizePreset is client-supplied, and a bogus one
-                 has to survive long enough to render its own validation error. --}}
-            @elseif (isset($sizes[$sizePreset]))
-                <p class="mt-2.5 text-[11px] leading-relaxed text-muted">{{ $sizes[$sizePreset]['desc'] }}</p>
-            @endif
-
-            @error('sizePreset') <p class="mt-2.5 text-xs text-rust">{{ $message }}</p> @enderror
-        </div>
+        <p class="mb-4 text-[11px] leading-relaxed text-muted">Every town gets a map with a river and land to buy.</p>
 
         <button class="bg-gold px-6 py-3 text-sm font-semibold text-ink hover:bg-gold-bright">Found</button>
     </form>

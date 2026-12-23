@@ -396,6 +396,32 @@ export function describe(kind, cell = {}) {
 
 export const KINDS = Object.keys(BUILDERS);
 
+/** Which structure a cell should draw. */
+function kindOf(cell) {
+    if (cell.building) return cell.building;
+    if (cell.type === 'road') return 'road';
+    if (cell.type === 'water') return 'channel';
+    if (cell.type === 'residential') return 'housing';
+    return null;
+}
+
+/** What the cell at (x, y) of a Grid draws, as describe() gives it. */
+export function describeCell(grid, x, y, ruinedAt) {
+    const cell = grid.at(x, y);
+
+    return describe(kindOf(cell), {
+        x: x - grid.ox,
+        y: y - grid.oy,
+        watered: cell.watered,
+        ruined: cell.decay >= ruinedAt,
+        wear: Math.min(1, cell.decay / ruinedAt),
+        // Channels merge with their neighbours. The mask is a pure neighbour
+        // lookup, so nothing about it is stored.
+        mask: cell.type === 'water' ? grid.autotileMask(x, y, (n) => n.type === 'water') : 0,
+        level: grid.levelOf(cell),
+    });
+}
+
 /** Tallest point of a structure — used for the placement ghost. */
 export function heightOf(kind) {
     return describe(kind, { x: 0, y: 0 }).reduce(

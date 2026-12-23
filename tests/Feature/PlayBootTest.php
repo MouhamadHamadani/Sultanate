@@ -164,6 +164,31 @@ class PlayBootTest extends TestCase
         $this->assertSame([['id' => 'people_50', 'title' => config('sultanate.goals.0.title'), 'reward' => 100]], $boot['goals']['pending']);
     }
 
+    public function test_the_page_carries_the_land_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()
+            ->assertSee('data-tool="land"', false)
+            ->getContent();
+
+        // The parts are looked up inside the card, so they have to be in it.
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="buy-land".*?data-part="cancel"/s', $html, $m), 'buy-land card not found');
+        $this->assertStringContainsString('data-part="price"', $m[0]);
+        $this->assertStringContainsString('data-part="buy"', $m[0]);
+        $this->assertStringContainsString('Nothing is refunded', $m[0]);
+    }
+
+    public function test_an_open_town_offers_no_land(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot', 24, 20);
+
+        $this->actingAs($user)->get(route('play', $town))->assertOk()
+            ->assertDontSee('data-tool="land"', false);
+    }
+
     public function test_boot_carries_the_building_levels(): void
     {
         $boot = $this->boot();
