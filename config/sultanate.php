@@ -125,6 +125,15 @@ return [
     'save_limits' => ['max_speed' => 8, 'slack_ticks' => 10, 'treasury_slack' => 1.25, 'state_max_bytes' => 16384],
 
     /*
+     * Whether a save may build what the client would not have offered: off the
+     * grid, on top of another building, or above the town's rank
+     * (App\Support\SaveSpend::illegal). Every such build is logged ("save
+     * invalid"). With `enforce` off that is all; with it on, the tile also goes
+     * back to what was stored, or is dropped. The save is accepted either way.
+     */
+    'save_validation' => ['enforce' => false],
+
+    /*
      * Enough to lay a real opening rather than a fragment of one: a well (350),
      * one souk (220), a dozen road and channel tiles (~250) and six houses
      * (360) comes to ~1,180, and the town still has room to make a mistake and

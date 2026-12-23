@@ -6,6 +6,7 @@ use App\Models\Building;
 use App\Models\Tile;
 use App\Models\Town;
 use App\Support\SaveCeilings;
+use App\Support\SaveSpend;
 use App\Support\TownState;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -137,46 +138,79 @@ class TownSaveController extends Controller
                 'population' => $current->population,
                 'tick_count' => $current->tick_count,
             ];
+            // Keyed like the posted tiles, so enforcement can put one back.
             $storedTiles = $current->tiles()->where('type', '!=', 'empty')
-                ->with('building:id,tile_id,building_type')->get(['id', 'type', 'size', 'level'])
-                ->map(fn ($t) => [
-                    'type' => $t->type, 'size' => $t->size, 'level' => $t->level,
-                    'building' => $t->building?->building_type,
-                ])->all();
-            $postedTiles = $tiles->map(fn ($t) => [
-                'type' => $t['type'], 'size' => $t['size'] ?? null, 'level' => $t['level'] ?? null,
-                'building' => $t['building'] ?? null,
-            ])->values()->all();
+                ->with('building:id,tile_id,building_type')
+                ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'])
+                ->mapWithKeys(fn ($t) => [$t->x.':'.$t->y => $t->only(
+                    ['x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'],
+                ) + ['building' => $t->building?->building_type]]);
 
-            $safe = SaveCeilings::clamp(
-                ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
-                $stored, $storedTiles, $postedTiles, $elapsed,
-            );
-            $clamped = $safe['clamped'];
+            // Ceilings for a given layout: the stats, then the posted peak.
+            $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed) {
+                $old = $storedTiles->values()->all();
+                $new = $layout->values()->all();
 
-            // The posted peak gets the population ceiling too: run it through
-            // the same clamp as if it were the population, over the same tick
-            // window (the already-clamped count), and read the population back.
-            //
-            // Only a peak strictly above the stored one can change anything, so
-            // only that one is examined. An honest client re-posts its peak on
-            // every autosave, including after the town has shrunk below it; a
-            // peak that cannot raise the stored value is ignored, not clamped,
-            // so it neither flags nor logs.
-            $peak = 0;
-            if (isset($data['peak_population']) && $data['peak_population'] > $current->peak_population) {
-                $peakRun = SaveCeilings::clamp(
-                    ['treasury' => $safe['treasury'], 'population' => $data['peak_population'], 'tick_count' => $safe['tick_count']],
-                    $stored, $storedTiles, $postedTiles, $elapsed,
+                $safe = SaveCeilings::clamp(
+                    ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
+                    $stored, $old, $new, $elapsed,
                 );
-                $peak = $peakRun['population'];
-                if ($peak !== (int) $data['peak_population']) {
-                    $clamped[] = 'peak_population';
+
+                // The posted peak gets the population ceiling too: run it
+                // through the same clamp as if it were the population, over the
+                // same tick window (the already-clamped count), and read the
+                // population back.
+                //
+                // Only a peak strictly above the stored one can change anything,
+                // so only that one is examined. An honest client re-posts its
+                // peak on every autosave, including after the town has shrunk
+                // below it; a peak that cannot raise the stored value is
+                // ignored, not clamped, so it neither flags nor logs.
+                $peak = 0;
+                if (isset($data['peak_population']) && $data['peak_population'] > $current->peak_population) {
+                    $peak = SaveCeilings::clamp(
+                        ['treasury' => $safe['treasury'], 'population' => $data['peak_population'], 'tick_count' => $safe['tick_count']],
+                        $stored, $old, $new, $elapsed,
+                    )['population'];
+
+                    if ($peak !== (int) $data['peak_population']) {
+                        $safe['clamped'][] = 'peak_population';
+                    }
+                }
+
+                return [$safe, $peak];
+            };
+
+            [$safe, $peak] = $limit($tiles);
+
+            // Rank gates read the peak as this save leaves it: one reached
+            // since the last save counts.
+            $illegal = SaveSpend::illegal(
+                $storedTiles->values()->all(), $tiles->values()->all(),
+                $current->grid_w, $current->grid_h,
+                max($current->peak_population, $peak, $safe['population']),
+            );
+
+            if ($illegal) {
+                Log::warning('save invalid', ['town' => $town->id, 'tiles' => array_slice($illegal, 0, 20)]);
+
+                if (config('sultanate.save_validation.enforce')) {
+                    foreach ($illegal as ['x' => $x, 'y' => $y]) {
+                        $key = $x.':'.$y;
+                        if ($storedTiles->has($key)) {
+                            $tiles->put($key, $storedTiles->get($key));
+                        } else {
+                            $tiles->forget($key);
+                        }
+                    }
+
+                    // What never landed raises no ceiling either.
+                    [$safe, $peak] = $limit($tiles);
                 }
             }
 
-            if ($clamped) {
-                Log::warning('save clamped', ['town' => $town->id, 'fields' => $clamped]);
+            if ($safe['clamped']) {
+                Log::warning('save clamped', ['town' => $town->id, 'fields' => $safe['clamped']]);
             }
 
             // Server-owned high-water mark: never lowered, and every figure

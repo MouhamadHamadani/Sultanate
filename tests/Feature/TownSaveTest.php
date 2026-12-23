@@ -943,7 +943,8 @@ class TownSaveTest extends TestCase
     public function test_an_honest_level_3_town_is_not_clamped(): void
     {
         Log::spy();
-        $town = $this->townSavedAgo(60, ['treasury' => 1000, 'population' => 100]);
+        // peak 300: level 3 needs the Town rank.
+        $town = $this->townSavedAgo(60, ['treasury' => 1000, 'population' => 100, 'peak_population' => 300]);
         $tiles = array_merge(array_map(fn ($x) => $this->leveledHouse($x, 3), range(2, 11)), [$this->leveledSouk(3)]);
 
         // The posted layout is the only one that knows about the levels.
@@ -969,6 +970,146 @@ class TownSaveTest extends TestCase
             ->assertOk();
 
         $this->assertSame(17200, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    private function smallHouse(int $x, int $level = 1): array
+    {
+        return $this->leveledHouse($x, $level);
+    }
+
+    private function road(int $x): array
+    {
+        return ['x' => $x, 'y' => 6, 'type' => 'road', 'connected_to_water' => false, 'building' => null,
+            'size' => 'medium', 'level' => 1];
+    }
+
+    private function well(int $x): array
+    {
+        return ['x' => $x, 'y' => 8, 'type' => 'service', 'connected_to_water' => true, 'building' => 'well',
+            'size' => 'medium', 'level' => 1];
+    }
+
+    /** Post a layout with the clock paused, so the treasury only moves by what was spent. */
+    private function paused(Town $town, int $treasury, array $tiles): void
+    {
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($tiles, [
+                'treasury' => $treasury, 'population' => 0, 'tick_count' => 41,
+            ]))
+            ->assertOk();
+
+        $this->assertSame($treasury, $town->fresh()->treasury);
+    }
+
+    public function test_honest_building_is_neither_clamped_nor_flagged(): void
+    {
+        Log::spy();
+        $town = $this->townSavedAgo(15, ['treasury' => 3000, 'peak_population' => 100]);
+
+        // Several purchases at once: 350 + 10 + 60.
+        $this->paused($town, 2580, [$this->well(1), $this->road(1), $this->smallHouse(1)]);
+        // Buy and demolish inside one window: a road bought, the house gone.
+        $this->paused($town, 2560, [$this->well(1), $this->road(1), $this->road(2)]);
+        // Buy, then upgrade: 60, then 45 more.
+        $this->paused($town, 2500, [$this->well(1), $this->road(1), $this->road(2), $this->smallHouse(1)]);
+        $this->paused($town, 2455, [$this->well(1), $this->road(1), $this->road(2), $this->smallHouse(1, 2)]);
+
+        // Upkeep alone can take the treasury below zero.
+        $town->update(['treasury' => -40]);
+        $this->paused($town, -40, [$this->well(1)]);
+
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    private function tileAt(Town $town, int $x, int $y)
+    {
+        return $town->tiles()->where(['x' => $x, 'y' => $y])->first();
+    }
+
+    /** A level 2 house (needs Village) and a mosque (needs City), posted by a hamlet. */
+    private function postAboveRank(Town $town): void
+    {
+        $mosque = ['x' => 8, 'y' => 8, 'type' => 'service', 'connected_to_water' => false, 'building' => 'mosque',
+            'size' => 'small', 'level' => 1];
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->smallHouse(2, 2), $mosque, $this->road(3)], [
+                'treasury' => 100, 'population' => 0, 'tick_count' => 41,
+            ]))
+            ->assertOk();
+    }
+
+    public function test_shadow_mode_logs_an_illegal_build_and_stores_it(): void
+    {
+        $this->assertFalse(config('sultanate.save_validation.enforce'));
+        $town = $this->townSavedAgo(15);
+        $this->paused($town, 4060, [$this->smallHouse(2)]);
+        Log::spy();
+
+        $this->postAboveRank($town);
+
+        $this->assertSame(2, $this->levelAt($town, 2, 2));
+        $this->assertSame('service', $this->tileAt($town, 8, 8)->type);
+        $this->assertSame(1, Building::count());
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => $message === 'save invalid'
+                && $context['town'] === $town->id
+                && $context['tiles'] === [['kind' => 'level', 'x' => 2, 'y' => 2], ['kind' => 'rank', 'x' => 8, 'y' => 8]])
+            ->once();
+    }
+
+    public function test_enforce_mode_reverts_or_drops_an_illegal_build(): void
+    {
+        config(['sultanate.save_validation.enforce' => true]);
+        $town = $this->townSavedAgo(15);
+        $this->paused($town, 4060, [['decay' => 30] + $this->smallHouse(2)]);
+        Log::spy();
+
+        $this->postAboveRank($town);
+
+        // The house goes back to what was stored, the mosque never lands, and
+        // the legal road beside them is kept.
+        $house = $this->tileAt($town, 2, 2);
+        $this->assertSame([1, 30, 'residential'], [(int) $house->level, $house->decay, $house->type]);
+        $this->assertSame('empty', $this->tileAt($town, 8, 8)->type);
+        $this->assertSame('road', $this->tileAt($town, 3, 6)->type);
+        $this->assertSame(0, Building::count());
+
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message) => $message === 'save invalid')->once();
+    }
+
+    public function test_a_dropped_house_raises_no_population_ceiling(): void
+    {
+        config(['sultanate.save_validation.enforce' => true]);
+        $town = $this->townSavedAgo(100);
+        $large = ['size' => 'large'] + $this->smallHouse(2);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$large], [
+                'population' => 132, 'tick_count' => 141, 'peak_population' => 132,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(0, $town->fresh()->population);
+        $this->assertSame(0, $town->fresh()->peak_population);
+    }
+
+    public function test_the_peak_reached_in_this_window_unlocks_the_build(): void
+    {
+        Log::spy();
+        $town = $this->townSavedAgo(100, ['population' => 96, 'peak_population' => 96]);
+        $homes = array_map(fn ($x) => $this->smallHouse($x), range(2, 11));
+        $souk = $this->leveledSouk(1);
+
+        // 100 was reached and lost between saves; the meat souk needs it.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([...$homes, $souk], [
+                'population' => 99, 'tick_count' => 141, 'peak_population' => 100,
+            ]))
+            ->assertOk();
+
         Log::shouldNotHaveReceived('warning');
     }
 }
