@@ -313,7 +313,8 @@ Since batch 5 unmet demands and the tax setting also scale the cap (below). Like
 the cap, they touch only growth above the peak.
 
 ### Size tiers
-Small, medium and large apply to housing, souk, watchtower, hakim and mosque.
+Small, medium and large apply to housing, the souks, watchtower, hakim, mosque and
+school.
 One multiplier table scales cost, upkeep and then either `households` (housing)
 or `radius` (services).
 
@@ -509,8 +510,8 @@ save is an ordinary one — a 4xx here would be fatal to the client.
 
 | Rank | Peak population | Unlocks (`rank` on the placeable) |
 |---|---|---|
-| Hamlet | 0 | road, housing plot, water channel, well, date souk, watchtower |
-| Village | 100 | meat souk, wool souk |
+| Hamlet | 0 | road, housing plot, water channel, well, date souk, date grove, watchtower |
+| Village | 100 | meat souk, wool souk, fish souk, livestock farm, camel yard, fishing dock, school, city hall |
 | Town | 300 | hakim's house, palm garden |
 | City | 600 | friday mosque, and the `large` size tier |
 
@@ -1060,7 +1061,8 @@ houses pays for their producers too.
 
 **One figure was tuned: school upkeep, 18 → 12 a day.** Cost stayed 400,
 `tick.arrivals` and every other number are unchanged. With 18 the script's main
-run stopped in debt on day 544 of seed 1. At Village the river leaves seed 1's
+run stopped in debt on day 544 of seed 1, at 300 people (Town rank), with a net
+of −12 a day. At Village the river leaves seed 1's
 first houses in one long line, which needs three schools; with the hall that was
 74 a day against a net of about 85. At cost 400 every upkeep from 14 up put a
 seed in debt and 8 to 13 passed; a cost of 300 only moved the edge to 15, so the
@@ -1339,8 +1341,8 @@ Batch 5, measured on 2026-12-23 against branch `v1-batch-5-civic`:
 nine scripts; `npm run build` clean (before the school retune, a config-only
 change); `node scripts/pacing.mjs` matching §7. On the dev MySQL database (dumped
 first) the demand grace migration ran, was rolled back one step and run again;
-the dev town has `demands_from` 448 on day 348. **No browser check has been done
-yet** (item 8 below).
+the dev town has `demands_from` 448 on day 348. The browser check came after
+(item 8 below).
 
 What the automated tests cover is the rules and the endpoint. What they do not cover is
 anything that needs a DOM or a GPU — those were checked by hand, under "NOT
@@ -1545,23 +1547,33 @@ verified", items 5 and 6.
          (§11 4ae).*
    - [x] Landing and sign-in scenes still draw souks with coloured awnings.
 
-8. **Batch 5 in the browser: not yet done.**
+8. **Batch 5 in the browser: checked on 2026-12-23,** on throwaway towns, on the
+   local dev server.
 
-   - [ ] A new town shows no demands until it is a Village.
-   - [ ] The school demand appears at Village, and building schools shrinks its
-         count.
-   - [ ] Arrivals are visibly slower with the demand ignored than met.
-   - [ ] A city hall can be built once and no more.
-   - [ ] Each tax setting changes the ledger's income, survives a reload, and
-         goes back to Normal when the city hall is demolished.
-   - [ ] A copy of the dev town shows the notice and is not slowed until the days
-         run out.
-   - [ ] Play at 1x and 8x with each tax setting writes no `save clamped` or
+   - [x] A new town shows no demands panel; the school and city hall are locked
+         until Village.
+   - [x] The school demand appears on reaching Village, and building schools
+         shrinks it: from 28 to 6 of 28 houses not reached, and the slowing from
+         30% to 11%. The house inspector shows "Missing".
+   - [x] Arrivals are slower with the demand ignored: in ten days from 360 people
+         the grace copy gained 22, the unprotected copy 15.
+   - [x] A city hall can be built once and no more.
+   - [x] Low, Normal and High put the ledger's income at 248, 310 and 372 in one
+         town; High survives a reload; with the hall demolished the setting reads
+         Normal, and a rebuilt hall returns to High.
+   - [x] A copy of the dev town on its grace shows both notices, lists demands and
+         is not slowed; when the grace ends the notice goes and slowing starts.
+   - [x] Play at 1x and 8x at each tax setting wrote no `save clamped` or
          `save invalid` line.
+   - [x] The landing and sign-in scenes render without console errors.
    - [ ] The new panel entries, panels and notices fit at 1280×600 and 1100 px
-         wide, with the alert card up.
+         wide, with the alert card up. *At Town rank everything fitted at both
+         sizes; at City rank the top-centre notices overlapped the demands panel.
+         Fixed since, and not yet measured again.*
    - [ ] The school's and city hall's box shapes and thumbnails read as
-         buildings.
+         buildings. *Not checked.*
+
+   Not checked: relaxed mode in the browser; a fallen town.
 
 ---
 
@@ -1903,10 +1915,7 @@ houses already standing, so the player may have to demolish one.
 clamped. A demolished hall also leaves the setting stored, so the next one starts
 on it.
 
-5e. **Small civic gaps, seen in review.** A player who cannot afford a second
-city hall is told "treasury short", not "one city hall is enough". With a demand
-active and no served house the panel reads "every house reached". The census's
-demand values may wrap. `previewUpgrade` repeats `taxOf`'s formula (older than
+5e. **Small civic gaps, seen in review.** The census's demand values may wrap. `previewUpgrade` repeats `taxOf`'s formula (older than
 this batch). No test tells whether `SaveCeilings` applies the tax rate inside the
 rounding or after it, and `civic.test.mjs`'s "door to the south" note is not
 asserted.

@@ -427,7 +427,8 @@ throwaway towns; the one box left open is in §9 item 7.
 
 Branch `v1-batch-5-civic`. Rules and figures are in `REPORT.md` §6 ("Demands",
 "The city hall and the tax setting"), §7 and §10; open items in §11 (5a–5f).
-**Not yet checked in a browser** (§9 item 8).
+Checked in a browser on 2026-12-23 on throwaway towns; the boxes left open are in
+§9 item 8.
 
 - **Residents ask for services:** learning (school) from Village, health (hakim)
   from Town, faith (mosque) from City, by the peak. A building names what it
