@@ -130,7 +130,19 @@ export function supplyRow(grid, x, y, left) {
     const producer = Object.values(grid.placeables).find((q) => q.supplies === p.category);
     const grace = left ? ` (full tax for ${daysText(left)})` : '';
 
-    return ['Supply', `No supplies — join a ${producer.label.toLowerCase()} by road${grace}`];
+    return ['Supply', `No supplies — needs a ${producer.label.toLowerCase()} with room, joined by road${grace}`];
+}
+
+/**
+ * The inspector rows a souk or producer shows: the "—" ones are dropped, so its
+ * buttons stay above the panel's fold. Rows are `[label, value, classes]`; a
+ * half-width one left alone at the end takes the whole line.
+ */
+export function trimRows(rows) {
+    const kept = rows.filter(([, v]) => v !== '—');
+    const halves = kept.filter(([, , wide]) => !wide);
+    if (halves.length % 2) halves.at(-1)[2] = 'col-span-2';
+    return kept;
 }
 
 /** The notice an old town carries through its grace, or '' when there is nothing to warn of. */

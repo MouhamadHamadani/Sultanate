@@ -8,7 +8,7 @@
 import { Grid } from './grid.js';
 import {
     tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare,
-    graceLeft, supplyRow, supplyNotice, FAULT,
+    graceLeft, supplyRow, supplyNotice, trimRows, FAULT,
 } from './tick.js';
 import {
     emptyAtBoot, newRuleAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker,
@@ -433,7 +433,7 @@ function paintInspector() {
         return `${taxOf(grid, cell, K, grid.tradeCoverage(supplyShare(K, today()))[i])}/day`;
     };
 
-    const rows = [
+    let rows = [
         ['Cell', span > 1 ? `${x}, ${y} — ${span}×${span}` : `${x}, ${y}`],
         ['Type', ruined ? 'ruin' : cell.type],
         ['Size', built?.sizes ? (sizes[cell.size]?.label ?? cell.size) : '—'],
@@ -454,8 +454,9 @@ function paintInspector() {
     ];
 
     // First and full width: it is a sentence, and what a half-tax souk is here for.
+    // Only souks and producers have one; theirs also drop the rows with nothing to say.
     const supply = supplyRow(grid, x, y, graceLeft(today()));
-    if (supply) rows.unshift([...supply, 'col-span-2']);
+    if (supply) rows = trimRows([[...supply, 'col-span-2'], ...rows]);
 
     box.innerHTML = `
         <div class="border-b border-hairline px-4 py-3">
@@ -1082,6 +1083,7 @@ function frame(now) {
                 derived.income = tick(grid, today(), K).income;
                 scene.starves = starves();
                 scene.rebuild();
+                paintInspector(); // else it still promises a day of full tax
             }
             peak = Math.max(peak, stats.population);
 

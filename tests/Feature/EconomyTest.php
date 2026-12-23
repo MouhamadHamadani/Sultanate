@@ -350,6 +350,14 @@ class EconomyTest extends TestCase
         // whichever the catalog listed last, losing the category outright.
         $types = array_column($souks, 'building');
         $this->assertSame($types, array_unique($types), 'each souk variant needs a distinct building type');
+
+        // With no producer a souk sits at half tax for good; with two, the
+        // inspector names only the first.
+        $producers = array_count_values(array_filter(array_column($this->placeables(), 'supplies')));
+
+        foreach ($souks as $id => $souk) {
+            $this->assertSame(1, $producers[$souk['category']] ?? 0, "[{$id}] needs exactly one producer of its good");
+        }
     }
 
     public function test_a_second_souk_category_cannot_pay_for_itself(): void

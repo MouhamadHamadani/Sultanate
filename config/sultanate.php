@@ -264,17 +264,18 @@ return [
             'desc' => 'Nine cells of water reach',
         ],
         /*
-         * Three souks, one per trade good. Identical economically — same cost,
+         * Four souks, one per trade good. Identical economically — same cost,
          * upkeep, radius and tax role as the single souk they replace — so a
-         * town that builds one of each pays three times the upkeep for exactly
-         * the same tax. What the extra two buy is `category` coverage, which
-         * only speeds growth (see 'growth_bonus_per_category' below).
+         * town that builds one of each pays four times the upkeep for exactly
+         * the same tax. What the extra ones buy is `category` coverage, which
+         * only speeds growth, and counts at most three goods (see
+         * 'growth_bonus_per_category' and 'max_growth_goods' below).
          *
          * Each carries its own `building` type rather than sharing 'souk'.
-         * building_type is the only thing a service tile persists, so three
+         * building_type is the only thing a service tile persists, so four
          * variants sharing one would come back from a save as whichever
          * variant the catalog happened to list last, losing the category.
-         * They still draw the same stall — buildings.js keys all three to one
+         * They still draw the same stall — buildings.js keys all four to one
          * builder and swaps the awning colour.
          */
         'souk_meat' => [
@@ -709,8 +710,9 @@ return [
         'homeless_leave_share' => 0.25,
 
         /*
-         * Souk categories. A served home grows faster for each of the three
-         * trade goods that reaches it — 1x at none, 1.45x at all three.
+         * Souk categories. A served home grows faster for each trade good that
+         * reaches it, counting at most three of the four — 1x at none, 1.45x at
+         * three.
          *
          * Chosen against the same two reference towns as the tax numbers, and
          * deliberately the *only* thing categories touch:
@@ -729,7 +731,7 @@ return [
          * reached home takes in, and the town's `arrivals` cap: each good adds
          * 0.15 of the band's rate once it reaches as many homes as that rate
          * brings people a day (less for fewer), and a home no souk reaches
-         * never lowers it. So all three goods bring people up to 1.45x as
+         * never lowers it. So three goods bring people up to 1.45x as
          * fast. Worth 440 and 10/day to a player racing the leaderboard's
          * peak-population metric, never worth it to one who just wants the town
          * solvent.
