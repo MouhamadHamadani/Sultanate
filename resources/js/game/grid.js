@@ -355,16 +355,19 @@ export class Grid {
     /**
      * Why this spot refuses this placeable whatever is cleared off it: the
      * ground itself (see blockedReason), `'not on the river'`, or `'river not
-     * yours'` when the only river beside it is on land the town does not own.
-     * Null otherwise, including for a spot that is only occupied or runs off the
-     * map.
+     * yours'` when the only river beside it is on land the town does not own,
+     * or `'one only'` when the town already has `limit` of it. Null otherwise,
+     * including for a spot that is only occupied or runs off the map.
      */
     refusalReason(x, y, toolId, size = this.defaultSize) {
         const n = this.footprintFor(toolId, size);
         const ground = this.block(x, y, n)?.map(([cx, cy]) => this.blockedReason(cx, cy)).find(Boolean);
         if (ground) return ground;
 
-        if (!this.placeables[toolId]?.needs_river) return null;
+        const p = this.placeables[toolId];
+        if (p?.limit && this.cells.filter((c) => this.placeableAt(c) === p).length >= p.limit) return 'one only';
+
+        if (!p?.needs_river) return null;
 
         const river = (_, nx, ny) => this.terrainAt(nx, ny) === 'r';
         const ours = (c, nx, ny) => river(c, nx, ny) && this.owns(nx, ny);
@@ -470,12 +473,17 @@ export class Grid {
      * for souks — the trade good it deals in and its tax bonus.
      */
     sources(role) {
+        return this._sources((p) => p.role === role);
+    }
+
+    /** sources(), for any test of the placeable. */
+    _sources(match) {
         const out = [];
         for (let y = 0; y < this.h; y++) {
             for (let x = 0; x < this.w; x++) {
                 const c = this.at(x, y);
                 const p = c.building && this.byBuilding[c.building];
-                if (p && p.role === role) {
+                if (p && match(p)) {
                     // Two points, deliberately. (x, y) is the anchor cell — a
                     // real grid square, which is what the water flood walks and
                     // what the inspector looks a building up by. (cx, cy) is the
@@ -773,6 +781,32 @@ export class Grid {
         for (const s of this.sources(role)) this._stamp(mask, s);
 
         return mask;
+    }
+
+    /**
+     * How far each demand in `needs` (the `meets` ids) is answered: of the
+     * served houses still standing, how many are inside the radius of a building
+     * that meets it. `label` is that building's name.
+     */
+    demands(needs, ruinedAt = Infinity) {
+        const homes = this.homes(ruinedAt).filter((h) => h.served && !h.ruined);
+
+        return needs.map((need) => {
+            const mask = new Uint8Array(this.w * this.h);
+            for (const s of this._sources((p) => p.meets === need)) this._stamp(mask, s);
+
+            return {
+                need,
+                label: Object.values(this.placeables).find((p) => p.meets === need)?.label,
+                homes: homes.length,
+                reached: homes.filter((h) => mask[this.idx(h.x, h.y)]).length,
+            };
+        });
+    }
+
+    /** Does the town's seat stand. */
+    hall() {
+        return this.cells.some((c) => this.placeableAt(c)?.hall);
     }
 
     /**

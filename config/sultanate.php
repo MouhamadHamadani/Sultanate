@@ -168,7 +168,11 @@ return [
      *   tile     - what Tile.type becomes when this is placed
      *   building - Building.building_type, or null when the tile alone carries it
      *   radius   - coverage radius in cells, null for non-service placeables
-     *   role     - what it does: water | tax | order | supply | null
+     *   role     - what it does: water | tax | order | supply | civic | null
+     *   meets    - the demand its radius answers (see 'unmet_demand_floor').
+     *              Residents ask for it from the building's `rank` on.
+     *   hall     - true for the town's seat (Grid#hall)
+     *   limit    - the most of it a town may have standing
      *   supplies - (supply) the trade good it sends along the road
      *   feeds    - (supply) the most souks of that good one can feed
      *   needs_river - true when a side of it must touch the river
@@ -439,6 +443,7 @@ return [
             // order building, half the mosque's reach at a third of its cost.
             'radius' => 6,
             'role' => 'order',
+            'meets' => 'health',
             'group' => 'services',
             'rank' => 'town',
             'faces' => true,
@@ -454,6 +459,7 @@ return [
             'building' => 'mosque',
             'radius' => 11,
             'role' => 'order',
+            'meets' => 'faith',
             'group' => 'services',
             'rank' => 'city',
             'faces' => true,
@@ -462,6 +468,40 @@ return [
             'sizes' => true,
             'glyph' => '☪',
             'desc' => 'Order across eleven cells',
+        ],
+        // Civic buildings keep no order: the school answers a demand and the
+        // city hall is the town's seat.
+        'school' => [
+            'label' => 'School',
+            'tile' => 'service',
+            'building' => 'school',
+            'radius' => 7,
+            'role' => 'civic',
+            'meets' => 'learning',
+            'group' => 'services',
+            'rank' => 'village',
+            'faces' => true,
+            'cost' => 400,
+            'upkeep' => 18,
+            'sizes' => true,
+            'glyph' => '✎',
+            'desc' => 'Learning across seven cells',
+        ],
+        'city_hall' => [
+            'label' => 'City hall',
+            'tile' => 'service',
+            'building' => 'city_hall',
+            'radius' => null,
+            'role' => 'civic',
+            'hall' => true,
+            'limit' => 1,
+            'group' => 'services',
+            'rank' => 'village',
+            'faces' => true,
+            'cost' => 600,
+            'upkeep' => 20,
+            'glyph' => '♜',
+            'desc' => 'The seat of the town; one only',
         ],
         'garden' => [
             'label' => 'Palm garden',
@@ -750,6 +790,14 @@ return [
          * pacing above holds.
          */
         'max_growth_goods' => 3,
+
+        /*
+         * Demands. Residents ask for what each unlocked `meets` building gives;
+         * the share of served houses it reaches, averaged over the demands,
+         * scales the town's `arrivals` from this (none reached) up to 1 (all
+         * reached). Regrowth up to the peak is not slowed and nobody leaves.
+         */
+        'unmet_demand_floor' => 0.5,
 
         /*
          * Visible decline. A neglected house takes 16 to 48 days to fall,

@@ -5,7 +5,7 @@
     "scripts": {
         "build": "vite build",
         "dev": "vite",
-        "test": "node tests/js/grid-tick.test.mjs && node tests/js/buildings.test.mjs && node tests/js/thumbnails.test.mjs && node tests/js/progression.test.mjs && node tests/js/save.test.mjs && node tests/js/goals.test.mjs && node tests/js/land.test.mjs && node tests/js/supply.test.mjs"
+        "test": "node tests/js/grid-tick.test.mjs && node tests/js/buildings.test.mjs && node tests/js/thumbnails.test.mjs && node tests/js/progression.test.mjs && node tests/js/save.test.mjs && node tests/js/goals.test.mjs && node tests/js/land.test.mjs && node tests/js/supply.test.mjs && node tests/js/civic.test.mjs"
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.0.0",

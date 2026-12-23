@@ -161,12 +161,13 @@ export function supplyNotice(left, share) {
  * `goods[g]` is how many served houses trade good `g` reaches. Each good adds
  * `b` of the rate, over at most as many houses as the rate has people in ten
  * days, so it only ever adds: a house no souk reaches changes nothing. Only the
- * `most` goods that reach the most houses count.
+ * `most` goods that reach the most houses count. `factor` scales the whole
+ * figure; unmet demands bring it under 1.
  */
-export function arrivalsOn(day, population, table, goods = [], b = 0, most = Infinity) {
+export function arrivalsOn(day, population, table, goods = [], b = 0, most = Infinity, factor = 1) {
     const per10 = table.findLast(([from]) => population >= from)[1];
     const best = [...goods].sort((x, y) => y - x).slice(0, most);
-    const total = per10 + b * best.reduce((n, homes) => n + Math.min(homes * 10, per10), 0);
+    const total = factor * (per10 + b * best.reduce((n, homes) => n + Math.min(homes * 10, per10), 0));
     // Divided last, so whole rates stay whole: no float drift across days.
     const by = (d) => Math.floor((d * total) / 10);
 
@@ -202,6 +203,7 @@ export function homelessAlert(grid, K, { population, peak, canFall, fall }) {
  * `stats.peak`, optional, is the most people the town has held. Regrowth up to it
  * is not capped, and the daily loss is scaled by how full it ever made the houses.
  * `stats.supplyFrom`, optional, is the first day an unfed souk collects short.
+ * `stats.needs`, optional, is the demands residents have (activeNeeds()).
  */
 export function tick(grid, stats, K) {
     const trade = grid.tradeCoverage(supplyShare(K, stats)); // 0 where no souk reaches
@@ -262,6 +264,14 @@ export function tick(grid, stats, K) {
 
     const orderLevel = clamp(100 - K.order_penalty_per_uncovered * uncovered, 0, 100);
 
+    // Unmet demands slow newcomers, and nothing else: the mean share of served
+    // houses reached, lifted onto `unmet_demand_floor`..1.
+    const demands = grid.demands(stats.needs ?? [], K.ruined_at);
+    const floor = K.unmet_demand_floor ?? 1;
+    const demandFactor = demands.length && served
+        ? floor + (1 - floor) * (demands.reduce((n, d) => n + d.reached / served, 0) / demands.length)
+        : 1;
+
     // A home grows when it is served and the town is orderly enough; every
     // other home bleeds people, scaled by how full the town was at its best.
     const growing = orderLevel > K.order_floor_for_growth ? served : 0;
@@ -293,7 +303,8 @@ export function tick(grid, stats, K) {
     let population = stats.population + K.growth_per_tick * growth - loss;
     if (population > stats.population) {
         const arrivals = K.arrivals
-            ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, goodHomes, K.growth_bonus_per_category ?? 0, K.max_growth_goods)
+            ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, goodHomes,
+                K.growth_bonus_per_category ?? 0, K.max_growth_goods, demandFactor)
             : Infinity;
         population = Math.min(population, capacity, Math.max(stats.peak ?? 0, stats.population + arrivals));
     }
@@ -324,6 +335,8 @@ export function tick(grid, stats, K) {
         capacity,
         uncovered,
         served,
+        demands,
+        demandFactor,
         // Fed but cut off from the road network: earns nothing, grows nothing,
         // and is the failure the player is least likely to guess at.
         stranded: homes.filter((h) => h.watered && !h.roaded).length,

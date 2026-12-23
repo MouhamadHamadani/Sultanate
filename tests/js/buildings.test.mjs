@@ -18,7 +18,7 @@ const finite = (n) => Number.isFinite(n);
             'road', 'channel', 'housing', 'well',
             'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish',
             'date_grove', 'livestock_farm', 'camel_yard', 'fishing_dock',
-            'watchtower', 'hakim', 'mosque', 'garden',
+            'watchtower', 'hakim', 'mosque', 'school', 'city_hall', 'garden',
         ],
         'every building type in the catalog has geometry keyed to it',
     );
