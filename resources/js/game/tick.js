@@ -203,7 +203,7 @@ export function tick(grid, stats, K) {
     const orderLevel = clamp(100 - K.order_penalty_per_uncovered * uncovered, 0, 100);
 
     // A home grows when it is served and the town is orderly enough; every
-    // other home bleeds people at the same flat rate.
+    // other home bleeds people, scaled by how full the town was at its best.
     const growing = orderLevel > K.order_floor_for_growth ? served : 0;
     // The same houses, weighted by how many trade goods reach them. Rounded
     // once at the end rather than per house, so the bonus is not lost to

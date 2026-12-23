@@ -83,7 +83,10 @@ is merged by Mouhamad.
 2. **Goals engine and HUD.** Config-driven goals (chains, rewards in coins or
    unlocks), progress computed on the server from stored facts, a goals panel
    showing the next two or three, rewards accounted in the treasury ceiling.
-   *Prompt: `BATCH-2-PROMPT.md`.*
+   *Prompt: `BATCH-2-PROMPT.md`.* Built with coin rewards only; unlock rewards
+   were left out. The climb was retuned first: 100 / 300 / 600 / 1,000 people on
+   about days 30 / 120 / 300 / 600 (targets approved 2026-12-23). Money now piles
+   up late in that climb, so a later batch needs something to spend it on.
 3. **World.** Seeded terrain (river, hills, mountains, blocked tiles), bigger
    default town, buy-more-land expansion, the grid growing without breaking saves.
 4. **Economy depth.** Producer buildings and supply connections for the souks,

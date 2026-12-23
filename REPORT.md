@@ -115,7 +115,7 @@ tick_count      int unsigned     MUL
 save_version    int unsigned           optimistic concurrency
 last_saved_at   timestamp NULL
 fallen_at       timestamp NULL         set once when a survival town falls; final
-state           json                   default '{}'  versioned, empty until batch 2
+state           json                   default '{}'  versioned; the goal keys (§6 "Goals")
 state_version   smallint unsigned      default 1
 created_at / updated_at
 ```
@@ -284,6 +284,19 @@ Grows by 1/tick per fed house while order is above the floor, shrinks by 1/tick
 per house that is dry or ruined. The capacity ceiling is applied **upward only** —
 when capacity collapses the town empties household by household instead of
 evaporating in a single tick.
+
+Since batch 2 two town-wide rules sit on top of that:
+
+- **A cap on new arrivals** (`tick.arrivals`, newcomers per 10 days by current
+  population: 29 from 0, 19 from 100, 15 from 300, 12 from 600). Trade goods raise
+  it by `growth_bonus_per_category` for each home they reach, up to the rate, so
+  one more unsouked house never slows a town. The cap applies only **above the
+  town's peak**: people lost to a mistake come back at the old per-house rate.
+- **Losses follow how full the town was at its best.** A day's loss is one per
+  dry, ruined or unordered house, times `min(1, peak / room)`, rounded up, where
+  `room` is what all the houses together hold. A town that has filled its houses
+  behaves as before; one that laid far more houses than it has people for empties
+  in about as many days, not several times faster.
 
 ### Size tiers
 Small, medium and large apply to housing, souk, watchtower, hakim and mosque.
@@ -574,8 +587,44 @@ keys, each owned by the client or the server, an upgrade chain between versions,
 and a sanitiser that drops what it does not know and caps the size at
 `save_limits.state_max_bytes` (16 KB), applied to client keys only. Server keys
 are kept as stored, and a stored version newer than the code's is left alone.
-Nothing is ever rejected. The schema is
-empty today, so every town stores `{}`.
+Nothing is ever rejected. The schema holds
+two server keys, `goals_done` and `goals_pending`; a `state` posted by a client
+can neither write nor drop them.
+
+### Goals
+`config('sultanate.goals')`, judged by `App\Support\Goals` (pure) on the stored
+layout and peak population after every accepted save. Three chains; the panel
+shows the first open goal of each.
+
+| chain | goal | coins |
+|---|---|---:|
+| people | reach 50 / 100 / 300 / 600 / 1,000 people | 100 / 150 / 300 / 600 / 1,200 |
+| building | 10 houses, 25 houses, all three souk goods (Village), 50 houses | 100 / 200 / 300 / 400 |
+| upgrading | 1 and 5 buildings at level 2 (Village), 1 and 5 at level 3 (Town) | 200 / 400 / 500 / 900 |
+
+13 goals, **5,350 coins** in all. `scripts/pacing.mjs` fails if that reaches 15%
+of the tax the scripted player takes on the way to 1,000 people; today it is
+0.3% to 1.1%. Rubble counts as neither a house nor an upgraded building. Both
+modes have the same goals and the same pay.
+
+**Paid exactly once.** Coins live in the client's treasury, so the server cannot
+just add them. Instead:
+
+1. A save that meets a goal puts its id in `goals_done` (never removed, so a
+   goal pays once) and its coins in `goals_pending`.
+2. The boot JSON and every save reply list what is pending. The client adds the
+   coins to its treasury and remembers the id in the same step, so no save body
+   can carry one without the other.
+3. Each save sends `claimed`, the remembered ids. In the one update that stores
+   the treasury, the server drops those ids from `goals_pending` and lets the
+   treasury ceiling rise by their coins.
+
+A lost reply or a closed tab leaves the reward pending for the next load; a
+second or stale tab gets the usual 409 and writes nothing; a repeated request
+finds the id already retired. A forged `claimed` adds nothing: only a pending id
+counts. A fallen town is never paid. The migration
+`2026_12_23_120000_mark_goals_already_met` marks what existing towns had already
+met as done, paying nothing; run it with nobody playing.
 
 ### What was built: spend accounting and shadow checks
 On every autosave the server diffs the posted tiles against the stored ones
@@ -737,8 +786,26 @@ economy. Read the day column.
 the meat and wool souks unlock before the opening is finished. City on day 20
 means the top of the ladder arrives in under a minute of clock time. Treasury
 stays low throughout (185 to 770), so money does bind, only briefly. Upgrades
-give coins a second use but were not part of this run. Nothing was tuned in this
-batch; this table is what a later one should be measured against.
+give coins a second use but were not part of this run. Nothing was tuned in
+batch 1.
+
+### Pacing after the retune (batch 2)
+
+Targets approved by the owner on 2026-12-23: days 30 / 120 / 300 / 600 for 100 /
+300 / 600 / 1,000 people, within 25% on every size. The change is one new lever,
+the town-wide arrivals cap (§6 "Population"); no price, tax, upkeep or capacity
+moved, so every payback figure in this section stands.
+
+| map | 100 pop | 300 pop | 600 pop | 1000 pop |
+|---|---|---|---|---|
+| before, any size | day 4 | day 10–11 | day 20–21 | day 30–31 |
+| after, any size | day 30 | day 122 | day 296 | day 585 |
+
+That is 1, 4, 10 and 20 minutes of clock time at 1×. The cap alone sets the pace,
+so **money stops binding**: tax is per house and the longer climb is long, and the
+scripted player sits on hundreds of thousands of coins by 1,000 people. It also
+means large plots no longer fill more slowly than small ones once a town is
+grown. Both are left for the owner (§11).
 
 ### Where the money shows up
 The economy above was always real; for a long time it was not **legible**. A well
@@ -882,6 +949,29 @@ throwaway towns (`B1 Survival`, `B1 Relaxed`):
 | Touch input, other browsers, widths under 1280 px | COULD NOT CHECK |
 
 Honest play on the test machine found one older bug, 4q in §11.
+
+Batch 2, measured on 2026-12-23 against branch `v1-batch-2-goals`:
+`php artisan test` **213 passed, 1,067 assertions** (SQLite); `npm test` all six
+scripts; `npm run build` clean; `node scripts/pacing.mjs` matching §7. On the dev
+MySQL database the goals migration ran, was rolled back one step and re-applied;
+the one existing town got six goals marked done and no coins.
+
+Checked in the app's built-in Chromium on throwaway towns, on the dev server and
+on the built bundle (a copy of the app with its own SQLite database):
+
+| Check | Result |
+|---|---|
+| New survival town shows its first goals; completing one pays once, and a reload keeps it | PASS |
+| Several goals at once: one line each in the notice, "4 goals reached — +650" in the status bar | PASS |
+| Reload at the moment the notice appears: same treasury, nothing pending | PASS |
+| A town that had met goals before the migration is not paid for them | PASS |
+| Forged `claimed` and `state` from the console: goal state unchanged, inflated treasury clamped | PASS |
+| Play at 1x and 8x, both modes: no `save clamped` or `save invalid` line | PASS |
+| Panel at 1280×600 and 1100×600: clear of Upgrade, Demolish and the alert card; under the ledger; collapses | PASS |
+| Level 2 goal completed by a real upgrade | PASS |
+| Fallen town shows no panel | PASS |
+| Level 3 goals, people goals past 300, lost reply and second tab | COULD NOT CHECK by hand (automated tests only) |
+| Touch input, other browsers, widths under 1100 px | COULD NOT CHECK |
 
 What these cover is the rules and the endpoint. What they do not cover is
 anything that needs a DOM or a GPU — those were checked by hand, under "NOT
@@ -1091,6 +1181,10 @@ verified", item 5.
 | **Income, capacity and peak ceilings use stored plus newly bought tiles** | "The larger of the two layouts, minus spend" clamps an honest player who builds replacements before demolishing (19 small houses to 4 medium: 63 coins over). The union only loosens the bound in a window where something was also bought and charged. |
 | **Legality checks log before they refuse** | A false positive would take a building from an honest player. The logs from real play decide when `enforce` can be turned on. |
 | **The large tier unlocks on peak, not current population** | The spec puts the large tier inside "City", and ranks come from peak. Gating the tier on live population would leave a town that dipped below 600 holding the mosque but not the plots, and would make a rank-based unlock list lie. `sizes.large.min_pop` is now compared with `peak` in `main.js`; the number is unchanged. |
+| **The climb is slowed by a cap on arrivals** | It is the one lever that moves the pace without touching payback: prices, tax and upkeep stay, and a town still has to build the houses. Raising prices or cutting tax would have slowed the opening too and broken the payback rules. |
+| **The cap does not apply below the peak, and losses follow the peak's fill** | Found in review: with the cap on regrowth, one lapse in order took minutes to undo, and half-empty houses drained a town several times faster than before. The cap is there to pace the climb, not to punish a mistake. |
+| **Goal rewards are claimed by the client, not added by the server** | The client owns the treasury and overwrites it on every save, so coins added server-side would be lost. A claim retired in the same write as the treasury is exactly once without a second request. |
+| **Rewards left small against the new economy** | They matter in the first minutes and are decoration later. Larger ones would only add to a treasury that already piles up; the sink has to come first. |
 
 ---
 
@@ -1226,14 +1320,34 @@ verified", item 5.
    doctored save can partly unlock its own rank: judge the peak on the legal
    layout first. Watch the logs from real play first.
 
-4o. **For batch 2, the state container.** Laravel's global middleware trims
-   strings and turns `""` into null inside `state`; an empty nested map comes back
-   as `[]`; `TownState::defaults()` is not applied at boot yet; and the first real
-   key needs an HTTP test that a server-owned value survives a client's post.
+4o. **The state container's quirks, for the next key.** Laravel's global
+   middleware trims strings and turns `""` into null inside `state`; an empty
+   nested map comes back as `[]` (the goals code removes an empty `goals_pending`
+   instead); `TownState::defaults()` is not applied at boot. The two goal keys are
+   server-owned and tested over HTTP.
+
+4r. **Money has nothing to buy late in the climb** (batch 2, §7). The scripted
+   player holds hundreds of thousands of coins at 1,000 people, the goal rewards
+   are under 1.2% of its tax, and large plots no longer fill more slowly than
+   small ones. A sink (land, research, upkeep that grows) is the fix; owner's call.
+
+4s. **Nothing on screen explains slow arrivals.** A town with empty, served
+   houses grows by about one to four people a day and no panel says why.
+
+4t. **Goals trust the stored layout.** With `save_validation.enforce` off, a
+   doctored save that stores illegal buildings also earns their goals: at most
+   5,350 coins, once per town.
+
+4u. **Smaller goal gaps.** An open ledger paints over the completion notice (the
+   status line still names the reward). `paintGoals` and the notice have markup
+   tests only, no behaviour test. Rolling the pay-once commit back under an open
+   tab and forward again could pay one reward twice. A tab open across the deploy
+   keeps saving, shows no goals and leaves rewards pending until reloaded.
 
 4p. **Small things left from batch 1.** A town that is growing and over capacity
 drops to capacity in one tick (older than this batch, faster than the homeless
-share). The level 2 floor does not raise the two-storey house variant, and added
+share). Since batch 2's smaller losses a day counts as growing more often, so a
+half-dry full town can drop to what its watered houses hold in one day. The level 2 floor does not raise the two-storey house variant, and added
 floors hide some roof props. The `level` field makes a save about 8% larger,
 which lowers the tile count at which the on-close `keepalive` save can still be
 sent (the browser's 64 KB cap; large maps were already near it). Demolishing and

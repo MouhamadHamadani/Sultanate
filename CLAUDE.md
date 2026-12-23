@@ -346,11 +346,31 @@ Branch `v1-batch-1-foundation`. Rules and figures are in `REPORT.md` §6, §7 an
 - **Building levels 1–3** for houses and souks (`config('sultanate.levels')`,
   `tiles.level`). One multiplier path, `Grid#multipliersOf`; go through
   `levelOf` / `upgradeCost` / `upgrade`, not `cell.level`.
-- **`towns.state`** (JSON + `state_version`) through `App\Support\TownState`. The
-  schema is empty; a new key needs a schema entry with its owner (client/server).
+- **`towns.state`** (JSON + `state_version`) through `App\Support\TownState`. A
+  new key needs a schema entry with its owner (client/server).
 - **The server diffs each autosave** (`App\Support\SaveSpend`): purchases come off
   the treasury ceiling, and illegal builds are logged but stored while
   `save_validation.enforce` is `false`. Read §11 item 4n before turning it on.
 - `scripts/pacing.mjs` prints the rank-climb table; re-run it after tuning.
 - Known older bug, not fixed: reloading a running town can stop its autosave
   (§11 item 4q).
+
+## Batch 2: goals (2026-12-23)
+
+Branch `v1-batch-2-goals`. Rules and figures are in `REPORT.md` §6 ("Population",
+"Goals"), §7 and §10; open items in §11 (4r–4u).
+
+- **The climb is paced by `config('sultanate.tick.arrivals')`**, a town-wide cap on
+  newcomers that applies only above the peak. `tick()` takes `stats.peak`: pass it
+  wherever the returned population is used, or losses and regrowth behave as for
+  a town with no peak. Re-run `scripts/pacing.mjs` after any change to it.
+- **Goals are config** (`config('sultanate.goals')`), judged by
+  `App\Support\Goals` after each save. Progress comes only from the server (boot
+  JSON and save reply); the client computes none.
+- **Rewards are paid once by claim**: the client adds pending coins and records
+  the id in one step (`resources/js/game/goals.js`), then sends `claimed`; the
+  server retires the id in the same write as the treasury. Do not add coins to
+  `towns.treasury` server-side: the next save overwrites them.
+- **`goals_done` is never removed from.** A new goal is met retroactively by
+  existing towns and paid, unless a migration baselines it (as
+  `2026_12_23_120000_mark_goals_already_met` did for these).
