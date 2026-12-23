@@ -58,7 +58,7 @@ not reviewed by eye — but a different sandbox may not, so check `php -v` befor
 assuming either way. `npm run build` did **not** run for that batch (no
 `node_modules` at all, `vite: not found`) and no browser was driven, so nothing
 that needs a DOM or the bundle is verified; `REPORT.md` §9 item 5 is the hand
-checklist.
+checklist, since done on the real machine (see the end of "Phase one").
 
 ## Recent changes (2026-08-13)
 
@@ -320,15 +320,11 @@ the §10 decisions log; the numbers themselves are all in `config/sultanate.php`
   place above its rank; a second tab after a fall sees a generic "rejected
   (423)"; the rank-up banner names only the new rung's unlocks; an honest peak
   that the ceiling clamps can re-log `save clamped` on later saves.
-- **Verified here — and not.** Run on 2026-12-23: `php artisan test` **126
-  passed / 650 assertions** (in-memory SQLite; the sandbox has no `tests/Unit/`,
-  so the real machine should show 75 + 53 = 128 — run it and record the number),
-  and `npm test` — all four scripts passed (`grid-tick`, `buildings`,
-  `thumbnails`, `progression`). **NOT run:** `npm run build` (`vite: not found`;
-  no `node_modules` in the sandbox) and **every browser check** — the rank strip's
-  fit in the top bar (`w-52`), the rank-up banner, locked-button tooltips, the fall
-  card's layout (`absolute left-3.5 top-[70px] w-80`, which can overlap the
-  centred ledger below ~1050 px), whether the build panel really disappears after
-  a fall (Tailwind `hidden` vs `flex` ordering), reloading a fallen town, and two
-  tabs hitting 423. `REPORT.md` §9 item 5 is the unticked checklist; do it on the
-  real machine before trusting the HUD changes.
+- **Verified on the real machine (2026-12-23).** `php artisan test` **128 passed
+  / 652 assertions** (`phpunit.xml` uses in-memory SQLite, so it needs no WAMP
+  MySQL; the same numbers against a throwaway MySQL database), `npm test` all four
+  scripts, `npm run build` clean, the migration run/rolled back/run on MySQL, and
+  the whole `REPORT.md` §9 item 5 checklist driven in a browser. Two layout bugs
+  found and fixed: the rank strip pushed the Ledger button off screen under
+  ~1095 px (it now shrinks under 1100 px), and the fall card covered the ledger.
+  Still open for the owner: `REPORT.md` §11 items 4j and 4m.

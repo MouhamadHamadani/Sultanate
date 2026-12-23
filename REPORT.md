@@ -11,7 +11,7 @@ Generated 2026-08-12 against the working tree and the live dev database.
 ## 1. Verify it yourself
 
 ```bash
-php artisan test        # 126 passing, 650 assertions in the sandbox; see §9
+php artisan test        # 128 passing, 652 assertions (2026-12-23); see §9
 npm test                # 4 self-checks (grid/tick, geometry, thumbnails, progression)
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
@@ -715,17 +715,16 @@ the illustration of it.
 | Build-panel thumbnail fallback with no renderer available | `tests/js/thumbnails.test.mjs` | assertion script |
 | Rank from peak, progress bar, locks and their reason text, unlock lists, the fall counter (grace days, peak condition, reset by any resident), which empty towns open paused, days left before a fall | `tests/js/progression.test.mjs` | assertion script |
 
-Measured on 2026-12-23 against branch `phase-one-modes-fall-ranks` in the build
-sandbox: `php artisan test` — **126 passed, 650 assertions**; `npm test` — all
-four scripts print their "self-check passed" line. The sandbox has no
-`tests/Unit/` (the skeleton's `ExampleTest` was not copied), which is why its
-baseline was 73 where the real machine's was 75; expect **75 + the 53 tests phase
-one added = 128** there, and run it to record the real number. The PHP tests ran
-on in-memory SQLite, not the WAMP MySQL the real machine uses.
+Measured on 2026-12-23 against branch `phase-one-modes-fall-ranks` on the real
+machine: `php artisan test` **128 passed, 652 assertions** (`phpunit.xml` uses
+in-memory SQLite), and the same 128 / 652 against a throwaway MySQL 8.0.42
+database; `npm test` all four scripts "self-check passed"; `npm run build` clean.
+The `mode` / `fallen_at` migration was run, rolled back and run again on the dev
+MySQL database; all five existing towns came out `survival` / `NULL`.
 
 What these cover is the rules and the endpoint. What they do not cover is
-anything that needs a DOM or a GPU — see the unchecked list under "NOT verified",
-item 5.
+anything that needs a DOM or a GPU — those were checked by hand, under "NOT
+verified", item 5.
 
 ### Verified by hand in a browser
 - Livewire runtime loads and round-trips (`POST /livewire/update → 200`)
@@ -834,56 +833,42 @@ item 5.
    a full town). Flagged in-code with the upgrade path (merge per-cell geometry
    or `InstancedMesh`) but not needed yet.
 
-5. **Phase one's browser behaviour and the production build have NOT been
-   verified.** `npm run build` was tried on 2026-12-23 in the build sandbox and
-   did not run (`vite: not found`: the sandbox has no `node_modules`; `CLAUDE.md`
-   records that an earlier sandbox's build failed on a missing native rolldown
-   binding, so it has not been run in this sandbox); no browser was driven against this branch. What was
-   checked: the PHP and node suites above, and a one-off run of the real `main.js`
-   under a stub DOM during development (not committed). `main.js` was parse-checked.
-   Everything below is therefore **unticked**; do it by hand on the real machine
-   (`npm run build`, `php artisan serve`) before trusting the HUD changes. None of
-   these items are in "Verified by hand in a browser" because none has been done.
+5. **Phase one in the browser: checked on 2026-12-23** against the built
+   bundle (`php artisan serve`), in Chrome at 1536 px and in an emulated
+   1000–1280 px viewport. Population and peak states were set with `tinker` on
+   throwaway towns, then played.
 
-   - [ ] `npm run build` completes with no errors.
-   - [ ] `npm test` and `php artisan test` are green on the real machine
-         (expect 75 + 53 = 128 PHP tests; record the real number here).
-   - [ ] **Rank strip fits.** At about 1100–1280 px width the 208 px (`w-52`) rank
-         strip fits the top bar without wrapping or pushing the other stats out,
-         and its text does not clip.
-   - [ ] **Rank-up banner.** Crossing 100 / 300 / 600 peak population during play
-         shows the banner naming the new rung's buildings, and it hides itself
-         after 6 s. Loading a save that is already Town or City shows **no**
-         banner at boot.
-   - [ ] **Locks.** On a fresh town the Village, Town and City buildings are
-         disabled and the tooltip reads "Unlocks at {rank} ({n} population)";
-         they enable live, without a reload, when the peak crosses the rung.
-   - [ ] **Peak, not current.** Reach City (600), then let population fall below
-         600: the mosque and the large size tier stay open, and everything
-         already placed stays placed.
-   - [ ] **Relaxed.** In a relaxed town, let a dry house decay: the inspector
-         reads **Failing** (not Cracking) once it is capped, nothing ever
-         collapses to rubble, and building a well and channel mends it.
-   - [ ] **Old empty town.** An old empty town (peak >= 12, population 0) opens
-         paused with the status line; pressing play starts the countdown, and the
-         status line gives the days left; building homes in the grace days saves
-         it. The boot line is long: check it fits the status bar.
-   - [ ] **Fall card.** After a survival town sits empty for 5 days with a peak
-         of 12 or more, the card appears at the top left (`absolute left-3.5
-         top-[70px] w-80`) showing days survived and peak. Below about 1050 px it
-         may overlap the centred ledger — check how that reads.
-   - [ ] **After a fall, the panel is really gone.** The build panel disappears
-         (a Tailwind `hidden` versus `flex` ordering question that tests cannot
-         see), the speed buttons are disabled, the map can still be panned, the
-         ledger and inspector still open, and nothing can be placed or demolished
-         (including with Shift-click and the inspector's button).
-   - [ ] **Reload a fallen town.** The card shows at once, the clock never ticks
-         and no save request is sent (check the network tab).
-   - [ ] **Two tabs.** Fall the town in tab A; the next autosave from tab B shows
-         "rejected (423)".
-   - [ ] **Dashboard.** A fallen town shows the "Fallen" badge, "Stood N days · Peak
-         pop N" and a **View** link; the mode picker on the founding form selects
-         and describes both modes.
+   - [x] `npm run build` completes with no errors.
+   - [x] `npm test` and `php artisan test` are green (128 tests, 652 assertions).
+   - [x] **Rank strip fits.** 208 px at 1100 and 1280 px, no overflow, goal text
+         unclipped. Needed a fix: the fixed-width strip pushed the Ledger button
+         off screen below about 1095 px, and the Town goal line was clipped by
+         7 px. Below 1100 px the strip now shrinks and the goal is truncated
+         (the tooltip has all of it). A two-word town name wraps at 1100 px.
+   - [x] **Rank-up banner.** Shown at 100 / 300 / 600 during play, gone after
+         6.0 s each time; no banner when loading a City save.
+   - [x] **Locks.** Disabled with "Unlocks at {rank} ({n} population)" on a fresh
+         town; enabled live.
+   - [x] **Peak, not current.** At City, population down to 0: mosque and large
+         tier stayed open, placed buildings stayed.
+   - [x] **Relaxed.** Dry house read **Failing**, nothing collapsed by day 199,
+         re-digging the channel mended it.
+   - [x] **Old empty town.** Opens paused with the full status line (checked at
+         1100 px); play starts the countdown; building a house during it showed
+         "people are back" and saved. The days-left figure is said once, when the
+         countdown starts, and does not tick down (by design, see `main.js`).
+   - [x] **Fall card.** Top left, days survived and peak. At 1000 px it covered
+         the ledger's left edge; fixed, the ledger now sits above it.
+   - [x] **After a fall.** Build panel gone, speed buttons disabled, map orbits
+         and pans, ledger and inspector open, no demolish button, Shift-click
+         does nothing.
+   - [x] **Reload a fallen town.** Card at once, day unchanged, no save request.
+   - [x] **Two tabs.** The stale tab's save showed "rejected (423)".
+   - [x] **Dashboard.** "Fallen" badge, "Stood 26 days · Peak pop 100", View
+         link; the mode picker selects and describes both modes.
+
+   Not checked: touch input, any browser other than Chrome and the app's built-in
+   Chromium, and widths under 1000 px.
 
 ---
 
@@ -1064,6 +1049,11 @@ item 5.
 
 4l. **Recommended follow-up:** commit a stub-DOM run of `main.js` + `save.js`
    (fall flush, saver stop, relaxed never falls). So far these were one-off runs.
+4m. **The leaderboard says FALLEN for any town with population 0**, including
+   ones with `fallen_at = NULL` that never fell. The label predates phase one and
+   `LeaderboardTest::test_a_fallen_town_is_marked_as_such` pins it. Phase one
+   made "fallen" a real state, so whether the label should follow `fallen_at` is
+   the owner's call.
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
 
 ---
