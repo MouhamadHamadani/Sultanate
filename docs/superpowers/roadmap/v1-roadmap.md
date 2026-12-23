@@ -95,11 +95,15 @@ is merged by Mouhamad.
    *Prompt: `BATCH-3-PROMPT.md`.* Built: river and hills only (no mountains on
    the map, only the ring outside it); existing towns were moved onto maps. All
    the land costs 272,000, which takes only part of the late surplus.
-4. **Economy depth.** Producer buildings and supply connections for the souks,
-   city hall (tax lever, census), residents' demands panel, more services (clinic
-   or hospital, police, school, library).
-5. **Atmosphere and depth.** Day/night visual clock, research tree, events.
-6. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
+4. **Supply chains.** Producer buildings feed the souks along the road; fish is the
+   fourth good. Settled with Mouhamad on 2026-12-23: a souk with no supplies
+   collects half tax, one producer feeds three souks, "connected" means an unbroken
+   road. Old towns get a grace period (my call).
+   *Prompt: `BATCH-4-PROMPT.md`.*
+5. **Civic life.** City hall (tax lever, census), residents' demands panel, more
+   services (clinic or hospital, police, school, library). Split from batch 4.
+6. **Atmosphere and depth.** Day/night visual clock, research tree, events.
+7. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
    engine; bilingual text if decided; launch checklist (hosting, accounts, error
    reporting, touch input check).
 
@@ -125,7 +129,6 @@ is merged by Mouhamad.
 
 ## Open questions
 
-- Fourth souk good (fish)? Producers for each good: names and footprints.
 - City hall: any job beyond tax and census? Remove if not needed.
 - Bilingual (Arabic/English) text: when? Cheapest before more batches add strings.
 - Is a second, specialised city in v2, and does it share the supply system?
