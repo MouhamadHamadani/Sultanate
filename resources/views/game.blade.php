@@ -74,7 +74,7 @@
             {{-- Rank, a bar to the next one, and what it brings. Filled by
                  main.js from the ladder in the boot JSON; the last line goes
                  empty on the top rung. --}}
-            <div class="flex w-52 flex-none flex-col justify-center gap-1 border-l border-hairline px-4">
+            <div class="flex w-52 min-w-0 min-[1100px]:flex-none flex-col justify-center gap-1 border-l border-hairline px-2.5">
                 <div class="flex items-baseline justify-between gap-2">
                     <span class="label-mono">Rank</span>
                     <span class="font-display text-sm leading-tight text-gold" data-hud="rank">—</span>
@@ -257,7 +257,7 @@
              town stays open to look round, so the map, the inspector and the
              ledger must all stay reachable. It stands where the build panel
              was, which main.js hides at the same moment. --}}
-        <div class="absolute left-3.5 top-[70px] z-10 hidden w-80 border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-panel p-6"
+        <div class="absolute left-3.5 top-[70px] z-5 hidden w-80 border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-panel p-6"
              role="status" data-hud="fallen">
             <div class="label-mono mb-3 text-rust">The end</div>
             <div class="mb-5 font-display text-xl text-parchment">Your town has fallen</div>
