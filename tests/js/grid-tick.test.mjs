@@ -6,18 +6,18 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { tick, diagnose, advanceDecay, residentsOf, taxOf } from '../../resources/js/game/tick.js';
+import { tick, diagnose, advanceDecay, residentsOf, taxOf, previewUpgrade } from '../../resources/js/game/tick.js';
 import { emptyAtBoot, fallStep } from '../../resources/js/game/progression.js';
 
 // Trimmed mirror of config/sultanate.php.
 const souk = (category) => ({
     tile: 'service', building: `souk_${category}`, radius: 4, role: 'tax', category,
-    cost: 220, upkeep: 5, sizes: true, faces: true,
+    cost: 220, upkeep: 5, sizes: true, faces: true, levels: true,
 });
 
 const P = {
     road: { tile: 'road', building: null, radius: null, role: null, cost: 10, upkeep: 0 },
-    housing: { tile: 'residential', building: null, radius: null, role: null, cost: 60, upkeep: 2, sizes: true, faces: true },
+    housing: { tile: 'residential', building: null, radius: null, role: null, cost: 60, upkeep: 2, sizes: true, faces: true, levels: true },
     channel: { tile: 'water', building: null, radius: null, role: null, cost: 25, upkeep: 1 },
     // No `faces`: a well head is the same from every side, so it never turns.
     well: { tile: 'service', building: 'well', radius: 9, role: 'water', cost: 350, upkeep: 10 },
@@ -885,7 +885,7 @@ const served = (g, x, y, size = 'medium') => {
         rows.find((r) => r.x === 4 && r.y === 4),
         {
             x: 4, y: 4, type: 'service', connected_to_water: true, connected_to_road: false,
-            building: 'well', decay: 0, size: 'medium',
+            building: 'well', decay: 0, size: 'medium', level: 1,
         },
     );
 
@@ -1275,6 +1275,270 @@ const served = (g, x, y, size = 'medium') => {
 
     const reloaded = new Grid({ w: 12, h: 12, tiles: g.serialize(), placeables: P });
     assert.equal(reloaded.at(6, 6).decay, rotted, 'and it comes back on load');
+}
+
+/* ── building levels ──────────────────────────────────────────────────── */
+
+// Mirror of config('sultanate.levels').
+const LEVELS = {
+    1: { cost: 0, households: 1, tax: 1, upkeep: 1, radius: 1, trade: 1, rank: 'hamlet' },
+    2: { cost: 0.75, households: 1.5, tax: 1.5, upkeep: 1.5, radius: 1.25, trade: 1.1, rank: 'village' },
+    3: { cost: 1, households: 2, tax: 2, upkeep: 2, radius: 1.5, trade: 1.2, rank: 'town' },
+};
+const leveled = (tiles = []) => new Grid({ w: 12, h: 12, tiles, placeables: P, sizes: SIZES, levels: LEVELS });
+const day0 = { treasury: 0, population: 0, order_level: 100, tick_count: 0 };
+
+/** A watered, roaded house of this tier with its anchor on (1,1). */
+const home = (g, size = 'small') => {
+    g.place(0, 0, 'well');
+    g.place(1, 0, 'channel');
+    g.place(1, 1, 'housing', size);
+    g.place(1 + SIZES[size].footprint, 1, 'road');
+    return g.at(1, 1);
+};
+
+/* multipliers are size x level; level 1 changes nothing */
+{
+    for (const size of ['small', 'medium', 'large']) {
+        const g = leveled();
+        const s = SIZES[size];
+        g.place(1, 1, 'housing', size);
+        assert.deepEqual(
+            g.multipliersOf(g.at(1, 1)),
+            { households: s.households, tax: s.households, upkeep: s.upkeep, radius: s.radius, trade: 1 },
+            `[${size}] level 1 is the size tier alone`,
+        );
+
+        for (const [level, households, tax, upkeep, radius, trade] of [
+            [2, 1.5, 1.5, 1.5, 1.25, 1.1],
+            [3, 2, 2, 2, 1.5, 1.2],
+        ]) {
+            assert.equal(g.upgrade(1, 1), true);
+            assert.equal(g.levelOf(g.at(1, 1)), level);
+            assert.deepEqual(g.multipliersOf(g.at(1, 1)), {
+                households: s.households * households,
+                tax: s.households * tax,
+                upkeep: s.upkeep * upkeep,
+                radius: s.radius * radius,
+                trade,
+            }, `[${size}] level ${level}`);
+        }
+        assert.equal(g.upgrade(1, 1), false, 'level 3 is the top');
+        assert.equal(g.at(1, 1).level, 3);
+    }
+}
+
+/* levelOf: only for placeables that have levels, clamped to the top */
+{
+    const tiles = [
+        { x: 1, y: 1, type: 'residential', size: 'small', level: 9 },
+        { x: 3, y: 3, type: 'service', building: 'well', size: 'medium', level: 3 },
+    ];
+    const g = leveled(tiles);
+    assert.equal(g.levelOf(g.at(1, 1)), 3);
+    assert.equal(g.levelOf(g.at(3, 3)), 1, 'a doctored level cannot upgrade a well');
+    assert.equal(g.levelOf(g.at(9, 9)), 1);
+    assert.equal(g.upgrade(3, 3), false);
+    assert.equal(g.upgrade(9, 9), false, 'nothing there');
+
+    // No `levels` option (the hero, the pacing script): everything reads level 1.
+    const bare = new Grid({ w: 12, h: 12, tiles, placeables: P, sizes: SIZES });
+    assert.equal(bare.levelOf(bare.at(1, 1)), 1);
+    assert.equal(bare.upkeepAt(bare.at(1, 1)), 2);
+    assert.equal(bare.upgradeCost(bare.at(1, 1)), null);
+    assert.equal(bare.upgrade(1, 1), false);
+}
+
+/* residents and tax of a small house: 12/18/24 and 10/15/20 */
+{
+    const g = leveled();
+    const cell = home(g);
+    g.place(3, 2, 'souk_meat');
+
+    for (const [residents, tax] of [[12, 10], [18, 15], [24, 20]]) {
+        assert.equal(residentsOf(g, cell, K), residents);
+        assert.equal(taxOf(g, cell, K), tax);
+        const out = tick(g, day0, K);
+        assert.equal(out.capacity, residents);
+        g.upgrade(1, 1);
+    }
+}
+
+/* upgrade cost: a multiple of the catalog cost at this size */
+{
+    for (const [tool, size, costs] of [
+        ['housing', 'small', [45, 60]],
+        ['housing', 'medium', [225, 300]],
+        ['souk_dates', 'small', [165, 220]],
+        ['souk_dates', 'medium', [825, 1100]],
+    ]) {
+        const g = leveled();
+        g.place(1, 1, tool, size);
+        for (const cost of costs) {
+            assert.equal(g.upgradeCost(g.at(1, 1)), cost, `${size} ${tool}`);
+            g.upgrade(1, 1);
+        }
+        assert.equal(g.upgradeCost(g.at(1, 1)), null, 'nothing above the top');
+    }
+    const g = leveled();
+    g.place(1, 1, 'road');
+    assert.equal(g.upgradeCost(g.at(1, 1)), null);
+    assert.equal(g.upgradeCost(g.at(5, 5)), null);
+}
+
+/* marginal payback is 11.25 then 15 days on every size tier */
+{
+    for (const size of ['small', 'medium', 'large']) {
+        const g = leveled();
+        const cell = home(g, size);
+        const net = () => taxOf(g, cell, K) - g.upkeepAt(cell);
+
+        for (const days of [11.25, 15]) {
+            const cost = g.upgradeCost(cell);
+            const before = net();
+            g.upgrade(1, 1);
+            assert.equal(cost / (net() - before), days, `[${size}] ${cost} coins for ${net() - before}/day`);
+        }
+    }
+}
+
+/* upgraded buildings are billed once, and the ledger column is the bill */
+{
+    const g = leveled();
+    g.place(1, 1, 'housing', 'medium');
+    g.place(5, 5, 'souk_wool');
+    g.place(7, 7, 'road');
+    g.upgrade(1, 1);
+    g.upgrade(1, 1);
+    g.upgrade(5, 5);
+
+    assert.equal(g.upkeepAt(g.at(1, 1)), 20, '2 x 5 x 2');
+    assert.equal(g.upkeepAt(g.at(5, 5)), 8, '5 x 1.5, rounded');
+    assert.equal(g.upkeep(K.ruined_at), 28);
+    assert.equal(g.ledger(K.ruined_at).reduce((a, r) => a + r.upkeep, 0), g.upkeep(K.ruined_at));
+}
+
+/* a souk reaches further: 4, 5, 6 */
+{
+    const g = leveled();
+    g.place(5, 5, 'souk_meat');
+    for (const radius of [4, 5, 6]) {
+        assert.equal(g.sources('tax')[0].radius, radius);
+        g.upgrade(5, 5);
+    }
+}
+
+/* the best trade bonus in reach wins; souks never stack */
+{
+    const g = leveled();
+    home(g);
+    const income = () => tick(g, day0, K).income;
+    const at = () => g.tradeCoverage()[g.idx(1, 1)];
+
+    assert.equal(at(), 0, 'no souk in reach');
+    assert.equal(income(), 0);
+
+    g.place(3, 2, 'souk_meat');
+    assert.equal(at(), 1);
+    assert.equal(income(), 10);
+
+    g.place(2, 3, 'souk_wool');
+    assert.equal(income(), 10, 'two plain souks are one bonus');
+
+    g.upgrade(3, 2);
+    g.upgrade(2, 3);
+    assert.equal(at(), 1.1);
+    assert.equal(income(), 11, 'two level 2 souks do not stack');
+
+    g.upgrade(3, 2);
+    assert.equal(at(), 1.2);
+    assert.equal(income(), 12, 'the best one wins');
+}
+
+/* isWorking: what a building has to be doing before it is worth upgrading */
+{
+    const g = leveled();
+    g.place(1, 1, 'housing');
+    assert.equal(g.isWorking(1, 1, K.ruined_at), false, 'dry and roadless');
+    g.place(2, 1, 'road');
+    assert.equal(g.isWorking(1, 1, K.ruined_at), false, 'dry');
+    g.place(0, 0, 'well');
+    g.place(1, 0, 'channel');
+    assert.equal(g.isWorking(1, 1, K.ruined_at), true);
+    g.at(1, 1).decay = K.ruined_at;
+    assert.equal(g.isWorking(1, 1, K.ruined_at), false, 'rubble');
+
+    g.place(9, 9, 'souk_meat');
+    assert.equal(g.isWorking(9, 9, K.ruined_at), false, 'no house in reach');
+    g.place(9, 4, 'housing');
+    assert.equal(g.isWorking(9, 9, K.ruined_at), false, 'five cells away, reach is four');
+    g.place(9, 5, 'housing');
+    assert.equal(g.isWorking(9, 9, K.ruined_at), true, 'a house counts whether or not it is served');
+    g.at(9, 5).decay = K.ruined_at;
+    assert.equal(g.isWorking(9, 9, K.ruined_at), false, 'a ruin is not a house');
+
+    assert.equal(g.isWorking(0, 0, K.ruined_at), false);
+    assert.equal(g.isWorking(5, 8, K.ruined_at), false);
+}
+
+/* level survives a save round-trip, and a demolished plot forgets it */
+{
+    const g = leveled();
+    g.place(6, 6, 'housing', 'medium');
+    g.upgrade(6, 6);
+    g.upgrade(6, 6);
+
+    const rows = JSON.parse(JSON.stringify(g.serialize()));
+    assert.equal(rows.find((r) => r.x === 6 && r.y === 6).level, 3, 'serialize carries level to the server');
+
+    const reloaded = leveled(rows);
+    assert.equal(reloaded.levelOf(reloaded.at(6, 6)), 3);
+    assert.deepEqual(reloaded.serialize(), rows);
+
+    reloaded.clear(6, 6);
+    assert.equal(reloaded.at(6, 6).level, 1);
+    reloaded.place(6, 6, 'housing');
+    assert.equal(reloaded.at(6, 6).level, 1);
+
+    const old = leveled([{ x: 1, y: 1, type: 'residential', size: 'small' }]);
+    assert.equal(old.at(1, 1).level, 1, 'a tile saved before levels');
+}
+
+/* a 2x2 upgrades from any cell it covers */
+{
+    const g = leveled();
+    g.place(4, 4, 'housing', 'medium');
+    assert.equal(g.upgrade(5, 5), true);
+    assert.equal(g.at(4, 4).level, 2);
+    assert.equal(g.at(5, 5).level, 1, 'the covered cell holds nothing');
+    assert.equal(g.serialize().length, 1);
+    g.clear(5, 5);
+    assert.equal(g.at(4, 4).level, 1);
+}
+
+/* previewUpgrade: what the next level buys, without buying it */
+{
+    const g = leveled();
+    home(g);
+    assert.deepEqual(previewUpgrade(g, 1, 1, K), { residents: 6, tax: 5, reach: 0 }, 'no souk: quoted at 1x');
+
+    g.place(3, 2, 'souk_meat');
+    g.upgrade(3, 2);
+    g.upgrade(3, 2);
+    assert.deepEqual(previewUpgrade(g, 1, 1, K), { residents: 6, tax: 6, reach: 0 }, '18 - 12 at a 1.2 souk');
+    assert.equal(g.at(1, 1).level, 1);
+    assert.equal(previewUpgrade(g, 3, 2, K), null, 'top level');
+    assert.equal(previewUpgrade(g, 0, 0, K), null, 'a well');
+    assert.equal(previewUpgrade(g, 9, 9, K), null, 'empty ground');
+
+    // A souk that would take in a second house, five cells away.
+    const s = leveled();
+    home(s);
+    s.place(6, 1, 'souk_meat');
+    assert.equal(tick(s, day0, K).income, 0, 'five away, reach is four');
+    assert.deepEqual(previewUpgrade(s, 6, 1, K), { residents: 0, tax: 11, reach: 1 });
+    assert.equal(s.at(6, 1).level, 1, 'and it is put back');
+    assert.equal(s.sources('tax')[0].radius, 4);
 }
 
 console.log('grid + tick self-check passed');

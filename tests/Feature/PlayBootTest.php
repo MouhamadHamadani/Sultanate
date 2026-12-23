@@ -129,4 +129,14 @@ class PlayBootTest extends TestCase
 
         $this->assertSame(2000, $boot['tick']['ms_per_day']);
     }
+
+    public function test_boot_carries_the_building_levels(): void
+    {
+        $boot = $this->boot();
+
+        $this->assertSame([1, 2, 3], array_keys($boot['levels']));
+        $this->assertSame(0.75, $boot['levels'][2]['cost']);
+        $this->assertSame('town', $boot['levels'][3]['rank']);
+        $this->assertTrue($boot['placeables']['housing']['levels']);
+    }
 }

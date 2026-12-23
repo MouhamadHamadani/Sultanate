@@ -71,7 +71,7 @@ export function residentsOf(grid, cell, K) {
     if (cell.type !== 'residential' || cell.decay >= K.ruined_at) return 0;
     if (!cell.watered || !cell.roaded) return 0;
 
-    return Math.round(K.residents_per_home * grid.sizeOf(cell).households);
+    return Math.round(K.residents_per_home * grid.multipliersOf(cell).households);
 }
 
 /**
@@ -86,16 +86,18 @@ export function residentsOf(grid, cell, K) {
  *
  * Shared with the inspector for the same reason residentsOf is: the panel must
  * never print a figure the income maths did not count.
+ *
+ * @param {number} trade the covering souk's bonus, from Grid#tradeCoverage()
  */
-export function taxOf(grid, cell, K) {
+export function taxOf(grid, cell, K, trade = 1) {
     if (cell.type !== 'residential' || cell.decay >= K.ruined_at) return 0;
     if (!cell.watered || !cell.roaded) return 0;
 
-    return Math.round(K.tax_per_watered_home * grid.sizeOf(cell).households);
+    return Math.round(K.tax_per_watered_home * grid.multipliersOf(cell).tax * trade);
 }
 
 export function tick(grid, stats, K) {
-    const taxable = grid.coverage('tax');
+    const trade = grid.tradeCoverage(); // 0 where no souk reaches
     const ordered = grid.coverage('order');
     // One mask per trade good. Merged tax coverage cannot answer "how many
     // different goods reach this house", which is the whole mechanic.
@@ -129,7 +131,7 @@ export function tick(grid, stats, K) {
         //
         // `income` has no other source than this line, which is what lets the
         // ledger print it as the housing row's tax without deriving it twice.
-        if (taxable[i]) income += taxOf(grid, grid.at(h.x, h.y), K);
+        if (trade[i]) income += taxOf(grid, grid.at(h.x, h.y), K, trade[i]);
 
         // A quarter with meat, wool and dates all in reach fills faster than
         // one with a single stall. Strictly additive: a home no souk reaches
@@ -169,8 +171,8 @@ export function tick(grid, stats, K) {
     // People with no roof at all leave. `shrinking` counts houses, so with the
     // houses demolished nothing shrank: the population froze and a dying town
     // never fell. Dry homes and ruins still count as roofs — they already bleed
-    // above, so ordinary decay is untouched. A share of the overflow rather than
-    // a flat rate, because demolition must not be slower than neglect.
+    // above, so ordinary decay is untouched. A share of the overflow, rounded up,
+    // guarantees a demolished town drains to nothing rather than freezing.
     const room = all.reduce((n, h) => n + Math.round(K.residents_per_home * h.households), 0);
     if (stats.population > room) {
         const leaving = Math.ceil((stats.population - room) * (K.homeless_leave_share ?? 0));
@@ -200,6 +202,54 @@ export function tick(grid, stats, K) {
         // Measured against every plot, ruins included — a collapsed house is
         // not a served household, so a dead town must not read as 100% watered.
         water_pct: all.length ? Math.round((100 * fed) / all.length) : 100,
+    };
+}
+
+/**
+ * What the next level of the building on (x, y) would add, or null when there
+ * is no next level. A house is quoted at its potential — residents and tax as
+ * if served, at the souk bonus it has now or 1x. A souk is quoted as the change
+ * in the town's income and in its own reach. The grid is left as it was.
+ */
+export function previewUpgrade(grid, x, y, K) {
+    const a = grid.anchorOf(x, y);
+    if (!a || grid.upgradeCost(a.cell) === null) return null;
+
+    const { cell } = a;
+    const home = cell.type === 'residential';
+    const bonus = grid.tradeCoverage()[grid.idx(a.x, a.y)] || 1;
+
+    const measure = () => {
+        if (home) {
+            const m = grid.multipliersOf(cell);
+            return {
+                residents: Math.round(K.residents_per_home * m.households),
+                tax: Math.round(K.tax_per_watered_home * m.tax * bonus),
+                reach: 0,
+            };
+        }
+
+        // Only `income` is read, which does not depend on the stats passed in.
+        const out = tick(grid, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K);
+        return {
+            residents: 0,
+            tax: out.income,
+            reach: grid.sources('tax').find((s) => s.x === a.x && s.y === a.y).radius,
+        };
+    };
+
+    const before = measure();
+    const was = cell.level;
+    cell.level = grid.levelOf(cell) + 1;
+    grid.recompute();
+    const after = measure();
+    cell.level = was;
+    grid.recompute();
+
+    return {
+        residents: after.residents - before.residents,
+        tax: after.tax - before.tax,
+        reach: after.reach - before.reach,
     };
 }
 

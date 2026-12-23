@@ -7,21 +7,29 @@ namespace App\Support;
  *
  * No database, no request, no clock: the caller supplies the stored and posted
  * figures, both tile layouts and the whole seconds elapsed. Every number comes
- * from config/sultanate.php (`tick`, `sizes`, `default_size`, `save_limits`).
+ * from config/sultanate.php (`tick`, `sizes`, `levels`, `default_size`,
+ * `placeables`, `save_limits`).
  *
- * A tile is `['type' => string, 'size' => ?string]`; a null size means
- * `config('sultanate.default_size')`.
+ * A tile is `['type' => string, 'size' => ?string]`, optionally with
+ * `'level' => ?int` and `'building' => ?string`; a null size means
+ * `config('sultanate.default_size')`, a null level means 1.
  */
 class SaveCeilings
 {
-    /** Best-case tax per day from watered, souk-covered homes: every home earning. */
+    /**
+     * Best-case tax per day from watered, souk-covered homes: every home earning,
+     * each at the best trade bonus of any souk in the layout.
+     */
     public static function maxDailyTax(array $tiles): int
     {
         $perHome = config('sultanate.tick.tax_per_watered_home');
 
+        $trade = self::bestTrade($tiles);
+
         $total = 0;
-        foreach (self::homes($tiles) as $size) {
-            $total += (int) round($perHome * self::households($size));
+        foreach (self::homes($tiles) as [$size, $level]) {
+            // Same order of multiplication as taxOf() in tick.js.
+            $total += (int) round($perHome * (self::households($size) * $level['tax']) * $trade);
         }
 
         return $total;
@@ -42,8 +50,8 @@ class SaveCeilings
         $perHome = config('sultanate.tick.residents_per_home');
 
         $total = 0;
-        foreach (self::homes($tiles) as $size) {
-            $total += (int) round($perHome * self::households($size));
+        foreach (self::homes($tiles) as [$size, $level]) {
+            $total += (int) round($perHome * (self::households($size) * $level['households']));
         }
 
         return $total;
@@ -137,19 +145,47 @@ class SaveCeilings
         return count($categories);
     }
 
-    /** Sizes (never null) of every residential tile. */
+    /** `[size (never null), level multipliers]` of every residential tile. */
     private static function homes(array $tiles): array
     {
         $default = config('sultanate.default_size');
 
-        $sizes = [];
+        $homes = [];
         foreach ($tiles as $tile) {
             if (($tile['type'] ?? null) === 'residential') {
-                $sizes[] = $tile['size'] ?? $default;
+                $homes[] = [$tile['size'] ?? $default, self::level($tile)];
             }
         }
 
-        return $sizes;
+        return $homes;
+    }
+
+    /** The best `trade` of any souk in the layout, 1.0 with none. Never summed. */
+    private static function bestTrade(array $tiles): float
+    {
+        $souks = [];
+        foreach (config('sultanate.placeables') as $placeable) {
+            if (($placeable['role'] ?? null) === 'tax') {
+                $souks[$placeable['building']] = true;
+            }
+        }
+
+        $best = 1.0;
+        foreach ($tiles as $tile) {
+            if (isset($souks[$tile['building'] ?? ''])) {
+                $best = max($best, self::level($tile)['trade']);
+            }
+        }
+
+        return $best;
+    }
+
+    /** A tile's row of the level table. */
+    private static function level(array $tile): array
+    {
+        $levels = config('sultanate.levels');
+
+        return $levels[$tile['level'] ?? 1] ?? $levels[1];
     }
 
     private static function households(string $size): float

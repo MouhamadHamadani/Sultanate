@@ -76,6 +76,28 @@ export function lockReason(placeable, peak, ranks) {
 }
 
 /**
+ * Why the building on (x, y) cannot be upgraded right now, or null when it can.
+ * Checked in a fixed order, so the reason named is the first thing to fix.
+ * `peak` is max(peak, population), as for every rank gate.
+ */
+export function upgradeBlocker(grid, x, y, { treasury, peak, ranks, ruinedAt }) {
+    const a = grid.anchorOf(x, y);
+    if (!a || !grid.placeableAt(a.cell)?.levels) return 'Cannot be upgraded';
+
+    const cost = grid.upgradeCost(a.cell);
+    if (cost === null) return 'Max level';
+
+    const locked = lockReason(grid.levels[grid.levelOf(a.cell) + 1], peak, ranks);
+    if (locked) return locked;
+
+    if (!grid.isWorking(a.x, a.y, ruinedAt)) {
+        return a.cell.type === 'residential' ? 'Needs water and a road' : 'No house in reach';
+    }
+
+    return treasury < cost ? 'Not enough coins' : null;
+}
+
+/**
  * Labels of the placeables that this rung unlocks, in catalog order, for the
  * "you reached Town — new: …" toast. Only placeables that name this rung
  * count; unranked ones belong to the first rung implicitly and are not news.

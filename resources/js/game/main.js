@@ -37,6 +37,7 @@ const grid = new Grid({
     tiles: boot.tiles,
     placeables,
     sizes,
+    levels: boot.levels,
     defaultSize,
 });
 
@@ -318,9 +319,10 @@ function paintInspector() {
         if (ruined) return 'Nothing — collapsed';
         if (!cell.watered || !cell.roaded) return 'Not served';
         // The same mask tick() collects against, not a second reading of it.
-        if (!grid.coverage('tax')[grid.idx(x, y)]) return 'Outside souk reach';
+        const trade = grid.tradeCoverage()[grid.idx(x, y)];
+        if (!trade) return 'Outside souk reach';
 
-        return `${taxOf(grid, cell, K)}/day`;
+        return `${taxOf(grid, cell, K, trade)}/day`;
     };
 
     const rows = [

@@ -30,7 +30,7 @@ Route::middleware('auth')->group(function () {
         $tiles = $town->tiles()
             ->where('type', '!=', 'empty')
             ->with('building:id,tile_id,building_type')
-            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size']);
+            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level']);
 
         return view('game', [
             'town' => $town,
@@ -61,10 +61,12 @@ Route::middleware('auth')->group(function () {
                     'building' => $t->building?->building_type,
                     'decay' => $t->decay,
                     'size' => $t->size,
+                    'level' => $t->level,
                 ]),
                 'placeables' => config('sultanate.placeables'),
                 'sizes' => config('sultanate.sizes'),
                 'defaultSize' => config('sultanate.default_size'),
+                'levels' => config('sultanate.levels'),
                 'tick' => config('sultanate.tick'),
                 'saveUrl' => route('towns.save', $town),
             ],

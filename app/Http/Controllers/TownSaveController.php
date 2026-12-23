@@ -63,6 +63,9 @@ class TownSaveController extends Controller
             // ponytail: make both `required` once no pre-v2 clients can be open.
             'tiles.*.connected_to_road' => 'sometimes|nullable|boolean',
             'tiles.*.size' => ['sometimes', 'nullable', Rule::in(array_keys(config('sultanate.sizes')))],
+            // `sometimes`: a tab loaded before levels shipped sends none, and
+            // its rows are stored at level 1.
+            'tiles.*.level' => 'sometimes|integer|between:1,'.max(array_keys(config('sultanate.levels'))),
 
             // `sometimes` for the same reason as decay: a tab loaded before
             // versioning shipped keeps saving unguarded rather than losing the
@@ -134,10 +137,16 @@ class TownSaveController extends Controller
                 'population' => $current->population,
                 'tick_count' => $current->tick_count,
             ];
-            $storedTiles = $current->tiles()->where('type', 'residential')->get(['type', 'size'])
-                ->map(fn ($t) => ['type' => $t->type, 'size' => $t->size])->all();
-            $postedTiles = $tiles->map(fn ($t) => ['type' => $t['type'], 'size' => $t['size'] ?? null])
-                ->values()->all();
+            $storedTiles = $current->tiles()->where('type', '!=', 'empty')
+                ->with('building:id,tile_id,building_type')->get(['id', 'type', 'size', 'level'])
+                ->map(fn ($t) => [
+                    'type' => $t->type, 'size' => $t->size, 'level' => $t->level,
+                    'building' => $t->building?->building_type,
+                ])->all();
+            $postedTiles = $tiles->map(fn ($t) => [
+                'type' => $t['type'], 'size' => $t['size'] ?? null, 'level' => $t['level'] ?? null,
+                'building' => $t['building'] ?? null,
+            ])->values()->all();
 
             $safe = SaveCeilings::clamp(
                 ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
@@ -213,6 +222,7 @@ class TownSaveController extends Controller
                 'connected_to_road' => false,
                 'decay' => 0,
                 'size' => 'medium',
+                'level' => 1,
             ]);
 
             if ($tiles->isEmpty()) {
@@ -234,9 +244,10 @@ class TownSaveController extends Controller
                     // would otherwise have every building quadruple its ground
                     // and multiply its upkeep on the way in.
                     'size' => $t['size'] ?? config('sultanate.default_size'),
+                    'level' => $t['level'] ?? 1,
                 ])->values()->all(),
                 ['town_id', 'x', 'y'],
-                ['type', 'connected_to_water', 'connected_to_road', 'decay', 'size'],
+                ['type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'],
             );
 
             $built = $tiles->filter(fn ($t) => ! empty($t['building']));
@@ -248,14 +259,18 @@ class TownSaveController extends Controller
             $ids = $town->tiles()->get(['id', 'x', 'y'])->keyBy(fn ($t) => $t->x.':'.$t->y);
 
             $sizes = config('sultanate.sizes');
+            $levels = config('sultanate.levels');
 
-            Building::insert($built->map(function ($t, $key) use ($ids, $placeables, $sizes) {
+            Building::insert($built->map(function ($t, $key) use ($ids, $placeables, $sizes, $levels) {
                 $p = $placeables->firstWhere('building', $t['building']);
-                // Radius is server-owned: it is derived from the catalog and the
-                // tier, never read off the request.
+                // Radius is server-owned: it is derived from the catalog, the
+                // tier and the level, never read off the request.
                 $scale = ($p['sizes'] ?? false)
                     ? $sizes[$t['size'] ?? 'medium']['radius']
                     : 1;
+                if ($p['levels'] ?? false) {
+                    $scale *= $levels[$t['level'] ?? 1]['radius'];
+                }
 
                 return [
                     'tile_id' => $ids[$key]->id,

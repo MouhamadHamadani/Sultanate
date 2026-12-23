@@ -16,6 +16,8 @@ const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const SIDES = [[0, 1, 'south'], [1, 0, 'east'], [0, -1, 'north'], [-1, 0, 'west']];
 
 const SIZE_DEFAULT = { households: 1, cost: 1, upkeep: 1, radius: 1, min_pop: 0, footprint: 1 };
+// Level 1, for a grid booted without the level table (hero, pacing script).
+const LEVEL_DEFAULT = { households: 1, tax: 1, upkeep: 1, radius: 1, trade: 1 };
 
 export class Grid {
     /**
@@ -27,11 +29,12 @@ export class Grid {
      *        tier: `place(x, y, tool)` with no tier must never commit ground
      *        the caller did not ask for.
      */
-    constructor({ w, h, tiles = [], placeables, sizes = {}, defaultSize = 'small' }) {
+    constructor({ w, h, tiles = [], placeables, sizes = {}, levels = {}, defaultSize = 'small' }) {
         this.w = w;
         this.h = h;
         this.placeables = placeables;
         this.sizes = sizes;
+        this.levels = levels;
         this.defaultSize = defaultSize;
 
         // Buildings are stored by their building_type; the BUILD panel keys by
@@ -68,6 +71,7 @@ export class Grid {
             roaded: false,
             rotation: 0,
             size: 'medium',
+            level: 1,
             decay: 0,
             // Derived in recompute(), never stored — exactly like rotation.
             anchor: null,
@@ -80,6 +84,7 @@ export class Grid {
             c.building = t.building ?? null;
             c.decay = t.decay ?? 0;
             c.size = t.size ?? 'medium';
+            c.level = t.level ?? 1;
         }
 
         this.recompute();
@@ -97,6 +102,76 @@ export class Grid {
      */
     sizeOf(cell) {
         return this.placeableAt(cell)?.sizes ? (this.sizes[cell.size] ?? SIZE_DEFAULT) : SIZE_DEFAULT;
+    }
+
+    /**
+     * A building's level: 1 for anything whose placeable has no levels, so a
+     * doctored save cannot upgrade a well, and never above the table's top.
+     */
+    levelOf(cell) {
+        if (!this.placeableAt(cell)?.levels) return 1;
+
+        return Math.min(cell.level, Math.max(1, ...Object.keys(this.levels).map(Number)));
+    }
+
+    /**
+     * What a standing building multiplies the base figures by: size tier times
+     * level. `tax` follows the size's households, and `trade` is the level's
+     * alone.
+     */
+    multipliersOf(cell) {
+        const size = this.sizeOf(cell);
+        const level = this.levels[this.levelOf(cell)] ?? LEVEL_DEFAULT;
+
+        return {
+            households: size.households * level.households,
+            tax: size.households * level.tax,
+            upkeep: size.upkeep * level.upkeep,
+            radius: size.radius * level.radius,
+            trade: level.trade,
+        };
+    }
+
+    /** Price of this building's next level, or null when there is none. */
+    upgradeCost(cell) {
+        const p = this.placeableAt(cell);
+        const next = this.levels[this.levelOf(cell) + 1];
+        if (!p?.levels || !next) return null;
+
+        const tool = Object.keys(this.placeables).find((id) => this.placeables[id] === p);
+
+        return Math.round(this.costOf(tool, cell.size) * next.cost);
+    }
+
+    /**
+     * Raise the building on (x, y) — any cell of it — one level. Structural
+     * only: money and rank belong to the caller (see upgradeBlocker).
+     */
+    upgrade(x, y) {
+        const a = this.anchorOf(x, y);
+        if (!a || this.upgradeCost(a.cell) === null) return false;
+
+        a.cell.level = this.levelOf(a.cell) + 1;
+        this.recompute();
+        return true;
+    }
+
+    /**
+     * Is the building doing its job: a house watered, roaded and standing, a
+     * souk with at least one standing house in its reach.
+     */
+    isWorking(x, y, ruinedAt = Infinity) {
+        const a = this.anchorOf(x, y);
+        if (!a) return false;
+
+        const { cell } = a;
+        if (cell.type === 'residential') return cell.watered && cell.roaded && cell.decay < ruinedAt;
+
+        const s = this.sources('tax').find((src) => src.x === a.x && src.y === a.y);
+        if (!s) return false;
+
+        const reach = this._stamp(new Uint8Array(this.w * this.h), s);
+        return this.homes(ruinedAt).some((h) => !h.ruined && reach[this.idx(h.x, h.y)] === 1);
     }
 
     /** What a placeable costs to build at this size. */
@@ -127,7 +202,7 @@ export class Grid {
     /** Daily running cost of one placed cell — 0 for empty ground. */
     upkeepAt(cell) {
         const p = this.placeableAt(cell);
-        return p ? Math.round((p.upkeep ?? 0) * this.sizeOf(cell).upkeep) : 0;
+        return p ? Math.round((p.upkeep ?? 0) * this.multipliersOf(cell).upkeep) : 0;
     }
 
     /** How many cells across a placed structure is: N of an NxN block. */
@@ -216,6 +291,7 @@ export class Grid {
         // It matches the tiles table's column default, which is why it is that
         // string rather than the default tier.
         c.size = p.sizes ? size : 'medium';
+        c.level = 1;
         // The other cells of the block are stamped by recompute(), from this
         // one — there is nothing to write here.
         this.recompute();
@@ -235,7 +311,7 @@ export class Grid {
             if (c !== a.cell && (c.anchor?.x !== a.x || c.anchor?.y !== a.y)) continue;
 
             Object.assign(c, {
-                type: EMPTY, building: null, decay: 0, size: 'medium', anchor: null,
+                type: EMPTY, building: null, decay: 0, size: 'medium', level: 1, anchor: null,
             });
         }
 
@@ -284,7 +360,7 @@ export class Grid {
 
     /**
      * Every placed building whose config role matches, with its radius and —
-     * for souks — the trade good it deals in.
+     * for souks — the trade good it deals in and its tax bonus.
      */
     sources(role) {
         const out = [];
@@ -307,13 +383,15 @@ export class Grid {
                     // every n — 1x1 lands on x, 2x2 between two cells, 3x3 on
                     // the middle cell — and neither is ever rounded.
                     const n = this.footprintOf(c);
+                    const m = this.multipliersOf(c);
                     out.push({
                         x,
                         y,
                         cx: x + (n - 1) / 2,
                         cy: y + (n - 1) / 2,
-                        radius: Math.round(p.radius * this.sizeOf(c).radius),
+                        radius: Math.round(p.radius * m.radius),
                         category: p.category ?? null,
+                        trade: m.trade,
                     });
                 }
             }
@@ -482,14 +560,20 @@ export class Grid {
         }
     }
 
-    /** Flag every cell within one source's radius of its footprint centre. */
-    _stamp(mask, s) {
+    /**
+     * Flag every cell within one source's radius of its footprint centre.
+     * Overlapping stamps keep the highest value.
+     */
+    _stamp(mask, s, value = 1) {
         const r2 = s.radius * s.radius;
         for (let y = 0; y < this.h; y++) {
             for (let x = 0; x < this.w; x++) {
                 const dx = x - s.cx;
                 const dy = y - s.cy;
-                if (dx * dx + dy * dy <= r2) mask[this.idx(x, y)] = 1;
+                if (dx * dx + dy * dy <= r2) {
+                    const i = this.idx(x, y);
+                    mask[i] = Math.max(mask[i], value);
+                }
             }
         }
         return mask;
@@ -499,6 +583,17 @@ export class Grid {
     coverage(role) {
         const mask = new Uint8Array(this.w * this.h);
         for (const s of this.sources(role)) this._stamp(mask, s);
+
+        return mask;
+    }
+
+    /**
+     * Per cell, the tax bonus of the best souk in reach, or 0 where none is.
+     * Best, never the sum: souks do not stack.
+     */
+    tradeCoverage() {
+        const mask = new Float64Array(this.w * this.h);
+        for (const s of this.sources('tax')) this._stamp(mask, s, s.trade);
 
         return mask;
     }
@@ -544,7 +639,7 @@ export class Grid {
                         // A house is only functionally connected when it has
                         // both. Everything that pays or grows keys off this.
                         served: c.watered && c.roaded,
-                        households: this.sizeOf(c).households,
+                        households: this.multipliersOf(c).households,
                         decay: c.decay,
                         ruined: c.decay >= ruinedAt,
                     });
@@ -656,6 +751,7 @@ export class Grid {
                     // Rotation is not sent: it is a pure function of the road
                     // neighbours, so it comes back for free on load.
                     size: c.size,
+                    level: c.level,
                 });
             }
         }

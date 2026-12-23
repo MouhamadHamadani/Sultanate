@@ -849,4 +849,126 @@ class TownSaveTest extends TestCase
         }
         $this->assertStringContainsString('data-part="price"', $html);
     }
+
+    private function leveledHouse(int $x, int $level): array
+    {
+        return ['x' => $x, 'y' => 2, 'type' => 'residential', 'connected_to_water' => true,
+            'connected_to_road' => true, 'building' => null, 'size' => 'small', 'level' => $level];
+    }
+
+    private function leveledSouk(int $level): array
+    {
+        return ['x' => 2, 'y' => 3, 'type' => 'service', 'connected_to_water' => false,
+            'building' => 'souk_meat', 'size' => 'small', 'level' => $level];
+    }
+
+    private function levelAt(Town $town, int $x, int $y): int
+    {
+        return (int) $town->tiles()->where(['x' => $x, 'y' => $y])->value('level');
+    }
+
+    public function test_a_level_persists_and_comes_back_in_the_boot_json(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->leveledHouse(2, 3), $this->leveledSouk(2)]))
+            ->assertOk();
+
+        $this->assertSame(3, $this->levelAt($town, 2, 2));
+        $this->assertSame(2, $this->levelAt($town, 2, 3));
+        // 4 x 1.0 x 1.25: the souk's reach is server-owned at its level too.
+        $this->assertSame(5, Building::first()->coverage_radius);
+
+        $html = $this->actingAs($town->user)->get(route('play', $town))->assertOk()->getContent();
+        preg_match('/id="sultanate-boot"[^>]*>(.*?)<\/script>/s', $html, $m);
+        $tiles = collect(json_decode($m[1], true)['tiles'])->keyBy(fn ($t) => $t['x'].':'.$t['y']);
+
+        $this->assertSame(3, $tiles['2:2']['level']);
+        $this->assertSame(2, $tiles['2:3']['level']);
+    }
+
+    public function test_it_rejects_a_level_outside_the_table(): void
+    {
+        $town = $this->town();
+
+        foreach ([0, 4, 'x'] as $level) {
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([
+                    array_merge($this->house(), ['level' => $level]),
+                ]))
+                ->assertUnprocessable();
+        }
+    }
+
+    public function test_a_save_without_level_stores_1_even_over_an_upgrade(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->leveledHouse(2, 3)]))
+            ->assertOk();
+
+        // A tab loaded before levels shipped: it keeps saving, and every row is
+        // reset and rewritten, so what it cannot name goes back to level 1.
+        $old = $this->leveledHouse(2, 1);
+        unset($old['level']);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$old]))
+            ->assertOk();
+
+        $this->assertSame(1, $this->levelAt($town, 2, 2));
+    }
+
+    public function test_demolishing_resets_the_level(): void
+    {
+        $town = $this->town();
+
+        foreach ([[$this->leveledHouse(2, 3)], []] as $tiles) {
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload($tiles))
+                ->assertOk();
+        }
+
+        $this->assertSame(1, $this->levelAt($town, 2, 2));
+    }
+
+    /**
+     * Ten level 3 houses under a level 3 souk: 24 residents each, and
+     * round(10 x 2 x 1.2) = 24 a day each. Thirty days of that is 7,200, and the
+     * ceiling (x 1.25) is 9,000. Read as level 1 homes it would be 3,750 and a
+     * capacity of 120.
+     */
+    public function test_an_honest_level_3_town_is_not_clamped(): void
+    {
+        Log::spy();
+        $town = $this->townSavedAgo(60, ['treasury' => 1000, 'population' => 100]);
+        $tiles = array_merge(array_map(fn ($x) => $this->leveledHouse($x, 3), range(2, 11)), [$this->leveledSouk(3)]);
+
+        // The posted layout is the only one that knows about the levels.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($tiles, [
+                'treasury' => 8200, 'population' => 240, 'tick_count' => 71,
+            ]))
+            ->assertOk();
+
+        $town->refresh();
+        $this->assertSame(8200, $town->treasury);
+        $this->assertSame(240, $town->population);
+        Log::shouldNotHaveReceived('warning');
+
+        // And now the stored one is: everything is demolished in the same
+        // window, and the tax earned before that still counts, to the coin.
+        $town->update(['last_saved_at' => now()->subSeconds(60)]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], [
+                'treasury' => 8200 + 9000, 'population' => 240, 'tick_count' => 101,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(17200, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
+    }
 }

@@ -151,4 +151,31 @@ class SaveCeilingsTest extends TestCase
         $this->assertSame(60, SaveCeilings::maxDailyTax($tiles));
         $this->assertSame(72, SaveCeilings::capacity($tiles));
     }
+
+    public function test_levels_raise_a_homes_tax_and_capacity(): void
+    {
+        $tiles = [
+            ['type' => 'residential', 'size' => 'small', 'level' => 3],
+            ['type' => 'residential', 'size' => 'medium', 'level' => 2],
+            ['type' => 'residential', 'size' => 'small'],
+        ];
+
+        // 20 + 75 + 10, and 24 + 90 + 12.
+        $this->assertSame(105, SaveCeilings::maxDailyTax($tiles));
+        $this->assertSame(126, SaveCeilings::capacity($tiles));
+        $this->assertSame(SaveCeilings::growthPerTick($this->houses(3)), SaveCeilings::growthPerTick($tiles));
+    }
+
+    public function test_the_best_souk_in_the_layout_multiplies_every_home_once(): void
+    {
+        $home = ['type' => 'residential', 'size' => 'small', 'level' => 3, 'building' => null];
+        $souk = fn (int $level) => ['type' => 'service', 'size' => 'small', 'level' => $level, 'building' => 'souk_wool'];
+
+        $this->assertSame(22, SaveCeilings::maxDailyTax([$home, $souk(2)]));
+        $this->assertSame(24, SaveCeilings::maxDailyTax([$home, $souk(2), $souk(3), $souk(1)]), 'no stacking');
+
+        // Only a souk trades: a level on anything else is worth nothing.
+        $well = ['type' => 'service', 'size' => 'medium', 'level' => 3, 'building' => 'well'];
+        $this->assertSame(20, SaveCeilings::maxDailyTax([$home, $well]));
+    }
 }

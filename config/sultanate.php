@@ -151,6 +151,7 @@ return [
      *   role     - what the tick does with it: water | tax | order | null
      *   upkeep   - charged every tick for as long as it stands
      *   sizes    - true when the small/medium/large variants below apply
+     *   levels   - true when it can be upgraded through 'levels' below
      *   group    - which BUILD panel heading it sits under. Named `group` and
      *              not `category` because `category` is already taken, by the
      *              souks, for the trade good they carry — two different things
@@ -207,6 +208,7 @@ return [
             'cost' => 60,
             'upkeep' => 2,
             'sizes' => true,
+            'levels' => true,
             'glyph' => '⌂',
             'desc' => 'Needs water and a road',
         ],
@@ -265,6 +267,7 @@ return [
             'cost' => 220,
             'upkeep' => 5,
             'sizes' => true,
+            'levels' => true,
             'glyph' => '▧',
             'desc' => 'Butchers, and the smoke off them',
         ],
@@ -281,6 +284,7 @@ return [
             'cost' => 220,
             'upkeep' => 5,
             'sizes' => true,
+            'levels' => true,
             'glyph' => '▨',
             'desc' => 'Fleece, dye vats and looms',
         ],
@@ -297,6 +301,7 @@ return [
             'cost' => 220,
             'upkeep' => 5,
             'sizes' => true,
+            'levels' => true,
             'glyph' => '▤',
             'desc' => 'Dates, figs and honey',
         ],
@@ -485,6 +490,34 @@ return [
      * faster than they heighten, and a 3x3 lifted by its full 2.4 would be a
      * tower rather than a compound.
      */
+
+    /*
+     * Building levels, for the placeables marked `levels`. A building is placed
+     * at level 1 and upgraded in place; it keeps its size and its ground.
+     *
+     *   cost       - price of the step *into* this level, as a multiple of the
+     *                building's catalog cost at its size
+     *   households - residents held (housing)
+     *   tax        - tax a home pays
+     *   upkeep     - daily running cost
+     *   radius     - a souk's reach
+     *   trade      - tax bonus a souk gives the homes it covers; the best one in
+     *                reach wins, they never stack
+     *   rank       - the 'ranks' rung a town needs before it may take the step
+     *
+     * Every multiplier is over level 1 and sits on top of the size tier.
+     *
+     * An upgrade needs no land, road, channel, souk or patrol, so it has to be a
+     * slower return than building again: its marginal payback is 11.25 days into
+     * level 2 and 15 into level 3, against 7.5 for a new house, on every size
+     * tier. A souk's radius^2 (1.56x, 2.25x) stays under the total paid for it
+     * (1.75x, 2.75x), for the same reason size tiers keep reach under cost.
+     */
+    'levels' => [
+        1 => ['cost' => 0.0,  'households' => 1.0, 'tax' => 1.0, 'upkeep' => 1.0, 'radius' => 1.0,  'trade' => 1.0, 'rank' => 'hamlet'],
+        2 => ['cost' => 0.75, 'households' => 1.5, 'tax' => 1.5, 'upkeep' => 1.5, 'radius' => 1.25, 'trade' => 1.1, 'rank' => 'village'],
+        3 => ['cost' => 1.0,  'households' => 2.0, 'tax' => 2.0, 'upkeep' => 2.0, 'radius' => 1.5,  'trade' => 1.2, 'rank' => 'town'],
+    ],
 
     /*
      * Flat per-tile tick constants. Mirrored in resources/js/game/tick.js —

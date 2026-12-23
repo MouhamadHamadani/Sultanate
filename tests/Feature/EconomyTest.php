@@ -390,4 +390,42 @@ class EconomyTest extends TestCase
             $this->assertGreaterThan($growth($goods - 1), $growth($goods), "[{$goods} goods] must not be worse than fewer");
         }
     }
+
+    public function test_only_housing_and_souks_have_levels(): void
+    {
+        $leveled = array_keys(array_filter($this->placeables(), fn ($p) => $p['levels'] ?? false));
+
+        $this->assertSame(['housing', 'souk_meat', 'souk_wool', 'souk_dates'], $leveled);
+
+        $ranks = array_column(config('sultanate.ranks'), 'id');
+        foreach (config('sultanate.levels') as $level) {
+            $this->assertContains($level['rank'], $ranks);
+        }
+    }
+
+    public function test_an_upgrade_pays_back_slower_than_a_new_house(): void
+    {
+        $levels = config('sultanate.levels');
+        $house = $this->placeables()['housing'];
+        $tax = config('sultanate.tick.tax_per_watered_home');
+
+        // An upgrade needs no land, road, channel, souk or patrol, so it has to
+        // be the slower return — against 7.5 days for a new house.
+        foreach ([2 => 11.25, 3 => 15.0] as $n => $days) {
+            $step = $levels[$n];
+            $prev = $levels[$n - 1];
+            $net = $tax * ($step['tax'] - $prev['tax']) - $house['upkeep'] * ($step['upkeep'] - $prev['upkeep']);
+
+            $this->assertEqualsWithDelta($days, $house['cost'] * $step['cost'] / $net, 1e-9, "level {$n}");
+        }
+    }
+
+    public function test_a_souks_reach_never_outgrows_what_was_paid_for_it(): void
+    {
+        $paid = 1.0;
+        foreach (config('sultanate.levels') as $n => $level) {
+            $paid += $level['cost'];
+            $this->assertLessThanOrEqual($paid, $level['radius'] ** 2, "level {$n}");
+        }
+    }
 }
