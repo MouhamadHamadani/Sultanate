@@ -63,6 +63,20 @@ export function isUnlocked(placeable, peak, ranks) {
 }
 
 /**
+ * The demands residents have at this peak: the `meets` id of every building
+ * open by then, in the order their ranks ask for them. `placeables` is the
+ * catalog object.
+ */
+export function activeNeeds(placeables, peak, ranks) {
+    const rung = (p) => ranks?.findIndex((r) => r.id === p.rank) ?? 0;
+
+    return Object.values(placeables)
+        .filter((p) => p.meets && isUnlocked(p, peak, ranks))
+        .sort((a, b) => rung(a) - rung(b))
+        .map((p) => p.meets);
+}
+
+/**
  * Why a placeable is not on offer yet — "Unlocks at Town (300 population)" —
  * or null when it is. One string for both the button's tooltip and the status
  * line, so the two cannot disagree. A tool with no catalog entry (demolish) is

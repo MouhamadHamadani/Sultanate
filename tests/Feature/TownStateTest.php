@@ -23,13 +23,15 @@ class TownStateTest extends TestCase
         'spent' => ['type' => 'int', 'owner' => 'server'],
     ];
 
-    public function test_the_schema_holds_only_server_owned_keys(): void
+    public function test_the_schema_and_who_owns_each_key(): void
     {
         $this->assertSame(1, TownState::VERSION);
         $this->assertSame([
             'goals_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
             'goals_pending' => ['type' => 'map', 'owner' => 'server', 'max_items' => 100],
             'supply_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'demands_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'tax_level' => ['type' => 'string', 'owner' => 'client', 'max_length' => 6],
         ], TownState::schema());
         $this->assertSame([], TownState::defaults());
         $this->assertSame([], TownState::steps());
@@ -171,5 +173,16 @@ class TownStateTest extends TestCase
         $row = DB::table('towns')->where('name', 'Old')->first();
         $this->assertSame('{}', $row->state);
         $this->assertEquals(1, $row->state_version);
+    }
+
+    public function test_the_tax_level_is_the_clients_and_the_demand_grace_is_not(): void
+    {
+        $this->assertSame(
+            ['demands_from' => 141, 'tax_level' => 'high'],
+            TownState::merge(['demands_from' => 141], ['demands_from' => 999999, 'tax_level' => 'high']),
+        );
+        // Junk is cut or dropped; the client reads what it does not know as Normal.
+        $this->assertSame(['tax_level' => 'enormo'], TownState::merge([], ['tax_level' => 'enormous']));
+        $this->assertSame([], TownState::merge(['tax_level' => 'high'], ['tax_level' => 5]));
     }
 }

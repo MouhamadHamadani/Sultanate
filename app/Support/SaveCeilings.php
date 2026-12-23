@@ -18,18 +18,20 @@ class SaveCeilings
 {
     /**
      * Best-case tax per day from watered, souk-covered homes: every home earning,
-     * each at the best trade bonus of any souk in the layout.
+     * each at the best trade bonus of any souk in the layout, and at the highest
+     * tax setting if the layout holds a city hall to choose it.
      */
     public static function maxDailyTax(array $tiles): int
     {
         $perHome = config('sultanate.tick.tax_per_watered_home');
 
         $trade = self::bestTrade($tiles);
+        $rate = self::bestRate($tiles);
 
         $total = 0;
         foreach (self::homes($tiles) as [$size, $level]) {
             // Same order of multiplication as taxOf() in tick.js.
-            $total += (int) round($perHome * (self::households($size) * $level['tax']) * $trade);
+            $total += (int) round($perHome * (self::households($size) * $level['tax']) * $trade * $rate);
         }
 
         return $total;
@@ -186,6 +188,20 @@ class SaveCeilings
         }
 
         return $best;
+    }
+
+    /** The highest tax setting where a city hall stands, else 1.0, as taxSetting() in tick.js. */
+    private static function bestRate(array $tiles): float
+    {
+        $halls = array_column(array_filter(config('sultanate.placeables'), fn ($p) => $p['hall'] ?? false), 'building');
+
+        foreach ($tiles as $tile) {
+            if (in_array($tile['building'] ?? null, $halls, true)) {
+                return max(array_column(config('sultanate.tick.tax_levels'), 'tax'));
+            }
+        }
+
+        return 1.0;
     }
 
     /** A tile's row of the level table. */

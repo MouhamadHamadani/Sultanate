@@ -352,6 +352,37 @@ function garden(r) {
     return out;
 }
 
+/** School: a low hall behind an arched walk, with a bench in its shade. */
+function school() {
+    const out = [
+        box(0, 0, 0, 0.96, 0.03, 0.96, PALETTE.plaza),
+        box(0, 0.03, -0.2, 0.9, 0.62, 0.48, PLASTER[0]),
+        box(0, 0.65, -0.2, 0.92, 0.1, 0.5, PALETTE.parapet),
+        box(0, 0.03, 0.05, 0.18, 0.4, 0.03, PALETTE.dark),
+        // The walk's roof, and the arches' posts under its front edge.
+        box(0, 0.53, 0.2, 0.9, 0.08, 0.3, PALETTE.parapet),
+        box(-0.27, 0.03, 0.3, 0.18, 0.1, 0.1, PALETTE.wood),
+    ];
+    for (const x of [-0.42, -0.14, 0.14, 0.42]) out.push(cyl(x, 0.03, 0.31, 0.035, 0.5, PALETTE.stone));
+    return out;
+}
+
+/** City hall: two storeys, a wide door and a flag above the roof. */
+function cityHall() {
+    return [
+        box(0, 0, 0, 0.96, 0.03, 0.96, PALETTE.stone),
+        box(0, 0.03, -0.04, 0.84, 0.9, 0.76, PLASTER[0]),
+        box(0, 0.93, -0.04, 0.9, 0.08, 0.82, PALETTE.parapet),
+        box(0, 1.01, -0.04, 0.66, 0.72, 0.58, PLASTER[1]),
+        box(0, 1.73, -0.04, 0.72, 0.14, 0.64, PALETTE.parapet),
+        box(0, 0.03, 0.35, 0.26, 0.56, 0.03, PALETTE.dark),
+        box(-0.16, 1.2, 0.26, 0.12, 0.28, 0.03, PALETTE.dark),
+        box(0.16, 1.2, 0.26, 0.12, 0.28, 0.03, PALETTE.dark),
+        cyl(0, 1.87, -0.04, 0.025, 0.9, PALETTE.wood),
+        box(0.15, 2.5, -0.04, 0.28, 0.2, 0.02, PALETTE.indigo),
+    ];
+}
+
 /** Dirt road: a flat pad just clear of the ground plane. */
 function road() {
     return [box(0, 0, 0, 1, 0.03, 1, PALETTE.road)];
@@ -446,6 +477,8 @@ const BUILDERS = {
     watchtower: () => watchtower(),
     hakim: () => hakim(),
     mosque: () => mosque(),
+    school: () => school(),
+    city_hall: () => cityHall(),
     garden: (r) => garden(r),
 };
 

@@ -293,7 +293,7 @@ class EconomyTest extends TestCase
                 'road', 'housing', 'channel', 'well',
                 'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish',
                 'date_grove', 'livestock_farm', 'camel_yard', 'fishing_dock',
-                'watchtower', 'hakim', 'mosque', 'garden',
+                'watchtower', 'hakim', 'mosque', 'school', 'city_hall', 'garden',
             ],
             $ids,
         );
@@ -302,7 +302,7 @@ class EconomyTest extends TestCase
             $this->assertArrayHasKey('tile', $p, "[{$id}] needs a tile type");
             $this->assertArrayHasKey('role', $p, "[{$id}] needs a role");
             $this->assertContains($p['tile'], ['road', 'residential', 'water', 'service']);
-            $this->assertContains($p['role'], ['water', 'tax', 'order', 'supply', null]);
+            $this->assertContains($p['role'], ['water', 'tax', 'order', 'supply', 'civic', null]);
 
             // game.blade.php groups the BUILD panel straight off this key, so a
             // placeable without one renders under a blank heading.
