@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
 import { createPurchase } from '../../resources/js/game/land.js';
 import { createSaver } from '../../resources/js/game/save.js';
+import { describe, describeCell } from '../../resources/js/game/buildings.js';
+import { advanceDecay } from '../../resources/js/game/tick.js';
 
 const P = {
     road: { tile: 'road', building: null, radius: null, role: null, cost: 10, upkeep: 0 },
@@ -277,6 +279,85 @@ const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from
     assert.equal(result, 'granted');
     assert.equal(sent.length, 2);
     saver.stop();
+}
+
+/* ── a town moved onto a map looks and rots as it did ─────────────────── */
+{
+    const K = { decay_per_dry_tick: 10, repair_per_wet_tick: 20, ruined_at: 240 };
+    const house = (x, y, more = {}) => ({ x, y, type: 'residential', size: 'small', ...more });
+    const tiles = [
+        // dry houses all over the old grid, its corners included
+        ...range(0, 23).map((x) => house(x, 3)),
+        house(0, 0), house(23, 19), house(5, 7, { size: 'medium' }),
+        house(9, 7, { decay: 100 }), house(11, 7, { decay: 240 }),
+        { x: 4, y: 12, type: 'service', building: 'well' },
+        { x: 5, y: 12, type: 'water' }, { x: 6, y: 12, type: 'water' },
+        { x: 5, y: 13, type: 'road' }, house(6, 11),
+    ];
+    const [ox, oy] = [13, 15];
+    const before = new Grid({ w: 24, h: 20, tiles, placeables: P, sizes: SIZES });
+    const after = new Grid({
+        w: 50,
+        h: 50,
+        tiles: tiles.map((t) => ({ ...t, x: t.x + ox, y: t.y + oy })),
+        placeables: P,
+        sizes: SIZES,
+        world: { ...worldOf(50, 50), origin: [ox, oy] },
+    });
+
+    // Without a world, a cell draws from its own coordinates, as it always has.
+    assert.deepEqual(describeCell(before, 7, 3, K.ruined_at), describe('housing', { x: 7, y: 3, watered: false }));
+
+    const same = (day) => {
+        for (let y = 0; y < before.h; y++) {
+            for (let x = 0; x < before.w; x++) {
+                const at = `${x},${y} on day ${day}`;
+                assert.equal(after.at(x + ox, y + oy).decay, before.at(x, y).decay, `decay at ${at}`);
+                assert.deepEqual(
+                    describeCell(after, x + ox, y + oy, K.ruined_at),
+                    describeCell(before, x, y, K.ruined_at),
+                    `shape at ${at}`,
+                );
+            }
+        }
+    };
+    same(0);
+    for (let day = 1; day <= 20; day++) {
+        advanceDecay(before, K);
+        advanceDecay(after, K);
+        same(day);
+    }
+}
+
+/* ── land left of or above the old square has negative coordinates there ── */
+{
+    const K = { decay_per_dry_tick: 10, repair_per_wet_tick: 20, ruined_at: 240 };
+    const cells = [[0, 0], [1, 0], [0, 1], [12, 14], [49, 0], [0, 49]];
+    const g = new Grid({
+        w: 50,
+        h: 50,
+        tiles: cells.map(([x, y]) => ({ x, y, type: 'residential', size: 'small' })),
+        placeables: P,
+        sizes: SIZES,
+        world: { ...worldOf(50, 50), origin: [13, 15] },
+    });
+
+    for (const [x, y] of cells) {
+        const shape = describeCell(g, x, y, K.ruined_at);
+        assert.ok(shape.length > 0, `a house at ${x},${y}`);
+        for (const p of shape) {
+            for (const [key, v] of Object.entries(p)) {
+                if (key !== 't') assert.ok(Number.isFinite(v), `${key} at ${x},${y}`);
+            }
+        }
+        assert.deepEqual(shape, describe('housing', { x: x - 13, y: y - 15, watered: false }));
+    }
+
+    advanceDecay(g, K);
+    for (const [x, y] of cells) {
+        const rate = g.at(x, y).decay;
+        assert.ok(Number.isInteger(rate) && rate >= 5 && rate <= 15, `rate ${rate} at ${x},${y}`);
+    }
 }
 
 console.log('land checks passed');

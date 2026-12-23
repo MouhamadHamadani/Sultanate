@@ -60,6 +60,8 @@ Route::middleware('auth')->group(function () {
                     'bought' => $town->map['bought'],
                     'priceStep' => config('sultanate.world.price_step'),
                     'riverReach' => config('sultanate.world.river_reach'),
+                    // map.was is [w, h, ox, oy]: a town moved onto its map.
+                    'origin' => array_slice($town->map['was'] ?? [0, 0, 0, 0], 2),
                 ],
                 'placeables' => config('sultanate.placeables'),
                 'sizes' => config('sultanate.sizes'),

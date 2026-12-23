@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { PALETTE, describe, ghostBox } from './buildings.js';
+import { PALETTE, describeCell, ghostBox } from './buildings.js';
 
 // One geometry per primitive type, scaled per mesh. Keeps allocation flat as
 // the town grows instead of one geometry per box.
@@ -23,15 +23,6 @@ function materialFor(color) {
         materials.set(color, new THREE.MeshLambertMaterial({ color }));
     }
     return materials.get(color);
-}
-
-/** Which structure a cell should draw. */
-function kindOf(cell) {
-    if (cell.building) return cell.building;
-    if (cell.type === 'road') return 'road';
-    if (cell.type === 'water') return 'channel';
-    if (cell.type === 'residential') return 'housing';
-    return null;
 }
 
 // Boundary/grid-line opacity, idle vs. while a build tool is selected — the
@@ -404,7 +395,7 @@ export class Scene {
 
         const hills = overCells(UNIT_HILL, HILL, cellsWhere(grid, (x, y) => grid.terrainAt(x, y) === 'h'), (o, x, y) => {
             // Varied by cell, not by Math.random, so a reload draws the same hills.
-            const r = (((x + 1) * 73856093 ^ (y + 1) * 19349663) >>> 0) % 997 / 997;
+            const r = (((x - grid.ox + 1) * 73856093 ^ (y - grid.oy + 1) * 19349663) >>> 0) % 997 / 997;
             o.scale.set(1, 0.35 + r * 0.65, 1);
             o.rotation.y = r * Math.PI * 2;
         });
@@ -513,26 +504,12 @@ export class Scene {
             for (let x = 0; x < this.grid.w; x++) {
                 const cell = this.grid.at(x, y);
                 // A large building is drawn once, at its anchor. The cells it
-                // covers hold no type of their own, so kindOf() would already
-                // skip them — this says why out loud.
+                // covers hold no type of their own, so describeCell() would
+                // already give nothing — this says why out loud.
                 if (cell.anchor) continue;
 
-                const kind = kindOf(cell);
-                if (!kind) continue;
-
-                const shape = describe(kind, {
-                    x,
-                    y,
-                    watered: cell.watered,
-                    ruined: cell.decay >= this.ruinedAt,
-                    wear: Math.min(1, cell.decay / this.ruinedAt),
-                    // Channels merge with their neighbours. The mask is a pure
-                    // neighbour lookup, so nothing about it is stored.
-                    mask: cell.type === 'water'
-                        ? this.grid.autotileMask(x, y, (n) => n.type === 'water')
-                        : 0,
-                    level: this.grid.levelOf(cell),
-                });
+                const shape = describeCell(this.grid, x, y, this.ruinedAt);
+                if (!shape.length) continue;
 
                 const { scale = 1, lift = 1 } = this.grid.sizeOf(cell);
                 const turn = (cell.rotation * Math.PI) / 180;

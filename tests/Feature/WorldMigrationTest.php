@@ -101,6 +101,22 @@ class WorldMigrationTest extends TestCase
         }
     }
 
+    /** The client draws and rots a house by where it stood before the move. */
+    public function test_the_game_page_carries_where_a_moved_town_came_from(): void
+    {
+        $origin = function (Town $town): array {
+            $html = $this->actingAs($town->user)->get(route('play', $town))->assertOk()->getContent();
+            preg_match('/id="sultanate-boot"[^>]*>(.*?)<\/script>/s', $html, $m);
+
+            return json_decode($m[1], true, 512, JSON_THROW_ON_ERROR)['world']['origin'];
+        };
+        $old = $this->oldTown();
+        $this->migration()->up();
+
+        $this->assertSame([13, 15], $origin($old->fresh()));
+        $this->assertSame([0, 0], $origin(Town::startFor($old->user, 'New')));
+    }
+
     public function test_a_second_run_moves_nothing(): void
     {
         $town = $this->oldTown();

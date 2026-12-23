@@ -30,8 +30,8 @@ export class Grid {
      *        the caller did not ask for.
      * @param {object|null} world the boot payload's map: `terrain` (one
      *        character per cell: `.` buildable, `r` river, `h` hill), `block`,
-     *        `owned`, `bought`, `priceStep` and `riverReach`. Null is an open
-     *        grid: everything buildable, nothing to buy.
+     *        `owned`, `bought`, `priceStep`, `riverReach` and `origin`. Null is
+     *        an open grid: everything buildable, nothing to buy.
      */
     constructor({ w, h, tiles = [], placeables, sizes = {}, levels = {}, defaultSize = 'small', world = null }) {
         this.w = w;
@@ -42,6 +42,10 @@ export class Grid {
         this.defaultSize = defaultSize;
         // Copied, so buying land never writes into the boot payload.
         this.world = world && { ...world, owned: new Set(world.owned) };
+        // Where (0, 0) of a town moved onto a map now lies. Whatever is derived
+        // from a cell's coordinates (its shape, how fast it rots) takes them
+        // from here, so it may be given negative ones.
+        [this.ox, this.oy] = world?.origin ?? [0, 0];
 
         // Buildings are stored by their building_type; the BUILD panel keys by
         // tool id. They happen to match today, so map explicitly rather than

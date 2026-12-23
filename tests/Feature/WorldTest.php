@@ -186,7 +186,7 @@ class WorldTest extends TestCase
         $town = Town::startFor($user, 'World');
         $world = $boot($town)['world'];
 
-        $this->assertSame(['terrain', 'block', 'owned', 'bought', 'priceStep', 'riverReach'], array_keys($world));
+        $this->assertSame(['terrain', 'block', 'owned', 'bought', 'priceStep', 'riverReach', 'origin'], array_keys($world));
         $this->assertSame($town->map['terrain'], $world['terrain']);
         $this->assertSame(2000, $world['priceStep']);
         $this->assertSame(9, $world['riverReach']);
