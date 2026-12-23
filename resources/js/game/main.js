@@ -12,6 +12,7 @@ import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
 import { createClaims } from './goals.js';
+import { createPurchase } from './land.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
@@ -38,6 +39,8 @@ const TOP_LEVEL = Math.max(1, ...Object.keys(boot.levels).map(Number));
  * every lookup keyed by it (cost, sizes, geometry) must tolerate a miss.
  */
 const DEMOLISH = 'demolish';
+// Buying land rides the same slot, and is no placeable either.
+const LAND = 'land';
 
 const hud = (name) => document.querySelector(`[data-hud="${name}"]`);
 
@@ -49,6 +52,7 @@ const grid = new Grid({
     sizes,
     levels: boot.levels,
     defaultSize,
+    world: boot.world,
 });
 
 const stats = {
@@ -114,6 +118,11 @@ try {
 // Goal rewards this page has added to the treasury; every save names them.
 const claims = createClaims();
 
+// The block of land waiting for the server's answer, if any.
+const purchase = createPurchase();
+let landPick = null; // the block the buy-land card is asking about
+let offersShown = null; // what the blocks for sale were last drawn from
+
 const saver = createSaver({
     url: boot.saveUrl,
     version: boot.town.save_version ?? 0,
@@ -125,6 +134,7 @@ const saver = createSaver({
             ...stats,
             peak_population: peak,
             tiles: grid.serialize(),
+            ...purchase.fields(stats),
             ...(claimed.length && { claimed }),
             ...(fallen && { fallen: true }),
         };
@@ -142,6 +152,7 @@ const saver = createSaver({
         if (ok) {
             pay(reply.goals);
             paintGoals(reply.goals?.show);
+            settleLand(reply.land);
         }
     },
     onConflict: ({ message }) => {
@@ -190,6 +201,9 @@ function paint() {
     hud('population').textContent = stats.population.toLocaleString();
     bar('population', derived.capacity ? (stats.population / derived.capacity) * 100 : 0);
     delta('population', deltas.population);
+
+    paintOffers();
+    paintLandCard();
 }
 
 /** The rank strip: where the town stands, how far to the next rung, and why bother. */
@@ -659,6 +673,7 @@ const HINTS = {
     // only warning before the money is spent.
     place: 'Move over the map for a placement preview. Amber means it will land; a rust cell is one that is in the way. Bigger tiers claim a block down and right of the cursor — the bright amber border marks where the town ends.',
     demolish: 'Click any built tile to clear it, as many as you like. Nothing is refunded. Right-click or Escape to stop.',
+    land: 'Blocks for sale are outlined beside your land, each with its price (rust while the treasury is short). Zoom out to see them all, and click one to buy it. Nothing is refunded. Right-click or Escape to stop.',
 };
 
 function selectTool(id) {
@@ -695,9 +710,17 @@ function selectTool(id) {
     scene.setGhost(tool, placeables, sizes, size);
     scene.showWaterPreview(null);
     paintSizes();
+    closeLandCard();
+    paintOffers();
 
-    hud('hint').textContent = HINTS[tool === DEMOLISH ? 'demolish' : (tool ? 'place' : 'none')];
-    status(tool === DEMOLISH ? 'demolishing — no refund' : (tool ? `placing ${tool}` : 'ready'));
+    const mode = tool === DEMOLISH || tool === LAND ? tool : (tool ? 'place' : 'none');
+    hud('hint').textContent = HINTS[mode];
+    status({
+        demolish: 'demolishing — no refund',
+        land: 'choose a block of land',
+        place: `placing ${tool}`,
+        none: 'ready',
+    }[mode]);
 }
 
 /**
@@ -731,6 +754,9 @@ function refreshAfterEdit() {
     paintUpgrade();
 }
 
+// What a refused placement says, by Grid#blockedReason.
+const REFUSALS = { river: 'that is river', hill: 'that is a hill', 'not your land': 'not your land' };
+
 function place(x, y) {
     if (fallen) return;
 
@@ -743,9 +769,11 @@ function place(x, y) {
     }
     if (!grid.place(x, y, tool, size)) {
         // A large building needs its whole block, and the ghost has already
-        // shown which cell is in the way — this only has to say why.
+        // shown which cell is in the way — this only has to say why. The ground
+        // itself comes first: nothing the player clears would fix it.
         const n = grid.footprintFor(tool, size);
-        status(n > 1 ? `${p.label} needs a clear ${n}×${n}` : 'cell occupied');
+        const ground = grid.block(x, y, n)?.map(([cx, cy]) => grid.blockedReason(cx, cy)).find(Boolean);
+        status(REFUSALS[ground] ?? (n > 1 ? `${p.label} needs a clear ${n}×${n}` : 'cell occupied'));
         return;
     }
 
@@ -787,10 +815,109 @@ function demolish(x, y) {
     status(`cleared ${x}, ${y} — no refund`);
 }
 
+/**
+ * Show the blocks for sale while the land tool is held. Redrawn only when what
+ * is on screen would change (a block bought, or the treasury crossing the
+ * price), not every day.
+ */
+function paintOffers() {
+    const ids = tool === LAND ? grid.buyable() : null;
+    const price = grid.landPrice();
+    const affordable = stats.treasury >= price;
+    const key = ids && `${ids} ${price} ${affordable}`;
+    if (key === offersShown) return;
+
+    offersShown = key;
+    scene.showLand(ids && ids.map((id) => ({ id, price, affordable })));
+}
+
+/** The buy-land card's price, and whether its Buy can be pressed. */
+function paintLandCard() {
+    if (landPick === null) return;
+
+    const box = hud('buy-land');
+    const price = grid.landPrice();
+    box.querySelector('[data-part="price"]').textContent = `${price.toLocaleString()} coins`;
+    box.querySelector('[data-part="buy"]').disabled = purchase.waiting() || stats.treasury < price;
+}
+
+function closeLandCard() {
+    landPick = null;
+    hud('buy-land').classList.add('hidden');
+}
+
+/** A click on the map with the land tool: ask before spending, or say why not. */
+function pickLand(x, y) {
+    closeLandCard();
+    if (fallen) return;
+
+    const id = grid.blockAt(x, y);
+    const price = grid.landPrice();
+
+    if (grid.owns(x, y)) return status('that land is already yours');
+    if (!grid.buyable().includes(id)) return status('only a block beside your land can be bought');
+    if (!purchase.waiting() && stats.treasury < price) return status(`treasury short — this block costs ${price}`);
+
+    landPick = id;
+    hud('buy-land').classList.remove('hidden');
+    paintLandCard();
+    status(purchase.waiting() ? 'the last purchase is still being saved' : 'block for sale');
+}
+
+/**
+ * Reserve the price and ask the server for the block: it takes the price itself,
+ * and the block joins the town when its reply says so (settleLand).
+ */
+function buyLand() {
+    const id = landPick;
+    const price = grid.landPrice();
+
+    // Checked again, at the moment of spending.
+    if (fallen || !grid.buyable().includes(id)) return closeLandCard();
+    if (purchase.waiting()) return status('the last purchase is still being saved');
+    if (!purchase.reserve(stats, id, price)) return status(`treasury short — this block costs ${price}`);
+
+    closeLandCard();
+    saver.touch();
+    saver.flush();
+    paint();
+    paintSizes();
+    paintUpgrade();
+    status('buying the block…');
+}
+
+/** What a save reply says about the block that is waiting, if one is. */
+function settleLand(land) {
+    const answer = purchase.settle(stats, land);
+    if (!answer) return;
+
+    // The reply is to a save sent before the click. The saver is still busy
+    // while it reports that, so the next save is queued behind it.
+    if (answer.result === 'waiting') {
+        saver.touch();
+        queueMicrotask(saver.flush);
+        return;
+    }
+
+    closeLandCard(); // the price may have just changed under it
+    if (answer.result === 'granted') {
+        grid.buy(answer.id);
+        scene.drawLand();
+        refreshAfterEdit();
+        status('the block is yours');
+    } else {
+        paint();
+        paintSizes();
+        paintUpgrade();
+        status('the block could not be bought — the coins are back');
+    }
+}
+
 scene.onPick = ([x, y], shift) => {
     // Shift-click stays: it is the fast path for one tile without leaving the
     // tool you are holding. Demolish mode is the sticky version of it.
     if (shift || tool === DEMOLISH) return demolish(x, y);
+    if (tool === LAND) return pickLand(x, y);
     if (tool) return place(x, y);
 
     // Clicking any quarter of a 2x2 inspects the building, not the empty-looking
@@ -875,6 +1002,10 @@ collapses(hud('collapse-panel'), hud('build-body'), 'the build panel');
 collapses(hud('collapse-goals'), hud('goals').querySelector('[data-part="list"]'), 'the goals');
 
 hud('ledger-toggle').addEventListener('click', () => toggleLedger());
+
+// The card can open under a double-click's pointer, whose second click must not buy.
+hud('buy-land').querySelector('[data-part="buy"]').addEventListener('click', (e) => { if (e.detail < 2) buyLand(); });
+hud('buy-land').querySelector('[data-part="cancel"]').addEventListener('click', closeLandCard);
 
 window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;

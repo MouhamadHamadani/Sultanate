@@ -41,6 +41,80 @@ const GRID_OPACITY = { idle: 0.25, building: 0.45 };
 
 const UNIT_PLATE = new THREE.PlaneGeometry(0.86, 0.86);
 
+/*
+ * The map's ground: one InstancedMesh each for the river, the hills and the
+ * shade over land not owned, so 2,500 cells stay three draw calls. The offsets
+ * keep the flat ones from z-fighting with the ground at full zoom out.
+ */
+const UNIT_FLAT = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const UNIT_HILL = new THREE.ConeGeometry(0.68, 1, 6).translate(0, 0.5, 0);
+const UNIT_SQUARE = new THREE.BufferGeometry().setFromPoints(
+    [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([x, z]) => new THREE.Vector3(x, 0, z)),
+);
+const FLAT = { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 };
+const RIVER = new THREE.MeshLambertMaterial({ color: PALETTE.water, ...FLAT });
+const HILL = new THREE.MeshLambertMaterial({ color: 0xa98a63, flatShading: true });
+const SHADE = new THREE.MeshBasicMaterial({
+    color: 0x100d09, transparent: true, opacity: 0.4, depthWrite: false, ...FLAT,
+});
+const OFFER_OPEN = new THREE.LineBasicMaterial({ color: 0xeecd8c });
+const OFFER_SHORT = new THREE.LineBasicMaterial({ color: 0xc96a52 });
+
+function cellsWhere(grid, test) {
+    const out = [];
+    for (let y = 0; y < grid.h; y++) {
+        for (let x = 0; x < grid.w; x++) {
+            if (test(x, y)) out.push([x, y]);
+        }
+    }
+    return out;
+}
+
+/** One InstancedMesh with a copy on each cell; `pose` adjusts each from the cell's centre. */
+function overCells(geometry, material, cells, pose) {
+    const mesh = new THREE.InstancedMesh(geometry, material, cells.length);
+    const dummy = new THREE.Object3D();
+
+    cells.forEach(([x, y], i) => {
+        dummy.position.set(x + 0.5, 0, y + 0.5);
+        pose(dummy, x, y);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+    });
+    return mesh;
+}
+
+/** Centre and size of the box around the owned land: the whole map on an open grid. */
+function ownedBox(grid) {
+    const cells = cellsWhere(grid, (x, y) => grid.owns(x, y));
+    const xs = cells.map(([x]) => x);
+    const ys = cells.map(([, y]) => y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs) + 1, Math.min(...ys), Math.max(...ys) + 1];
+
+    return { x: (x0 + x1) / 2, z: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
+}
+
+/** A price drawn on a canvas, for a sprite that holds its size on screen at any zoom. */
+function priceTag(price, affordable) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 96;
+
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(11, 9, 6, 0.85)';
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.font = '600 50px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = affordable ? '#e6c479' : '#c96a52';
+    ctx.fillText(price.toLocaleString(), 128, 50);
+
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+
+    return new THREE.SpriteMaterial({ map, sizeAttenuation: false, depthTest: false, fog: false });
+}
+
 /**
  * One primitive from buildings.js into one mesh, in cell-local space.
  *
@@ -140,14 +214,17 @@ export class Scene {
         this.scene.fog = new THREE.Fog(0xd9cfb4, this.worldRing, worldEdge - 10);
 
         this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, Math.max(250, worldEdge * 1.5));
+        // Opens on the land the town owns. Every other distance stays the map's,
+        // so the camera can still reach all of it.
+        const own = ownedBox(grid);
         this.camera.position.set(
-            grid.w * 0.75,
-            hero ? grid.w * 0.34 : grid.w * 0.62,   // hero sits low, near the horizon
-            grid.h * 1.05,
+            own.x + own.w * 0.25,
+            hero ? own.w * 0.34 : own.w * 0.62,   // hero sits low, near the horizon
+            own.z + own.h * 0.55,
         );
 
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-        this.controls.target.set(grid.w / 2, 0, grid.h / 2);
+        this.controls.target.set(own.x, 0, own.z);
         this.controls.enableDamping = true;
         this.controls.maxPolarAngle = Math.PI / 2.2;
         this.controls.minDistance = 6;
@@ -215,10 +292,28 @@ export class Scene {
         // line below.
         this._buildMountains(grid, this.worldRing);
 
+        if (grid.world) {
+            this._buildTerrain(grid);
+        }
+
         // The build grid is a tool, not scenery — the hero screens omit it.
         if (!hero) {
-            this._buildGridLines(grid);
+            this.gridLines = new THREE.LineSegments(
+                new THREE.BufferGeometry(),
+                new THREE.LineBasicMaterial({ color: 0xc4ad82, transparent: true, opacity: GRID_OPACITY.idle }),
+            );
+            this.gridEdge = new THREE.LineSegments(
+                new THREE.BufferGeometry(),
+                new THREE.LineBasicMaterial({ color: 0xeecd8c, transparent: true, opacity: EDGE_OPACITY.idle }),
+            );
+            this.scene.add(this.gridLines, this.gridEdge);
+            this.drawLand();
         }
+
+        // Blocks for sale, filled by showLand().
+        this.offers = new THREE.Group();
+        this.priceTags = new Map();
+        this.scene.add(this.offers);
 
         this.structures = new THREE.Group();
         this.scene.add(this.structures);
@@ -300,42 +395,104 @@ export class Scene {
         this.mountains = group;
     }
 
+    /** River and hills, across the whole map. They never change, so this runs once. */
+    _buildTerrain(grid) {
+        const river = overCells(UNIT_FLAT, RIVER, cellsWhere(grid, (x, y) => grid.terrainAt(x, y) === 'r'), (o) => {
+            o.position.y = 0.006;
+        });
+        river.receiveShadow = true;
+
+        const hills = overCells(UNIT_HILL, HILL, cellsWhere(grid, (x, y) => grid.terrainAt(x, y) === 'h'), (o, x, y) => {
+            // Varied by cell, not by Math.random, so a reload draws the same hills.
+            const r = (((x + 1) * 73856093 ^ (y + 1) * 19349663) >>> 0) % 997 / 997;
+            o.scale.set(1, 0.35 + r * 0.65, 1);
+            o.rotation.y = r * Math.PI * 2;
+        });
+        hills.castShadow = true;
+        hills.receiveShadow = true;
+
+        this.scene.add(river, hills);
+    }
+
     /**
-     * Buildable-area grid lines + boundary. A GridHelper is always square, so
-     * on a non-square town — the common case now that size is configurable —
-     * it either fell short of or overshot the real edge, which is exactly the
-     * "where can I build" confusion this replaces. Lines now run exactly
-     * w-by-h, with a brighter line loop right on the last buildable row and
-     * column.
+     * Everything that follows who owns what: the shade over land not owned, the
+     * grid lines over owned land and the bright boundary around it. An open grid
+     * owns everything, so it gets every line and no shade. Call again after a
+     * purchase. Hero scenes show none of it.
+     *
+     * Not a GridHelper, which is always square and so overshoots or falls short
+     * of the edge — exactly the "where can I build" confusion this answers.
      */
-    _buildGridLines(grid) {
-        const pts = [];
-        for (let x = 0; x <= grid.w; x++) {
-            pts.push(new THREE.Vector3(x, 0.012, 0), new THREE.Vector3(x, 0.012, grid.h));
-        }
+    drawLand() {
+        if (!this.gridLines) return;
+
+        const { grid } = this;
+        const lines = [];
+        const edge = [];
+        // One cell side: drawn if either neighbour is owned, bright if only one
+        // is. Off the map counts as not owned.
+        const side = (a, b, x1, z1, x2, z2) => {
+            if (a || b) lines.push(new THREE.Vector3(x1, 0.012, z1), new THREE.Vector3(x2, 0.012, z2));
+            if (a !== b) edge.push(new THREE.Vector3(x1, 0.02, z1), new THREE.Vector3(x2, 0.02, z2));
+        };
+
         for (let y = 0; y <= grid.h; y++) {
-            pts.push(new THREE.Vector3(0, 0.012, y), new THREE.Vector3(grid.w, 0.012, y));
+            for (let x = 0; x <= grid.w; x++) {
+                const here = grid.owns(x, y);
+                if (y < grid.h) side(grid.owns(x - 1, y), here, x, y, x, y + 1);
+                if (x < grid.w) side(grid.owns(x, y - 1), here, x, y, x + 1, y);
+            }
         }
-        const lines = new THREE.LineSegments(
-            new THREE.BufferGeometry().setFromPoints(pts),
-            new THREE.LineBasicMaterial({ color: 0xc4ad82, transparent: true, opacity: GRID_OPACITY.idle }),
-        );
-        this.scene.add(lines);
 
-        const edge = new THREE.LineLoop(
-            new THREE.BufferGeometry().setFromPoints([
-                new THREE.Vector3(0, 0.02, 0),
-                new THREE.Vector3(grid.w, 0.02, 0),
-                new THREE.Vector3(grid.w, 0.02, grid.h),
-                new THREE.Vector3(0, 0.02, grid.h),
-            ]),
-            new THREE.LineBasicMaterial({ color: 0xeecd8c, transparent: true, opacity: EDGE_OPACITY.idle }),
-        );
-        this.scene.add(edge);
+        for (const [object, points] of [[this.gridLines, lines], [this.gridEdge, edge]]) {
+            object.geometry.dispose();
+            object.geometry = new THREE.BufferGeometry().setFromPoints(points);
+        }
 
-        // Kept for setGhost() to brighten while a build tool is selected.
-        this.gridLines = lines;
-        this.gridEdge = edge;
+        if (this.shade) {
+            this.scene.remove(this.shade);
+            this.shade.dispose(); // its instance buffer; geometry and material are shared
+        }
+        this.shade = overCells(UNIT_FLAT, SHADE, cellsWhere(grid, (x, y) => !grid.owns(x, y)), (o) => {
+            o.position.y = 0.015;
+        });
+        this.shade.renderOrder = -1; // under the ghost and the other see-through things
+        this.scene.add(this.shade);
+    }
+
+    /**
+     * Outline each block for sale and float its price over it; null clears.
+     *
+     * @param {Array<{id: number, price: number, affordable: boolean}>|null} offers
+     */
+    showLand(offers) {
+        this.offers.clear();
+        this.priceTags.forEach((m) => { m.map.dispose(); m.dispose(); });
+        this.priceTags.clear();
+
+        if (!offers) return;
+
+        const { block } = this.grid.world;
+        const cols = Math.floor(this.grid.w / block);
+
+        for (const { id, price, affordable } of offers) {
+            const x = (id % cols + 0.5) * block;
+            const z = (Math.floor(id / cols) + 0.5) * block;
+
+            const outline = new THREE.LineLoop(UNIT_SQUARE, affordable ? OFFER_OPEN : OFFER_SHORT);
+            outline.scale.set(block - 0.4, 1, block - 0.4);
+            outline.position.set(x, 0.07, z);
+
+            // Every block costs the same at any one moment, so they share a tag.
+            const key = `${price}:${affordable}`;
+            if (!this.priceTags.has(key)) this.priceTags.set(key, priceTag(price, affordable));
+
+            const label = new THREE.Sprite(this.priceTags.get(key));
+            label.scale.set(0.11, 0.041, 1);
+            label.position.set(x, 0.1, z);
+
+            this.offers.add(outline, label);
+        }
     }
 
     /**
@@ -422,13 +579,14 @@ export class Scene {
     /**
      * Arm the placement preview for a tool, or clear it with a null toolId.
      *
-     * @param {string|null} toolId  a placeable id, or DEMOLISH
+     * @param {string|null} toolId  a placeable id, 'demolish' or 'land'
      * @param {object} placeables   the catalog, from the boot payload
      * @param {object} sizes        config('sultanate.sizes'), for the multipliers
      * @param {string} size         the selected tier
      */
     setGhost(toolId, placeables, sizes = {}, size = 'medium') {
-        this.ghostTool = toolId;
+        // Buying land previews nothing under the pointer: showLand() does its drawing.
+        this.ghostTool = toolId === 'land' ? null : toolId;
         this.ghost.visible = false;
         this.ghostCells.clear();
 
@@ -441,7 +599,7 @@ export class Scene {
             this.gridLines.material.opacity = toolId ? GRID_OPACITY.building : GRID_OPACITY.idle;
         }
 
-        if (!toolId) return;
+        if (!this.ghostTool) return;
 
         const p = placeables[toolId];
 
@@ -638,8 +796,9 @@ export class Scene {
         }
 
         // Demolish spans one cell (it is not a placeable, so it has no tier), and
-        // a cell covered by a 2x2 is not free — so hovering any quarter of one
-        // shows rust, which is exactly what clicking there does.
+        // a cell covered by a 2x2 is occupied — so hovering any quarter of one
+        // shows rust, which is exactly what clicking there does. Occupied, not
+        // "not free": river, hill and unowned cells are neither.
         const { w, h } = this.ghostBox;
         this.ghost.scale.set(w, h, w);
         // Centred on the whole block — the same x + n/2 the real mesh uses.
@@ -649,7 +808,7 @@ export class Scene {
         // itself while demolishing. An empty cell in demolish mode is inert.
         this.ghost.material.color.setHex(
             this.ghostRemove
-                ? (free ? 0x6a5c46 : 0xb0574a)
+                ? (this.grid.isOccupied(x, y) ? 0xb0574a : 0x6a5c46)
                 : (free ? 0xf2dca8 : 0xb0574a),
         );
         this.ghost.visible = true;

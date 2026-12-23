@@ -4,6 +4,8 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
+import { createPurchase } from '../../resources/js/game/land.js';
+import { createSaver } from '../../resources/js/game/save.js';
 
 const P = {
     road: { tile: 'road', building: null, radius: null, role: null, cost: 10, upkeep: 0 },
@@ -178,6 +180,103 @@ const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from
 
     // Block 4 ends a row; block 5 starts the next and does not share an edge.
     assert.deepEqual(town({ owned: [4] }).buyable(), [3, 9]);
+}
+
+/* ── a purchase: set aside here, taken by the server ──────────────────── */
+{
+    const purchase = createPurchase();
+    const stats = { treasury: 5000 };
+
+    assert.equal(purchase.waiting(), false);
+    assert.deepEqual(purchase.fields(stats), {}, 'nothing to add to a save');
+    assert.equal(purchase.settle(stats, { owned: [1], asked: [1] }), null);
+
+    assert.equal(purchase.reserve(stats, 1, 6000), false, 'the treasury is short');
+    assert.equal(stats.treasury, 5000);
+    assert.equal(purchase.waiting(), false);
+
+    assert.equal(purchase.reserve(stats, 1, 2000), true);
+    assert.equal(stats.treasury, 3000, 'the price leaves at once');
+    assert.equal(purchase.waiting(), true);
+    assert.deepEqual(purchase.fields(stats), { treasury: 5000, buy: [1] }, 'posted from before the price');
+
+    assert.equal(purchase.reserve(stats, 2, 2000), false, 'one at a time');
+    assert.equal(stats.treasury, 3000);
+
+    // The days go on while it waits, and the posted figure follows them.
+    stats.treasury += 40;
+    assert.deepEqual(purchase.fields(stats), { treasury: 5040, buy: [1] });
+
+    // Replies to saves sent before the click say nothing about it.
+    for (const land of [{ owned: START, asked: [] }, { owned: START, asked: [2] }, null]) {
+        assert.deepEqual(purchase.settle(stats, land), { id: 1, result: 'waiting' });
+    }
+    assert.equal(stats.treasury, 3040);
+
+    assert.deepEqual(purchase.settle(stats, { owned: [1, ...START], asked: [1] }), { id: 1, result: 'granted' });
+    assert.equal(stats.treasury, 3040, 'already paid');
+    assert.equal(purchase.waiting(), false);
+    assert.deepEqual(purchase.fields(stats), {});
+
+    purchase.reserve(stats, 2, 3000);
+    assert.deepEqual(purchase.settle(stats, { owned: START, asked: [2] }), { id: 2, result: 'refused' });
+    assert.equal(stats.treasury, 3040, 'the price comes back');
+    assert.equal(purchase.waiting(), false);
+    assert.equal(purchase.settle(stats, { owned: START, asked: [2] }), null, 'and only once');
+}
+
+/* ── a click while a save is on the wire still gets its own save soon ──── */
+{
+    globalThis.document = { querySelector: () => ({ content: 'csrf' }) };
+    globalThis.addEventListener = () => {};
+
+    const sent = [];
+    const answer = [];
+    globalThis.fetch = (url, { body }) => {
+        sent.push(JSON.parse(body));
+        const { buy = [] } = sent.at(-1);
+
+        return new Promise((resolve) => answer.push(() => resolve({
+            ok: true, status: 200, json: async () => ({ land: { owned: [...START, ...buy], asked: buy } }),
+        })));
+    };
+
+    const purchase = createPurchase();
+    const stats = { treasury: 5000 };
+    let result = null;
+    const saver = createSaver({
+        url: '/save',
+        version: 0,
+        intervalMs: 1e9,
+        payload: () => ({ ...stats, ...purchase.fields(stats) }),
+        // As main.js: the saver is still busy inside onStatus, so the next
+        // flush has to be queued behind it.
+        onStatus: ({ reply }) => {
+            result = purchase.settle(stats, reply.land)?.result;
+            if (result === 'waiting') {
+                saver.touch();
+                queueMicrotask(saver.flush);
+            }
+        },
+    });
+
+    saver.touch();
+    const first = saver.flush();
+    purchase.reserve(stats, 1, 2000);
+    saver.touch();
+    saver.flush(); // no-op: the first is in flight
+
+    answer.shift()();
+    await first;
+    await Promise.resolve();
+    assert.equal(sent.length, 2, 'sent without waiting for the next interval');
+    assert.deepEqual(sent[1].buy, [1]);
+
+    answer.shift()();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(result, 'granted');
+    assert.equal(sent.length, 2);
+    saver.stop();
 }
 
 console.log('land checks passed');
