@@ -68,14 +68,17 @@ class SaveCeilings
      *
      * `$posted` and `$stored` hold `treasury`, `population` and `tick_count`.
      * Ticks are clamped first and the other two are bounded using the clamped
-     * count. Only increases are limited: a tick count, treasury or population
-     * that went down is always accepted. For each metric the ceiling uses
-     * whichever of the stored and posted layouts is more generous, since the
-     * player may have built or demolished between the two saves.
+     * count. Tick and population figures that went down are always accepted.
+     * The treasury ceiling also takes off `$spend`, the price of what was built
+     * since the stored save, so it applies even to a treasury that fell: paying
+     * less than the price is caught. Population and growth use whichever of the
+     * stored and posted layouts is more generous, since the player may have
+     * built or demolished between the two saves; tax also counts `$added`
+     * (SaveSpend::added) on top of the stored tiles.
      *
      * @return array{treasury:int, population:int, tick_count:int, clamped:list<string>}
      */
-    public static function clamp(array $posted, array $stored, array $storedTiles, array $postedTiles, int $elapsedSeconds): array
+    public static function clamp(array $posted, array $stored, array $storedTiles, array $postedTiles, int $elapsedSeconds, int $spend = 0, array $added = []): array
     {
         $limits = config('sultanate.save_limits');
         $clamped = [];
@@ -94,9 +97,18 @@ class SaveCeilings
 
         $dTicks = max(0, $ticks - $storedTicks);
 
-        $taxLayout = self::maxDailyTax($postedTiles) > self::maxDailyTax($storedTiles) ? $postedTiles : $storedTiles;
+        // A union, not only the larger layout: homes built before the old ones
+        // are demolished pay tax alongside them, which neither end shows, and
+        // with `$spend` taken off there is no other room for it. An upgraded
+        // cell counts at both levels, which only loosens a window in which the
+        // upgrade was also charged for.
+        $maxTax = max(
+            self::maxDailyTax($postedTiles),
+            self::maxDailyTax(array_merge($storedTiles, $added)),
+        );
         $treasuryCeiling = (int) $stored['treasury']
-            + (int) floor($dTicks * self::maxDailyTax($taxLayout) * $limits['treasury_slack']);
+            + (int) floor($dTicks * $maxTax * $limits['treasury_slack'])
+            - $spend;
 
         $treasury = (int) $posted['treasury'];
         if ($treasury > $treasuryCeiling) {

@@ -154,6 +154,7 @@ class TownSaveController extends Controller
                 $safe = SaveCeilings::clamp(
                     ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
                     $stored, $old, $new, $elapsed,
+                    SaveSpend::spend($old, $new), SaveSpend::added($old, $new),
                 );
 
                 // The posted peak gets the population ceiling too: run it
