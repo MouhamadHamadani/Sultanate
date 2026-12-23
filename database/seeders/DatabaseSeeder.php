@@ -58,16 +58,29 @@ class DatabaseSeeder extends Seeder
 
     private function buildQasrAlMalih(Town $town): void
     {
+        // The street plan is 24x20 and its coordinates below are its own: it
+        // goes in the middle of the map, which is land the town owns.
+        $ox = intdiv($town->grid_w - 24, 2);
+        $oy = intdiv($town->grid_h - 20, 2);
+
+        // Level any hill under it. The river never comes that far in.
+        $map = $town->map;
+        for ($y = $oy; $y < $oy + 20; $y++) {
+            $at = $y * $town->grid_w + $ox;
+            $map['terrain'] = substr_replace($map['terrain'], str_replace('h', '.', substr($map['terrain'], $at, 24)), $at, 24);
+        }
+        $town->update(['map' => $map]);
+
         $placeables = config('sultanate.placeables');
         $taken = [];
 
-        $put = function (int $x, int $y, string $tool) use ($town, $placeables, &$taken): bool {
+        $put = function (int $x, int $y, string $tool) use ($town, $placeables, &$taken, $ox, $oy): bool {
             if (isset($taken["$x:$y"]) || $x < 0 || $x >= $town->grid_w || $y < 0 || $y >= $town->grid_h) {
                 return false;
             }
 
             $p = $placeables[$tool];
-            $tile = $town->tiles()->where(['x' => $x, 'y' => $y])->first();
+            $tile = $town->tiles()->where(['x' => $x + $ox, 'y' => $y + $oy])->first();
             // Written explicitly rather than left to the column default. The
             // seeded town is hand-laid one cell at a time, so it has to be the
             // base 1x1 tier — leaning on the default meant that the moment a

@@ -37,6 +37,19 @@ class Land
         return $ids;
     }
 
+    /** @return list<int> the ids of the blocks a rectangle of cells touches, ascending */
+    public static function touching(int $x0, int $y0, int $w, int $h, int $block, int $cols): array
+    {
+        $ids = [];
+        for ($by = intdiv($y0, $block); $by <= intdiv($y0 + $h - 1, $block); $by++) {
+            for ($bx = intdiv($x0, $block); $bx <= intdiv($x0 + $w - 1, $block); $bx++) {
+                $ids[] = $by * $cols + $bx;
+            }
+        }
+
+        return $ids;
+    }
+
     /**
      * Grant the blocks in `$ids`, in order, that the town can have: on the map,
      * not owned yet, sharing an edge with an owned block (one granted earlier in
