@@ -192,6 +192,26 @@ class PlayBootTest extends TestCase
         $this->assertStringContainsString('Nothing is refunded', $m[0]);
     }
 
+    public function test_the_page_carries_the_supply_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()
+            ->assertSee('>Supply</span>', false)
+            ->assertSee('data-tool="date_grove"', false)
+            ->assertSee('data-tool="fishing_dock"', false)
+            ->getContent();
+
+        // In the top-centre column: under the buy-land card, so its arrival and
+        // going never move Buy, and clear of the inspector and the goals.
+        $this->assertMatchesRegularExpression('/data-hud="buy-land".*?data-hud="supply-grace".*?data-hud="rankup"/s', $html);
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="supply-grace"[^>]*>/', $html, $m), 'supply notice not found');
+        $this->assertStringContainsString('hidden', $m[0]);
+        // It never takes a click from the map.
+        $this->assertStringNotContainsString('pointer-events-auto', $m[0]);
+    }
+
     public function test_an_open_town_offers_no_land(): void
     {
         $user = User::factory()->create();

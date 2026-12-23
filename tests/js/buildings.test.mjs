@@ -236,6 +236,31 @@ const finite = (n) => Number.isFinite(n);
     assert.deepEqual(shape(meat), shape(dates));
 }
 
+/* ── an unfed souk has a dull awning, and nothing else changes ────────── */
+{
+    const SOUKS = ['souk_meat', 'souk_wool', 'souk_dates', 'souk_fish'];
+    const awning = (prims) => prims.find((p) => p.t === 'box' && p.y > 0.6 && p.w > 0.7);
+
+    for (const kind of KINDS) {
+        const plain = describe(kind, { x: 2, y: 2 });
+        const starved = describe(kind, { x: 2, y: 2, starved: true });
+
+        if (!SOUKS.includes(kind)) {
+            assert.deepEqual(starved, plain, `${kind} cannot starve`);
+            continue;
+        }
+
+        assert.equal(awning(starved).color, PALETTE.dull);
+        assert.notEqual(awning(plain).color, PALETTE.dull);
+        const shape = (prims) => prims.map(({ color, ...rest }) => rest);
+        assert.deepEqual(shape(starved), shape(plain), `${kind}: starving must only recolour`);
+
+        // The floors of an upgraded stall sit over the awning, so they dull too.
+        const floors = describe(kind, { x: 2, y: 2, starved: true, level: 3 }).slice(plain.length);
+        assert.ok(floors.every((p) => p.color === PALETTE.dull), `${kind}: a bright floor hides the dull awning`);
+    }
+}
+
 /* ── the placement ghost is the size of the thing it previews ─────────── */
 {
     // Mirrors config('sultanate.sizes') — the two rendering multipliers, plus

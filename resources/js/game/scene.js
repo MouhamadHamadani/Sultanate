@@ -164,10 +164,12 @@ export class Scene {
      * @param {{hero?: boolean}} opts  hero = decorative backdrop for the
      *        landing and sign-in screens: slow auto-orbit, nothing clickable.
      */
-    constructor(mount, grid, { hero = false, ruinedAt = Infinity } = {}) {
+    constructor(mount, grid, { hero = false, ruinedAt = Infinity, starves = false } = {}) {
         this.grid = grid;
         this.hero = hero;
         this.ruinedAt = ruinedAt;
+        // Whether unfed souks are drawn dull. Set it, then rebuild().
+        this.starves = starves;
         this.onPick = () => {};
         this.onHover = () => {};
         this.onCancel = () => {};
@@ -508,7 +510,7 @@ export class Scene {
                 // already give nothing — this says why out loud.
                 if (cell.anchor) continue;
 
-                const shape = describeCell(this.grid, x, y, this.ruinedAt);
+                const shape = describeCell(this.grid, x, y, this.ruinedAt, this.starves);
                 if (!shape.length) continue;
 
                 const { scale = 1, lift = 1 } = this.grid.sizeOf(cell);

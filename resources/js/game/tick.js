@@ -96,6 +96,9 @@ export function taxOf(grid, cell, K, trade = 1) {
     return Math.round(K.tax_per_watered_home * grid.multipliersOf(cell).tax * trade);
 }
 
+/** Days of full tax a town still has before unfed souks collect short; 0 after. */
+export const graceLeft = ({ tick_count, supplyFrom }) => Math.max(0, (supplyFrom ?? 0) - tick_count);
+
 /**
  * The share of its tax a souk with no supplies collects on day `tick_count`: all
  * of it before `supplyFrom`, a town's grace (`state.supply_from`), and
@@ -103,8 +106,40 @@ export function taxOf(grid, cell, K, trade = 1) {
  * Everything on screen asks this with the day the next tick starts from, so it
  * agrees with that tick.
  */
-export const supplyShare = (K, { tick_count, supplyFrom }) =>
-    (tick_count < (supplyFrom ?? 0) ? 1 : (K.unsupplied_tax_share ?? 1));
+export const supplyShare = (K, stats) => (graceLeft(stats) ? 1 : (K.unsupplied_tax_share ?? 1));
+
+const daysText = (n) => `${n} day${n === 1 ? '' : 's'}`;
+
+/** Inspector values that mean something needs fixing now; a shortage still in grace does not. */
+export const FAULT = /not connected|not served|outside souk|collapsed|failing|no supplies(?!.*full tax)/i;
+
+/**
+ * The inspector's supply row for the building on (x, y), as `[label, value]`:
+ * Supply for a souk, Feeding for a producer, null for anything else.
+ *
+ * @param {number} left days of full tax remaining, from graceLeft()
+ */
+export function supplyRow(grid, x, y, left) {
+    const a = grid.anchorOf(x, y);
+    const p = a && grid.placeableAt(a.cell);
+
+    if (p?.role === 'supply') return ['Feeding', `${grid.feeding.get(grid.idx(a.x, a.y)) ?? 0} of ${p.feeds} souks`];
+    if (p?.role !== 'tax') return null;
+    if (grid.isFed(a.x, a.y)) return ['Supply', 'Supplied'];
+
+    const producer = Object.values(grid.placeables).find((q) => q.supplies === p.category);
+    const grace = left ? ` (full tax for ${daysText(left)})` : '';
+
+    return ['Supply', `No supplies — join a ${producer.label.toLowerCase()} by road${grace}`];
+}
+
+/** The notice an old town carries through its grace, or '' when there is nothing to warn of. */
+export function supplyNotice(left, share) {
+    if (!left || !(share < 1)) return '';
+    const short = share === 0.5 ? 'half' : `${Math.round(share * 100)}%`;
+
+    return `Souks with no producer joined by road will collect ${short} tax in ${daysText(left)}.`;
+}
 
 /**
  * The most people who may arrive in town on `day`, from config's `tick.arrivals`
@@ -300,7 +335,9 @@ export function previewUpgrade(grid, x, y, K, stats = { tick_count: 0 }) {
 
     const { cell } = a;
     const home = cell.type === 'residential';
-    const bonus = grid.tradeCoverage(supplyShare(K, stats))[grid.idx(a.x, a.y)] || 1;
+    // No souk in reach quotes 1x. A souk there paying nothing stays nothing.
+    const i = grid.idx(a.x, a.y);
+    const bonus = grid.coverage('tax')[i] ? grid.tradeCoverage(supplyShare(K, stats))[i] : 1;
 
     const measure = () => {
         if (home) {

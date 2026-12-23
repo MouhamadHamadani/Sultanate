@@ -125,7 +125,7 @@
                 {{-- Grouped by the catalog's `group` key, in catalog order, so
                      the headings need no second list to be kept in step with.
                      No per-group collapse: the whole body already folds away
-                     with one button above, and four headings over eleven rows
+                     with one button above, and five headings over sixteen rows
                      is not a list that needs two levels of hiding.
 
                      main.js replaces each glyph with a live render of the
@@ -257,7 +257,7 @@
                  data-hud="alert"></div>
         </div>
 
-        {{-- ── buy-land card, rank-up banner and goal notice ──────────── --}}
+        {{-- ── buy-land card, supply notice, rank-up banner and goal notice ── --}}
         {{-- The takeover card's shape in gold rather than rust: good news. The
              banner and the notice hide themselves after a few seconds and never
              take a click, so they cannot get between the player and the map.
@@ -278,6 +278,10 @@
                             class="border border-edge px-4 py-2.5 text-sm text-muted hover:border-gold hover:text-gold">Cancel</button>
                 </div>
             </div>
+            {{-- An older town's days of full tax, filled and hidden by main.js.
+                 Small, as it stays up for the whole grace. --}}
+            <div class="hidden border border-edge border-l-2 border-l-gold bg-panel px-4 py-2.5 text-xs leading-relaxed text-parchment"
+                 data-hud="supply-grace"></div>
             <div class="hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
                  role="status" data-hud="rankup">
                 <div class="label-mono mb-3 text-gold">New rank</div>

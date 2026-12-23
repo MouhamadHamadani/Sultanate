@@ -6,8 +6,13 @@
  * DOM diffing and a continuous rAF loop cannot share a page.
  */
 import { Grid } from './grid.js';
-import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare } from './tick.js';
-import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker } from './progression.js';
+import {
+    tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare,
+    graceLeft, supplyRow, supplyNotice, FAULT,
+} from './tick.js';
+import {
+    emptyAtBoot, newRuleAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker,
+} from './progression.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
@@ -65,6 +70,8 @@ const stats = {
 // What tick.js prices a day with. `supplyFrom` is the server's and is kept out
 // of `stats`, which is posted with every save.
 const today = () => ({ ...stats, supplyFrom: boot.state.supply_from });
+// Whether an unfed souk is collecting short yet, which is when it looks it.
+const starves = () => supplyShare(K, today()) < 1;
 
 /*
  * The most people this town has ever held. Rank and every unlock read this and
@@ -110,7 +117,7 @@ let selected = null;
 // remote desktops and machines with the GPU disabled hit this.
 let scene;
 try {
-    scene = new Scene(document.getElementById('stage'), grid, { ruinedAt: K.ruined_at });
+    scene = new Scene(document.getElementById('stage'), grid, { ruinedAt: K.ruined_at, starves: starves() });
 } catch (e) {
     document.getElementById('stage').innerHTML =
         '<div class="flex h-full items-center justify-center p-8 text-center text-sm text-rust">'
@@ -208,6 +215,15 @@ function paint() {
 
     paintOffers();
     paintLandCard();
+    paintGrace();
+}
+
+/** An older town's countdown to the supply rule; hidden for every other town. */
+function paintGrace() {
+    const box = hud('supply-grace');
+    const text = fallen ? '' : supplyNotice(graceLeft(today()), K.unsupplied_tax_share);
+    box.textContent = text;
+    box.classList.toggle('hidden', !text);
 }
 
 /** The rank strip: where the town stands, how far to the next rung, and why bother. */
@@ -265,6 +281,7 @@ function showFallen() {
     });
     hud('build-panel').classList.add('hidden');
     hud('goals').classList.add('hidden');
+    paintGrace();
     paintInspector(); // its demolish button goes too
 
     const box = hud('fallen');
@@ -357,13 +374,6 @@ function paintAlert() {
         </div>`;
 }
 
-/*
- * Inspector values that mean "something here needs fixing", and so print in
- * rust. A cost is not a fault: an upkeep figure is just the bill, while
- * "outside souk reach" is a house earning nothing and worth the alarm.
- */
-const FAULT = /not connected|not served|outside souk|collapsed|failing/i;
-
 function paintInspector() {
     const box = hud('inspector');
 
@@ -417,10 +427,10 @@ function paintInspector() {
         if (ruined) return 'Nothing — collapsed';
         if (!cell.watered || !cell.roaded) return 'Not served';
         // The same mask tick() collects against, not a second reading of it.
-        const trade = grid.tradeCoverage(supplyShare(K, today()))[grid.idx(x, y)];
-        if (!trade) return 'Outside souk reach';
+        const i = grid.idx(x, y);
+        if (!grid.coverage('tax')[i]) return 'Outside souk reach';
 
-        return `${taxOf(grid, cell, K, trade)}/day`;
+        return `${taxOf(grid, cell, K, grid.tradeCoverage(supplyShare(K, today()))[i])}/day`;
     };
 
     const rows = [
@@ -439,10 +449,13 @@ function paintInspector() {
         ['Residents', home ? String(residentsOf(grid, cell, K)) : '—'],
         ['Tax', taxRow()],
         ['Upkeep', upkeep ? `−${upkeep}/day` : '—'],
-        // Which trade good a souk deals in. Its radius is on the Coverage row
-        // above; between them that is the whole of what a souk does.
-        ['Goods', p?.category ?? '—'],
+        // The trade good a souk deals in, or a producer sends it.
+        ['Goods', p?.category ?? p?.supplies ?? '—'],
     ];
+
+    // First and full width: it is a sentence, and what a half-tax souk is here for.
+    const supply = supplyRow(grid, x, y, graceLeft(today()));
+    if (supply) rows.unshift([...supply, 'col-span-2']);
 
     box.innerHTML = `
         <div class="border-b border-hairline px-4 py-3">
@@ -450,7 +463,7 @@ function paintInspector() {
             <div class="font-display text-xl text-parchment">${label}</div>
         </div>
         <div class="grid grid-cols-2 gap-px bg-hairline">
-            ${rows.map(([k, v]) => `<div class="bg-panel px-3.5 py-2.5">
+            ${rows.map(([k, v, wide = '']) => `<div class="bg-panel px-3.5 py-2.5 ${wide}">
                 <div class="label-mono mb-1">${k}</div>
                 <div class="text-[13px] ${FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
             </div>`).join('')}
@@ -786,6 +799,7 @@ function place(x, y) {
 
     stats.treasury -= cost;
     refreshAfterEdit();
+    paintInspector(); // a road can supply the souk being inspected
     status(`${p.label} placed at ${x}, ${y}`);
 }
 
@@ -1062,7 +1076,12 @@ function frame(now) {
             stats.tick_count = derived.tick_count;
             // As the grace ends, the day just counted paid in full and the next
             // will not: the ledger and top bar must say what the inspector says.
-            if (stats.tick_count === boot.state.supply_from) derived.income = tick(grid, today(), K).income;
+            // Unfed souks turn dull the same day.
+            if (stats.tick_count === boot.state.supply_from) {
+                derived.income = tick(grid, today(), K).income;
+                scene.starves = starves();
+                scene.rebuild();
+            }
             peak = Math.max(peak, stats.population);
 
             deltas = {
@@ -1120,10 +1139,13 @@ if (fallen) {
     // Running would lose an emptied town within seconds of opening it. Building
     // works while paused, so hold the clock until the player starts it.
     const emptied = emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall, grid.homes().length);
-    setSpeed(emptied ? 0 : 1);
+    // An older town's first opening under the supply rule is held too.
+    const newRule = newRuleAtBoot(stats.tick_count, boot.state.supply_from, boot.supplyGraceDays, grid.sources('tax').length);
+    setSpeed(emptied || newRule ? 0 : 1);
     // After the speed, which would overwrite what it says, and before the
-    // warning, which must not be overwritten by it.
+    // warnings, which must not be overwritten by it.
     pay(boot.goals);
+    if (newRule) status('souks now need supplies — read the notice, then press play');
     if (emptied) {
         const trouble = stats.population ? 'No house stands' : 'This town is empty';
         status(`${trouble}. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);

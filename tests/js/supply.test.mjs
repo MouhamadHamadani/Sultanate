@@ -5,7 +5,11 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { tick, supplyShare, previewUpgrade, arrivalsOn } from '../../resources/js/game/tick.js';
+import {
+    tick, supplyShare, previewUpgrade, arrivalsOn, graceLeft, supplyRow, supplyNotice, FAULT,
+} from '../../resources/js/game/tick.js';
+import { newRuleAtBoot } from '../../resources/js/game/progression.js';
+import { describeCell, PALETTE } from '../../resources/js/game/buildings.js';
 
 // Trimmed mirror of config/sultanate.php.
 const souk = (category) => ({
@@ -322,6 +326,87 @@ for (const [x, y, during, after] of [[3, 1, 5, 3], [5, 1, 4, 2]]) { // the house
     const capped = { arrivals: [[0, 10]] };
     assert.equal(grown(four, capped), grown(three, capped));
     assert.ok(grown(four, { ...capped, max_growth_goods: 4 }) > grown(three, capped), 'the case can tell them apart');
+}
+
+/* ── what the player is told ──────────────────────────────────────────── */
+{
+    const named = {
+        ...P,
+        date_grove: { ...P.date_grove, label: 'Date grove' },
+        fishing_dock: { ...P.fishing_dock, label: 'Fishing dock' },
+    };
+    const g = build({ placeables: named });
+    put(g, 'date_grove', 0, 2);
+    put(g, 'souk_dates', 4, 0, 'large');
+    put(g, 'housing', 9, 1);
+
+    const none = 'No supplies — join a date grove by road';
+    assert.deepEqual(supplyRow(g, 4, 0, 0), ['Supply', none]);
+    assert.deepEqual(supplyRow(g, 4, 0, 7), ['Supply', `${none} (full tax for 7 days)`]);
+    assert.deepEqual(supplyRow(g, 4, 0, 1), ['Supply', `${none} (full tax for 1 day)`]);
+    assert.deepEqual(supplyRow(g, 0, 2, 0), ['Feeding', '0 of 3 souks']);
+    assert.equal(supplyRow(g, 9, 1, 0), null, 'a house has no supply row');
+    assert.equal(supplyRow(g, 15, 9, 0), null, 'nor has empty ground');
+
+    street(g, 3, 0, 6);
+    assert.deepEqual(supplyRow(g, 4, 0, 7), ['Supply', 'Supplied']);
+    assert.deepEqual(supplyRow(g, 6, 2, 0), ['Supply', 'Supplied'], 'any cell of a large souk');
+    assert.deepEqual(supplyRow(g, 0, 2, 0), ['Feeding', '1 of 3 souks']);
+
+    // Rust is for what needs fixing now.
+    assert.equal(FAULT.test(none), true);
+    assert.equal(FAULT.test(`${none} (full tax for 7 days)`), false);
+    assert.equal(FAULT.test('Supplied'), false);
+    assert.equal(FAULT.test('Not connected'), true);
+}
+
+/* ── the grace notice, and the first opening under the rule ───────────── */
+{
+    assert.equal(graceLeft({ tick_count: 348, supplyFrom: 448 }), 100);
+    assert.equal(graceLeft({ tick_count: 448, supplyFrom: 448 }), 0);
+    assert.equal(graceLeft({ tick_count: 500, supplyFrom: 448 }), 0);
+    assert.equal(graceLeft({ tick_count: 500 }), 0, 'a town with no grace');
+
+    assert.equal(supplyNotice(100, 0.5), 'Souks with no producer joined by road will collect half tax in 100 days.');
+    assert.equal(supplyNotice(1, 0.5), 'Souks with no producer joined by road will collect half tax in 1 day.');
+    assert.equal(supplyNotice(3, 0.25), 'Souks with no producer joined by road will collect 25% tax in 3 days.');
+    assert.equal(supplyNotice(0, 0.5), '');
+    assert.equal(supplyNotice(100, 1), '', 'the rule switched off');
+
+    assert.equal(newRuleAtBoot(348, 448, 100, 2), true);
+    assert.equal(newRuleAtBoot(349, 448, 100, 2), false, 'only the first opening');
+    assert.equal(newRuleAtBoot(348, 448, 100, 0), false, 'no souk, nothing to say');
+    assert.equal(newRuleAtBoot(0, undefined, 100, 2), false, 'founded after the rule');
+}
+
+/* ── an unfed souk is drawn dull once it is collecting short ──────────── */
+{
+    const g = build();
+    put(g, 'date_grove', 0, 1);
+    put(g, 'souk_dates', 4, 1);
+    const dull = (starves) => describeCell(g, 4, 1, 240, starves).some((p) => p.color === PALETTE.dull);
+
+    assert.equal(dull(true), true);
+    assert.equal(dull(false), false, 'not during the grace');
+    assert.equal(dull(undefined), false, 'nor for a caller that says nothing, as the hero scene');
+    assert.ok(!describeCell(g, 0, 1, 240, true).some((p) => p.color === PALETTE.dull), 'only souks');
+
+    street(g, 2, 0, 4);
+    assert.equal(dull(true), false, 'joined by road');
+    g.clear(2, 2);
+    assert.equal(dull(true), true, 'and starved again');
+}
+
+/* ── "no souk" and "a souk paying nothing" are different previews ─────── */
+{
+    const K0 = { ...K, unsupplied_tax_share: 0 };
+    const g = build();
+    put(g, 'housing', 0, 0);
+    const alone = previewUpgrade(g, 0, 0, K0, stats()).tax;
+    assert.ok(alone > 0, 'no souk in reach quotes the house at 1x');
+
+    put(g, 'souk_dates', 1, 0);
+    assert.equal(previewUpgrade(g, 0, 0, K0, stats()).tax, 0, 'an unfed souk at share 0 pays nothing');
 }
 
 console.log('supply self-check passed');

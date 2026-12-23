@@ -33,6 +33,7 @@ export const PALETTE = {
     palmTrunk: 0x7a5b3a,
     palmLeaf: 0x6f7c46,
     herb: 0x6f7c46,
+    dull: 0x857d72, // the awning of a souk with no supplies
 };
 
 const PLASTER = [0xecdcba, 0xe3d0ac, 0xd9c49f, 0xcbb188];
@@ -401,7 +402,7 @@ const FLOOR_H = 0.55;
  * from the cell's rng. Each floor is narrower than the one under it, or two
  * would read as one tall block.
  */
-function addFloors(kind, prims, level) {
+function addFloors(kind, prims, level, starved) {
     const stall = kind.startsWith('souk_');
     if (!stall && kind !== 'housing') return prims;
 
@@ -409,7 +410,8 @@ function addFloors(kind, prims, level) {
     // stands out from the plaster; a stall builds above its awning.
     const base = stall ? 0.67 : prims[0].h;
     const z = stall ? -0.02 : 0;
-    const color = stall ? PALETTE.cream : prims[1].color;
+    // A starved stall's floors dull with it: they cover most of the awning.
+    const color = stall ? (starved ? PALETTE.dull : PALETTE.cream) : prims[1].color;
 
     for (let i = 0; i < level - 1; i++) {
         const w = 0.6 - 0.12 * i;
@@ -421,6 +423,11 @@ function addFloors(kind, prims, level) {
 
 /* ── entry point ──────────────────────────────────────────────────────── */
 
+/** A souk with its awning colour, dulled while it has no supplies. */
+function stall(cloth) {
+    return (r, c) => souk(r, c.starved ? PALETTE.dull : cloth);
+}
+
 const BUILDERS = {
     road: () => road(),
     channel: (r, c) => channel(c.watered, c.mask),
@@ -428,10 +435,10 @@ const BUILDERS = {
     well: () => well(),
     // One stall, four awnings. Keyed by building type, which is what a saved
     // service tile carries back.
-    souk_meat: (r) => souk(r, PALETTE.terra),
-    souk_wool: (r) => souk(r, PALETTE.indigo),
-    souk_dates: (r) => souk(r, PALETTE.gold),
-    souk_fish: (r) => souk(r, PALETTE.water),
+    souk_meat: stall(PALETTE.terra),
+    souk_wool: stall(PALETTE.indigo),
+    souk_dates: stall(PALETTE.gold),
+    souk_fish: stall(PALETTE.water),
     date_grove: () => dateGrove(),
     livestock_farm: () => livestockFarm(),
     camel_yard: () => camelYard(),
@@ -446,17 +453,18 @@ const BUILDERS = {
  * Describe one structure as primitives.
  *
  * @param {string} kind  a key of BUILDERS
- * @param {{x:number, y:number, watered:boolean, ruined:boolean, wear:number, mask:number, level:number}} cell
+ * @param {{x:number, y:number, watered:boolean, ruined:boolean, wear:number, mask:number, level:number,
+ *          starved:boolean}} cell
  * @returns {Array<object>} primitives in cell-local space, empty if unknown
  */
 export function describe(kind, cell = {}) {
     const builder = BUILDERS[kind];
     if (!builder) return [];
 
-    const { x = 0, y = 0, watered = true, ruined = false, wear = 0, mask = 0, level = 1 } = cell;
-    const prims = builder(rng(seedFor(x, y)), { watered, ruined, wear, mask });
+    const { x = 0, y = 0, watered = true, ruined = false, wear = 0, mask = 0, level = 1, starved = false } = cell;
+    const prims = builder(rng(seedFor(x, y)), { watered, ruined, wear, mask, starved });
 
-    return ruined ? prims : addFloors(kind, prims, level);
+    return ruined ? prims : addFloors(kind, prims, level, starved);
 }
 
 export const KINDS = Object.keys(BUILDERS);
@@ -470,8 +478,13 @@ function kindOf(cell) {
     return null;
 }
 
-/** What the cell at (x, y) of a Grid draws, as describe() gives it. */
-export function describeCell(grid, x, y, ruinedAt) {
+/**
+ * What the cell at (x, y) of a Grid draws, as describe() gives it.
+ *
+ * @param {boolean} [starves] unfed souks are collecting short, so draw them so.
+ *        Off for the hero scene, which has no producers.
+ */
+export function describeCell(grid, x, y, ruinedAt, starves = false) {
     const cell = grid.at(x, y);
 
     return describe(kindOf(cell), {
@@ -484,6 +497,7 @@ export function describeCell(grid, x, y, ruinedAt) {
         // lookup, so nothing about it is stored.
         mask: cell.type === 'water' ? grid.autotileMask(x, y, (n) => n.type === 'water') : 0,
         level: grid.levelOf(cell),
+        starved: starves && grid.placeableAt(cell)?.role === 'tax' && !grid.isFed(x, y),
     });
 }
 

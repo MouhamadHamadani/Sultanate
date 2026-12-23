@@ -145,6 +145,20 @@ export function emptyAtBoot(population, peak, canFall, fallen, fall, houses = In
 }
 
 /**
+ * Whether this is an older town's first opening under the supply rule: the day
+ * it was given its grace, with a souk standing for the rule to touch. It opens
+ * paused, so the notice is read before any of the grace runs out.
+ *
+ * @param {number} tickCount the town's day as booted
+ * @param {number|undefined} supplyFrom `state.supply_from`; absent for newer towns
+ * @param {number} graceDays config's `supply_grace_days`
+ * @param {number} souks souks standing
+ */
+export function newRuleAtBoot(tickCount, supplyFrom, graceDays, souks) {
+    return souks > 0 && tickCount === supplyFrom - graceDays;
+}
+
+/**
  * Empty days a town can still take before it falls; never below 0.
  *
  * @param {number} zeroDays the counter fallStep returns
