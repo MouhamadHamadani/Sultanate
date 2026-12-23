@@ -16,7 +16,8 @@ const finite = (n) => Number.isFinite(n);
         KINDS,
         [
             'road', 'channel', 'housing', 'well',
-            'souk_meat', 'souk_wool', 'souk_dates',
+            'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish',
+            'date_grove', 'livestock_farm', 'camel_yard', 'fishing_dock',
             'watchtower', 'hakim', 'mosque', 'garden',
         ],
         'every building type in the catalog has geometry keyed to it',
@@ -288,7 +289,7 @@ const finite = (n) => Number.isFinite(n);
 /* ── levels add floors to houses and souks, and to nothing else ───────── */
 {
     const top = (p) => p.y + (p.t === 'dome' ? p.r : p.h);
-    const UPGRADABLE = ['housing', 'souk_meat', 'souk_wool', 'souk_dates'];
+    const UPGRADABLE = ['housing', 'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish'];
 
     for (const kind of KINDS) {
         for (let x = 0; x < 24; x++) {

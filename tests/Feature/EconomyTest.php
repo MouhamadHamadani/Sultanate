@@ -290,7 +290,8 @@ class EconomyTest extends TestCase
         $this->assertSame(
             [
                 'road', 'housing', 'channel', 'well',
-                'souk_meat', 'souk_wool', 'souk_dates',
+                'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish',
+                'date_grove', 'livestock_farm', 'camel_yard', 'fishing_dock',
                 'watchtower', 'hakim', 'mosque', 'garden',
             ],
             $ids,
@@ -300,13 +301,13 @@ class EconomyTest extends TestCase
             $this->assertArrayHasKey('tile', $p, "[{$id}] needs a tile type");
             $this->assertArrayHasKey('role', $p, "[{$id}] needs a role");
             $this->assertContains($p['tile'], ['road', 'residential', 'water', 'service']);
-            $this->assertContains($p['role'], ['water', 'tax', 'order', null]);
+            $this->assertContains($p['role'], ['water', 'tax', 'order', 'supply', null]);
 
             // game.blade.php groups the BUILD panel straight off this key, so a
             // placeable without one renders under a blank heading.
             $this->assertContains(
                 $p['group'] ?? null,
-                ['infrastructure', 'housing', 'trade', 'services'],
+                ['infrastructure', 'housing', 'trade', 'supply', 'services'],
                 "[{$id}] needs a BUILD panel group",
             );
         }
@@ -315,22 +316,22 @@ class EconomyTest extends TestCase
         // carries. Two different things that would collide on one key, which is
         // why the second name exists — see the note in config/sultanate.php.
         $this->assertSame(
-            ['meat', 'wool', 'dates'],
+            ['meat', 'wool', 'dates', 'fish'],
             array_values(array_filter(array_column($this->placeables(), 'category'))),
         );
     }
 
-    /** The three souks, keyed by category. */
+    /** The four souks, keyed by category. */
     private function souks(): array
     {
         return array_filter($this->placeables(), fn ($p) => ($p['category'] ?? null) !== null);
     }
 
-    public function test_the_three_souks_are_one_building_in_three_flavours(): void
+    public function test_the_four_souks_are_one_building_in_four_flavours(): void
     {
         $souks = $this->souks();
 
-        $this->assertSame(['meat', 'wool', 'dates'], array_column($souks, 'category'));
+        $this->assertSame(['meat', 'wool', 'dates', 'fish'], array_column($souks, 'category'));
 
         // Every economic figure identical, deliberately. The moment one
         // category is cheaper or reaches further, the choice stops being "which
@@ -414,7 +415,7 @@ class EconomyTest extends TestCase
     {
         $leveled = array_keys(array_filter($this->placeables(), fn ($p) => $p['levels'] ?? false));
 
-        $this->assertSame(['housing', 'souk_meat', 'souk_wool', 'souk_dates'], $leveled);
+        $this->assertSame(['housing', 'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish'], $leveled);
 
         $ranks = array_column(config('sultanate.ranks'), 'id');
         foreach (config('sultanate.levels') as $level) {

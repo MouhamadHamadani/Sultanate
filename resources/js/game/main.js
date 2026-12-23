@@ -754,8 +754,11 @@ function refreshAfterEdit() {
     paintUpgrade();
 }
 
-// What a refused placement says, by Grid#blockedReason.
-const REFUSALS = { river: 'that is river', hill: 'that is a hill', 'not your land': 'not your land' };
+// What a refused placement says, by Grid#refusalReason.
+const REFUSALS = {
+    river: 'that is river', hill: 'that is a hill', 'not your land': 'not your land',
+    'not on the river': 'that must touch the river',
+};
 
 function place(x, y) {
     if (fallen) return;
@@ -769,11 +772,11 @@ function place(x, y) {
     }
     if (!grid.place(x, y, tool, size)) {
         // A large building needs its whole block, and the ghost has already
-        // shown which cell is in the way — this only has to say why. The ground
-        // itself comes first: nothing the player clears would fix it.
+        // shown which cell is in the way — this only has to say why. What no
+        // clearing would fix comes first.
         const n = grid.footprintFor(tool, size);
-        const ground = grid.block(x, y, n)?.map(([cx, cy]) => grid.blockedReason(cx, cy)).find(Boolean);
-        status(REFUSALS[ground] ?? (n > 1 ? `${p.label} needs a clear ${n}×${n}` : 'cell occupied'));
+        const why = grid.refusalReason(x, y, tool, size);
+        status(REFUSALS[why] ?? (n > 1 ? `${p.label} needs a clear ${n}×${n}` : 'cell occupied'));
         return;
     }
 

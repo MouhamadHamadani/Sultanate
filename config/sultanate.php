@@ -160,7 +160,10 @@ return [
      *   tile     - what Tile.type becomes when this is placed
      *   building - Building.building_type, or null when the tile alone carries it
      *   radius   - coverage radius in cells, null for non-service placeables
-     *   role     - what the tick does with it: water | tax | order | null
+     *   role     - what it does: water | tax | order | supply | null
+     *   supplies - (supply) the trade good it sends along the road
+     *   feeds    - (supply) the most souks of that good one can feed
+     *   needs_river - true when a side of it must touch the river
      *   upkeep   - charged every tick for as long as it stands
      *   sizes    - true when the small/medium/large variants below apply
      *   levels   - true when it can be upgraded through 'levels' below
@@ -316,6 +319,89 @@ return [
             'levels' => true,
             'glyph' => '▤',
             'desc' => 'Dates, figs and honey',
+        ],
+        'souk_fish' => [
+            'label' => 'Fish souk',
+            'tile' => 'service',
+            'building' => 'souk_fish',
+            'radius' => 4,
+            'role' => 'tax',
+            'category' => 'fish',
+            'group' => 'trade',
+            'rank' => 'village',
+            'faces' => true,
+            'cost' => 220,
+            'upkeep' => 5,
+            'sizes' => true,
+            'levels' => true,
+            'glyph' => '▥',
+            'desc' => 'Nets, salt and the morning catch',
+        ],
+        /*
+         * Producers, one per trade good. A souk is supplied when a producer of
+         * its good is joined to it by road (Grid#_supply). One cell, no sizes,
+         * no levels, no coverage radius.
+         */
+        'date_grove' => [
+            'label' => 'Date grove',
+            'tile' => 'service',
+            'building' => 'date_grove',
+            'radius' => null,
+            'role' => 'supply',
+            'supplies' => 'dates',
+            'feeds' => 3,
+            'group' => 'supply',
+            'rank' => 'hamlet',
+            'cost' => 250,
+            'upkeep' => 4,
+            'glyph' => '♣',
+            'desc' => 'Supplies three date souks by road',
+        ],
+        'livestock_farm' => [
+            'label' => 'Livestock farm',
+            'tile' => 'service',
+            'building' => 'livestock_farm',
+            'radius' => null,
+            'role' => 'supply',
+            'supplies' => 'meat',
+            'feeds' => 3,
+            'group' => 'supply',
+            'rank' => 'village',
+            'cost' => 250,
+            'upkeep' => 4,
+            'glyph' => '⊞',
+            'desc' => 'Sheep and goats for three meat souks',
+        ],
+        'camel_yard' => [
+            'label' => 'Camel yard',
+            'tile' => 'service',
+            'building' => 'camel_yard',
+            'radius' => null,
+            'role' => 'supply',
+            'supplies' => 'wool',
+            'feeds' => 3,
+            'group' => 'supply',
+            'rank' => 'village',
+            'cost' => 250,
+            'upkeep' => 4,
+            'glyph' => '⋒',
+            'desc' => 'Camel hair for three wool souks',
+        ],
+        'fishing_dock' => [
+            'label' => 'Fishing dock',
+            'tile' => 'service',
+            'building' => 'fishing_dock',
+            'radius' => null,
+            'role' => 'supply',
+            'supplies' => 'fish',
+            'feeds' => 3,
+            'needs_river' => true,
+            'group' => 'supply',
+            'rank' => 'village',
+            'cost' => 250,
+            'upkeep' => 4,
+            'glyph' => '⊥',
+            'desc' => 'On the river; supplies three fish souks',
         ],
         'watchtower' => [
             'label' => 'Watchtower',

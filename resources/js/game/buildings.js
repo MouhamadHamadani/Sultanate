@@ -180,7 +180,7 @@ function well() {
 /**
  * Souk stall: counter, goods, four posts and a bright awning.
  *
- * @param {number} cloth awning colour — the one thing that separates the three
+ * @param {number} cloth awning colour — the one thing that separates the
  *        trade categories. A palette swap rather than three geometries: they
  *        are the same stall selling different things, and a distinct silhouette
  *        would imply a distinct building, which economically they are not.
@@ -199,6 +199,66 @@ function souk(r, cloth) {
         out.push(box((r() - 0.5) * 0.5, 0, 0.3 + r() * 0.1, 0.16, 0.14, 0.16, i % 2 ? PALETTE.wood : PALETTE.stone));
     }
     return out;
+}
+
+/* Producers: placeholder shapes, one silhouette each. */
+
+/** Date grove: a low wall, palms in a row and the harvest in baskets. */
+function dateGrove() {
+    const out = [
+        box(0, 0, 0, 0.96, 0.03, 0.96, PALETTE.ground),
+        box(0, 0, -0.45, 0.96, 0.12, 0.05, PALETTE.trough),
+    ];
+    for (const x of [-0.28, 0, 0.28]) {
+        out.push(cyl(x, 0.03, -0.18, 0.04, 0.9, PALETTE.palmTrunk));
+        out.push(dome(x, 0.93, -0.18, 0.15, PALETTE.palmLeaf));
+        out.push(cyl(x, 0.03, 0.26, 0.09, 0.14, PALETTE.terra));
+    }
+    return out;
+}
+
+/** Livestock farm: a fenced pen, a shed, and pale backs inside. */
+function livestockFarm() {
+    const out = [
+        box(0, 0, 0, 0.96, 0.03, 0.96, PALETTE.trough),
+        box(0, 0.03, -0.3, 0.8, 0.42, 0.28, PALETTE.wood),
+    ];
+    for (const s of [-0.45, 0.45]) {
+        out.push(box(s, 0.03, 0, 0.04, 0.22, 0.94, PALETTE.wood));
+    }
+    out.push(box(0, 0.03, 0.45, 0.86, 0.22, 0.04, PALETTE.wood));
+    for (const [x, z] of [[-0.22, 0.04], [0.14, 0.16], [0.24, -0.04]]) {
+        out.push(box(x, 0.03, z, 0.2, 0.18, 0.13, PALETTE.cream));
+        out.push(box(x + 0.12, 0.15, z, 0.07, 0.09, 0.07, PALETTE.dark));
+    }
+    return out;
+}
+
+/** Camel yard: a trough and two tall, humped animals. */
+function camelYard() {
+    const out = [
+        box(0, 0, 0, 0.96, 0.03, 0.96, PALETTE.ground),
+        box(0, 0.03, 0.36, 0.6, 0.1, 0.16, PALETTE.stone),
+    ];
+    for (const [x, z] of [[-0.18, -0.22], [0.16, 0.08]]) {
+        for (const ox of [-0.11, 0.11]) out.push(box(x + ox, 0.03, z, 0.05, 0.3, 0.09, PALETTE.palmTrunk));
+        out.push(box(x, 0.33, z, 0.34, 0.16, 0.14, PALETTE.rubble));
+        out.push(dome(x, 0.49, z, 0.09, PALETTE.rubble));
+        out.push(box(x + 0.2, 0.45, z, 0.07, 0.3, 0.07, PALETTE.rubble));
+    }
+    return out;
+}
+
+/** Fishing dock: a plank deck over water, a shed, and a boat's mast. */
+function fishingDock() {
+    return [
+        box(0, 0, 0, 0.96, 0.02, 0.96, PALETTE.water),
+        box(0, 0.02, -0.18, 0.9, 0.1, 0.5, PALETTE.wood),
+        box(-0.24, 0.12, -0.26, 0.34, 0.36, 0.3, PALETTE.cream),
+        box(0.06, 0.02, 0.28, 0.56, 0.14, 0.22, PALETTE.dark),
+        box(0.06, 0.16, 0.28, 0.04, 0.7, 0.04, PALETTE.wood),
+        box(0.18, 0.42, 0.28, 0.2, 0.34, 0.02, PALETTE.parapet),
+    ];
 }
 
 /** Watchtower: tapering shaft, gallery, crenellations, banner. */
@@ -366,11 +426,16 @@ const BUILDERS = {
     channel: (r, c) => channel(c.watered, c.mask),
     housing: (r, c) => (c.ruined ? ruin(r) : house(r, !c.watered, c.wear)),
     well: () => well(),
-    // One stall, three awnings. Keyed by building type, which is what a saved
+    // One stall, four awnings. Keyed by building type, which is what a saved
     // service tile carries back.
     souk_meat: (r) => souk(r, PALETTE.terra),
     souk_wool: (r) => souk(r, PALETTE.indigo),
     souk_dates: (r) => souk(r, PALETTE.gold),
+    souk_fish: (r) => souk(r, PALETTE.water),
+    date_grove: () => dateGrove(),
+    livestock_farm: () => livestockFarm(),
+    camel_yard: () => camelYard(),
+    fishing_dock: () => fishingDock(),
     watchtower: () => watchtower(),
     hakim: () => hakim(),
     mosque: () => mosque(),

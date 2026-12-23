@@ -589,6 +589,7 @@ export class Scene {
         // Read off the grid rather than the size row directly, so the ghost and
         // Grid#place cannot disagree about how much room this needs.
         this.ghostSpan = this.grid.footprintFor(toolId, size);
+        this.ghostSize = size;
 
         // The tier can change while the pointer is already sitting on a cell,
         // and a preview that only catches up on the next mouse move is the same
@@ -745,21 +746,16 @@ export class Scene {
         // Every cell of the footprint has to be clear, and a block hanging off
         // the edge of the map is refused the same way an occupied one is.
         const n = this.ghostSpan ?? 1;
-        let free = true;
+        const free = this.grid.canPlace(x, y, this.ghostTool, this.ghostSize);
         this.ghostCells.clear();
 
         for (let dy = 0; dy < n; dy++) {
             for (let dx = 0; dx < n; dx++) {
                 const [cx, cy] = [x + dx, y + dy];
 
-                if (!this.grid.inBounds(cx, cy)) {
-                    free = false;
-                    continue;
-                }
+                if (n === 1 || !this.grid.inBounds(cx, cy)) continue;
 
                 const open = this.grid.isFree(cx, cy);
-                if (!open) free = false;
-                if (n === 1) continue;
 
                 // Which cell is in the way, not merely that one is.
                 const pad = new THREE.Mesh(

@@ -352,15 +352,39 @@ export class Grid {
         return { x: ax, y: ay, cell: this.at(ax, ay) };
     }
 
-    place(x, y, toolId, size = this.defaultSize) {
-        const p = this.placeables[toolId];
-        if (!p) return false;
+    /**
+     * Why this spot refuses this placeable whatever is cleared off it: the
+     * ground itself (see blockedReason), or `'not on the river'`. Null otherwise,
+     * including for a spot that is only occupied or runs off the map.
+     */
+    refusalReason(x, y, toolId, size = this.defaultSize) {
+        const n = this.footprintFor(toolId, size);
+        const ground = this.block(x, y, n)?.map(([cx, cy]) => this.blockedReason(cx, cy)).find(Boolean);
+        if (ground) return ground;
+
+        const river = (_, nx, ny) => this.terrainAt(nx, ny) === 'r';
+
+        return this.placeables[toolId]?.needs_river && !this.autotileMask(x, y, river, n)
+            ? 'not on the river'
+            : null;
+    }
+
+    /** Would place() accept this here. */
+    canPlace(x, y, toolId, size = this.defaultSize) {
+        if (!this.placeables[toolId]) return false;
 
         // All or nothing, exactly as the single-cell check always was: a block
         // that half-landed would leave cells paid for and unusable.
         const cells = this.block(x, y, this.footprintFor(toolId, size));
-        if (!cells || !cells.every(([cx, cy]) => this.isFree(cx, cy))) return false;
 
+        return Boolean(cells) && cells.every(([cx, cy]) => this.isFree(cx, cy))
+            && this.refusalReason(x, y, toolId, size) === null;
+    }
+
+    place(x, y, toolId, size = this.defaultSize) {
+        if (!this.canPlace(x, y, toolId, size)) return false;
+
+        const p = this.placeables[toolId];
         const c = this.at(x, y);
         c.type = p.tile;
         c.building = p.building ?? null;
@@ -610,6 +634,68 @@ export class Grid {
                 c.rotation = roads === 0 ? 0 : 90 * Math.log2(roads & -roads);
             }
         }
+
+        this._supply();
+    }
+
+    /**
+     * Which souks are supplied. A producer reaches a souk of its good when road
+     * cells join a side of one to a side of the other, and feeds at most
+     * `feeds` of them. The nearest pairs by road are taken first; ties go to the
+     * lower souk cell, then the lower producer cell. Derived, never stored.
+     *
+     * Sets `fed` (souk anchor idx) and `feeding` (producer idx -> souks fed).
+     */
+    _supply() {
+        // Every road cell along the sides of a building. The matcher never says
+        // yes, so the walk does not stop at the first one on a side.
+        const doors = (src) => {
+            const out = [];
+            this.autotileMask(src.x, src.y, (c, nx, ny) => {
+                if (c.type === 'road') out.push(this.idx(nx, ny));
+                return false;
+            }, this.footprintOf(this.at(src.x, src.y)));
+            return out;
+        };
+        const souks = this.sources('tax').map((s) => ({ ...s, id: this.idx(s.x, s.y), doors: doors(s) }));
+        const pairs = [];
+
+        for (const producer of this.sources('supply')) {
+            const { supplies, feeds } = this.placeableAt(this.at(producer.x, producer.y));
+            const from = this.idx(producer.x, producer.y);
+
+            // Steps along the road; the queue grows while it is walked.
+            const steps = new Map(doors(producer).map((i) => [i, 1]));
+            for (const [i, d] of steps) {
+                for (const [nx, ny] of this.neighbours(i % this.w, Math.floor(i / this.w))) {
+                    const next = this.idx(nx, ny);
+                    if (this.cells[next].type === 'road' && !steps.has(next)) steps.set(next, d + 1);
+                }
+            }
+
+            for (const s of souks) {
+                const d = Math.min(...s.doors.map((i) => steps.get(i) ?? Infinity));
+                if (s.category === supplies && d < Infinity) pairs.push({ d, souk: s.id, from, feeds });
+            }
+        }
+
+        this.fed = new Set();
+        this.feeding = new Map();
+        pairs.sort((a, b) => a.d - b.d || a.souk - b.souk || a.from - b.from);
+
+        for (const { souk, from, feeds } of pairs) {
+            const n = this.feeding.get(from) ?? 0;
+            if (this.fed.has(souk) || n >= feeds) continue;
+
+            this.fed.add(souk);
+            this.feeding.set(from, n + 1);
+        }
+    }
+
+    /** Is the souk on this cell, or covering it, supplied. */
+    isFed(x, y) {
+        const a = this.anchorOf(x, y);
+        return Boolean(a) && this.fed.has(this.idx(a.x, a.y));
     }
 
     /**
@@ -687,11 +773,14 @@ export class Grid {
 
     /**
      * Per cell, the tax bonus of the best souk in reach, or 0 where none is.
-     * Best, never the sum: souks do not stack.
+     * Best, never the sum: souks do not stack. A souk with no supplies counts at
+     * `unsuppliedShare` of its bonus.
      */
-    tradeCoverage() {
+    tradeCoverage(unsuppliedShare = 1) {
         const mask = new Float64Array(this.w * this.h);
-        for (const s of this.sources('tax')) this._stamp(mask, s, s.trade);
+        for (const s of this.sources('tax')) {
+            this._stamp(mask, s, s.trade * (this.fed.has(this.idx(s.x, s.y)) ? 1 : unsuppliedShare));
+        }
 
         return mask;
     }

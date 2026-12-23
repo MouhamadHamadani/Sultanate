@@ -93,20 +93,20 @@ class SaveCeilingsTest extends TestCase
 
     public function test_growth_per_tick_counts_categories_from_the_placeables(): void
     {
-        // Three shipped categories: ceil(20 * 1.45) = 29.
-        $this->assertSame(29, SaveCeilings::growthPerTick($this->houses(20)));
+        // Four shipped categories: ceil(20 * 1.6) = 32.
+        $this->assertSame(32, SaveCeilings::growthPerTick($this->houses(20)));
 
-        // A fourth category in the catalog widens the bonus: ceil(20 * 1.6) = 32.
+        // A fifth category in the catalog widens the bonus: ceil(20 * 1.75) = 35.
         config(['sultanate.placeables.souk_spice' => [
             'role' => 'tax', 'category' => 'spice',
         ]]);
-        $this->assertSame(32, SaveCeilings::growthPerTick($this->houses(20)));
+        $this->assertSame(35, SaveCeilings::growthPerTick($this->houses(20)));
 
         // A second souk in an existing category adds no good.
         config(['sultanate.placeables.souk_spice' => [
             'role' => 'tax', 'category' => 'meat',
         ]]);
-        $this->assertSame(29, SaveCeilings::growthPerTick($this->houses(20)));
+        $this->assertSame(32, SaveCeilings::growthPerTick($this->houses(20)));
     }
 
     public function test_population_is_capped_by_capacity(): void
