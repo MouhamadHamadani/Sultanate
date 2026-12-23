@@ -13,7 +13,7 @@ class Town extends Model
     protected $fillable = [
         'user_id', 'name', 'era', 'mode', 'grid_w', 'grid_h',
         'treasury', 'population', 'peak_population', 'order_level', 'tick_count',
-        'last_saved_at', 'fallen_at', 'save_version',
+        'last_saved_at', 'fallen_at', 'save_version', 'state', 'state_version',
     ];
 
     /** Mirrors the column defaults so a freshly made town is never null here. */
@@ -21,6 +21,8 @@ class Town extends Model
         'save_version' => 0,
         'peak_population' => 0,
         'mode' => 'survival',
+        'state' => '{}',
+        'state_version' => 1,
     ];
 
     /**
@@ -53,6 +55,7 @@ class Town extends Model
         return [
             'last_saved_at' => 'datetime',
             'fallen_at' => 'datetime',
+            'state' => 'array',
         ];
     }
 

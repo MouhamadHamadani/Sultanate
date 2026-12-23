@@ -119,8 +119,10 @@ return [
      *                     a tab that wakes up and catches up
      *   treasury_slack  - how far over its best-case figure the treasury may
      *                     land before it is clamped back (1.25 = 25%)
+     *   state_max_bytes - the most a town's `state` JSON may take; over it,
+     *                     App\Support\TownState drops keys until it fits
      */
-    'save_limits' => ['max_speed' => 8, 'slack_ticks' => 10, 'treasury_slack' => 1.25],
+    'save_limits' => ['max_speed' => 8, 'slack_ticks' => 10, 'treasury_slack' => 1.25, 'state_max_bytes' => 16384],
 
     /*
      * Enough to lay a real opening rather than a fragment of one: a well (350),

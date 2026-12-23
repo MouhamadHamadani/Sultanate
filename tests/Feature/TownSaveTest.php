@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\Building;
 use App\Models\Town;
 use App\Models\User;
+use App\Support\TownState;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
@@ -52,6 +54,55 @@ class TownSaveTest extends TestCase
             'order_level' => 58,
             'tick_count' => 41,
         ], $stats, ['tiles' => $tiles]);
+    }
+
+    public function test_a_save_without_state_leaves_the_stored_state_alone(): void
+    {
+        $town = $this->town();
+        DB::table('towns')->where('id', $town->id)->update(['state' => '{"kept":1}', 'state_version' => 0]);
+
+        // A tab loaded before state shipped, then ones sending something that
+        // is not an object at all.
+        foreach ([[], ['state' => null], ['state' => 'banana'], ['state' => 5], ['state' => true], ['state' => '']] as $extra) {
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([], $extra))
+                ->assertOk();
+
+            $row = DB::table('towns')->where('id', $town->id)->first();
+            $this->assertSame('{"kept":1}', $row->state);
+            $this->assertEquals(0, $row->state_version);
+        }
+    }
+
+    public function test_garbage_state_never_rejects_a_save_and_stores_nothing(): void
+    {
+        $town = $this->town();
+
+        $deep = 'x';
+        for ($i = 0; $i < 100; $i++) {
+            $deep = ['k' => $deep];
+        }
+
+        $garbage = [
+            'object' => ['junk' => 1],
+            'list' => [1, 2, 3],
+            'empty' => [],
+            'deep' => $deep,
+            'huge' => ['junk' => str_repeat('x', 200000), 'more' => array_fill(0, 5000, 'y')],
+        ];
+
+        foreach ($garbage as $name => $state) {
+            DB::table('towns')->where('id', $town->id)->update(['state' => '{"stale":1}', 'state_version' => 0]);
+
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([], ['state' => $state]))
+                ->assertOk();
+
+            $row = DB::table('towns')->where('id', $town->id)->first();
+            // An object, not `[]`, and with nothing the schema does not name.
+            $this->assertSame('{}', $row->state, $name);
+            $this->assertEquals(TownState::VERSION, $row->state_version, $name);
+        }
     }
 
     public function test_a_new_town_starts_with_a_full_blank_grid(): void

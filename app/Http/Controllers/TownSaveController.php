@@ -6,6 +6,7 @@ use App\Models\Building;
 use App\Models\Tile;
 use App\Models\Town;
 use App\Support\SaveCeilings;
+use App\Support\TownState;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -88,10 +89,15 @@ class TownSaveController extends Controller
             }
         }
 
+        // Deliberately not validated: a rule could only turn a bad `state` into
+        // a 422, which is fatal to the client. TownState drops what it does not
+        // allow, and anything that is not an array leaves the stored one alone.
+        $state = $request->input('state');
+
         $conflict = null;
         $fallenMeanwhile = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, &$conflict, &$fallenMeanwhile) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, &$conflict, &$fallenMeanwhile) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
@@ -180,7 +186,14 @@ class TownSaveController extends Controller
                 && $safe['population'] === 0
                 && $storedPeak >= config('sultanate.fall.min_peak');
 
-            $town->update([
+            // Merged against the locked row, so server-owned keys are current.
+            // The object cast keeps an empty state stored as `{}`, not `[]`.
+            $stateUpdate = is_array($state) ? [
+                'state' => (object) TownState::merge(TownState::upgrade($current->state, $current->state_version), $state),
+                'state_version' => TownState::VERSION,
+            ] : [];
+
+            $town->update($stateUpdate + [
                 'save_version' => $current->save_version + 1,
                 'treasury' => $safe['treasury'],
                 'population' => $safe['population'],
