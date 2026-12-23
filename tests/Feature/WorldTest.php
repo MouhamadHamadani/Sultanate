@@ -15,10 +15,30 @@ class WorldTest extends TestCase
     public function test_every_seed_gives_a_usable_start(): void
     {
         $world = config('sultanate.world');
+        $hilly = 0;
 
         for ($seed = 1; $seed <= 200; $seed++) {
             $map = Terrain::generate($world, $seed, 50, 50);
             $this->assertSame(2500, strlen($map), "seed {$seed}");
+            $hilly += (int) str_contains($map, 'h');
+
+            // The river is one piece: flooding from one cell of it reaches all.
+            $river = [];
+            for ($i = strpos($map, 'r'); $i !== false; $i = strpos($map, 'r', $i + 1)) {
+                $river[$i] = true;
+            }
+            $stack = [array_key_first($river)];
+            unset($river[$stack[0]]);
+            while ($stack) {
+                $i = array_pop($stack);
+                foreach ([$i % 50 ? $i - 1 : -1, $i % 50 < 49 ? $i + 1 : -1, $i - 50, $i + 50] as $j) {
+                    if (isset($river[$j])) {
+                        unset($river[$j]);
+                        $stack[] = $j;
+                    }
+                }
+            }
+            $this->assertSame([], $river, "seed {$seed}: the river is in pieces");
 
             // The starting square is cells 10..39 both ways.
             $open = [];
@@ -57,6 +77,41 @@ class WorldTest extends TestCase
                 }
             }
         }
+
+        $this->assertGreaterThan(180, $hilly, 'hills have gone missing');
+    }
+
+    public function test_the_river_bank_moves_by_one_and_not_often(): void
+    {
+        $world = config('sultanate.world');
+        $world['hills']['count'] = 0;
+        $moves = 0;
+
+        for ($seed = 1; $seed <= 200; $seed++) {
+            $lines = str_split(Terrain::generate($world, $seed, 50, 50), 50);
+            // A river running down the map has two cells in every row;
+            // otherwise it runs across, so read the columns instead.
+            if (array_filter($lines, fn (string $line) => substr_count($line, 'r') !== 2)) {
+                $cells = array_map(str_split(...), $lines);
+                $lines = array_map(fn (int $x) => implode('', array_column($cells, $x)), range(0, 49));
+            }
+
+            $bank = array_map(fn (string $line) => strpos($line, 'r'), $lines);
+            $last = null;
+            for ($i = 1; $i < 50; $i++) {
+                if ($bank[$i] === $bank[$i - 1]) {
+                    continue;
+                }
+                $this->assertSame(1, abs($bank[$i] - $bank[$i - 1]), "seed {$seed}, cell {$i}");
+                if ($last !== null) {
+                    $this->assertGreaterThanOrEqual($world['river_run'], $i - $last, "seed {$seed}, cell {$i}");
+                }
+                $last = $i;
+                $moves++;
+            }
+        }
+
+        $this->assertGreaterThan(0, $moves, 'the river no longer bends at all');
     }
 
     public function test_terrain_is_deterministic(): void
@@ -78,6 +133,16 @@ class WorldTest extends TestCase
                 $this->assertSame(str_repeat('.', 30), substr($map, $y * 50 + 10, 30), "seed {$seed}, row {$y}");
             }
             $this->assertStringContainsString('r', $map, "seed {$seed}: no river outside");
+        }
+    }
+
+    public function test_a_kept_rectangle_can_leave_only_the_river_width(): void
+    {
+        for ($seed = 1; $seed <= 50; $seed++) {
+            $map = Terrain::generate(config('sultanate.world'), $seed, 50, 50, [2, 0, 50, 50]);
+
+            // Two columns are free: the river fills them and nothing else exists.
+            $this->assertSame(str_repeat('rr'.str_repeat('.', 48), 50), $map, "seed {$seed}");
         }
     }
 

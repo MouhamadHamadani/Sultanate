@@ -48,7 +48,10 @@ return [
      *   block         - cells across one block of land
      *   start         - blocks across the square a new town owns, in the middle
      *   price_step    - the n-th block bought costs n times this
-     *   river_width   - cells across the river
+     *   river_width   - cells across the river; at least 2, or the river breaks
+     *                   up diagonally where the bank moves
+     *   river_run     - cells along the river between two places the bank may
+     *                   move (by one cell)
      *   river_reach   - how far a channel on the bank carries water, as a well's
      *                   radius does
      *   hills         - how many round hills are tried (one that would break a
@@ -61,6 +64,7 @@ return [
         'start' => 3,
         'price_step' => 2000,
         'river_width' => 2,
+        'river_run' => 4,
         'river_reach' => 9,
         'hills' => ['count' => 12, 'min_radius' => 1, 'max_radius' => 3],
         'min_buildable' => 0.8,

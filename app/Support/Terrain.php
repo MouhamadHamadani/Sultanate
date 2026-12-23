@@ -86,7 +86,10 @@ class Terrain
                 };
                 $map[$y * $w + $x] = 'r';
             }
-            $v = max($lo, min($hi, $v + $rng->getInt(-1, 1)));
+            // the bank may move only here, so a bend is never closer than this
+            if (($i + 1) % $world['river_run'] === 0) {
+                $v = max($lo, min($hi, $v + $rng->getInt(-1, 1)));
+            }
         }
     }
 
