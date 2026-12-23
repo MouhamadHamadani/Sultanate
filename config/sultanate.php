@@ -434,20 +434,23 @@ return [
      *
      *                      cost  households  net/day  fills in  to patrol
      *   on a 2x2:
-     *     4x small          240      4.0        32     12 days      4
+     *     4x small          240      4.0        32     17 days      4
      *     1x medium         300      5.0        40     60 days      1
      *   on a 3x3:
-     *     9x small          540      9.0        72     12 days      9
+     *     9x small          540      9.0        72     39 days      9
      *     1x medium + 5x small
-     *                       600     10.0        80     60 days      6
+     *                       600     10.0        80     45 days      6
      *     1x large          660     11.0        88    132 days      1
      *
      * Every step up that ladder is more people, more income and fewer houses to
-     * keep inside an order radius — bought with more money up front and a much
-     * longer fill, because growth is 1/day per *house*, not per head. A player
-     * racing the leaderboard's peak-population metric wants cottages; a player
-     * who wants a dense, cheap-to-patrol town wants the big plots. Neither is
-     * free and neither is strictly better.
+     * keep inside an order radius, bought with more money up front.
+     *
+     * "fills in" is that block filling as a town of its own, with no trade
+     * goods: a house takes at most one person a day, and the whole town at most
+     * `tick.arrivals`. So a big plot fills slower only while the town has fewer
+     * growing houses than that cap (two or three). In a grown town the cap sets
+     * the pace whatever the shape, and the price of a big plot is the money and
+     * the ground up front.
      *
      * `radius` moves with `cost`, not with `households`, because a service
      * building sells area rather than people: reach has to be worth what it
@@ -551,6 +554,24 @@ return [
         'decline_per_tick' => 1,
 
         /*
+         * The most people the whole town takes in on a day, as bands of
+         * [from_population, newcomers_per_10_days]: the last band reached
+         * applies, and trade goods multiply it (below). Growth per house alone
+         * put Village on day 4 and 1,000 people on day 31, about a minute of
+         * play. Only a net rise is capped: declines, and money (tax is per
+         * house), are computed as before.
+         *
+         * Set against `node scripts/pacing.mjs`, which fails if a milestone
+         * drifts more than 25% from: 100 people on day 30, 300 on 120, 600 on
+         * 300, 1,000 on 600, or about 1, 4, 10 and 20 minutes at 1x. It
+         * measures days 30, 122, 296 and 585 on all three sizes. The rate falls
+         * from 2.9 people a day to 1.2 so each rank is a longer climb than the
+         * last. Keep every band at 10 or more: under one a day, some days bring
+         * nobody.
+         */
+        'arrivals' => [[0, 29], [100, 19], [300, 15], [600, 12]],
+
+        /*
          * Share of the homeless (people beyond what every standing house, dry
          * and ruined ones included, could hold) who leave each day, rounded up.
          * Without it, demolishing every house froze the population and the town
@@ -575,11 +596,12 @@ return [
          *     to the growth pool, as it did before categories existed, so this
          *     cannot read as an invisible tax on a town that ignores it.
          *
-         * 0.15 sizes it against the fill time it shortens: a medium home holds
-         * 12 and gains 1/day, so it fills in 12 days at 1x and 8.3 at 1.45x.
-         * Under half a house's payback period (7.5-8.3 days) — worth 440 and
-         * 10/day to a player racing the leaderboard's peak-population metric,
-         * never worth it to one who just wants the town solvent.
+         * 0.15 sizes it against the climb it shortens: the bonus, averaged over
+         * served homes, multiplies both what those homes take in and the town's
+         * `arrivals` cap, so all three goods everywhere bring people 1.45x as
+         * fast. Worth 440 and 10/day to a player racing the leaderboard's
+         * peak-population metric, never worth it to one who just wants the town
+         * solvent.
          */
         'growth_bonus_per_category' => 0.15,
 

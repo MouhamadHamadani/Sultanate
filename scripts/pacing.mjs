@@ -1,6 +1,7 @@
 /**
  * Pacing audit: how long a reasonable (not optimal) player takes to reach each
- * population milestone, per town size. Measures only, tunes nothing.
+ * population milestone, per town size. Fails when a milestone is more than 25%
+ * off its target day; `tick.arrivals` in config is what to tune.
  *
  *     node scripts/pacing.mjs
  *
@@ -23,7 +24,10 @@ const config = JSON.parse(execFileSync(
 ));
 const { placeables, sizes, tick: K } = config;
 
-const MILESTONES = [100, 300, 600, 1000];
+// Population -> the day the scripted player should reach it, on every size.
+const TARGETS = { 100: 30, 300: 120, 600: 300, 1000: 600 };
+const TOLERANCE = 0.25;
+const MILESTONES = Object.keys(TARGETS).map(Number);
 const MAX_DAYS = 5000;
 const ORDER_KEPT = 60;
 const BAND = 4; // rows per band: road, houses, channel, houses
@@ -139,6 +143,7 @@ function play({ w, h }) {
     return { grid, stats, reached };
 }
 
+const misses = [];
 for (const size of Object.values(config.town_sizes)) {
     const { grid, stats, reached } = play(size);
 
@@ -156,4 +161,13 @@ for (const size of Object.values(config.town_sizes)) {
     }
     console.log(`\nStopped on day ${stats.tick_count}, population ${stats.population}: `
         + `${grid.ledger().map((r) => `${r.count} × ${r.label}`).join(', ')}.`);
+
+    for (const m of MILESTONES) {
+        const day = reached[m]?.day;
+        if (!(Math.abs(day - TARGETS[m]) <= TARGETS[m] * TOLERANCE)) {
+            misses.push(`${size.label}: ${m} people on day ${day ?? 'never'}, target ${TARGETS[m]}`);
+        }
+    }
 }
+
+assert.deepEqual(misses, [], 'pacing is off target');

@@ -212,8 +212,9 @@ class EconomyTest extends TestCase
             'cost' => $n * round($house['cost'] * $sizes[$id]['cost']),
             'households' => $n * $sizes[$id]['households'],
             'net' => $n * (round($tax * $sizes[$id]['households']) - round($house['upkeep'] * $sizes[$id]['upkeep'])),
-            // Growth is one household a day per *house*, whatever its size, so
-            // a block of cottages fills at N² times the rate of one big plot.
+            // A house takes one person a day whatever its size, so a block of
+            // cottages fills faster than one big plot. Only until the town-wide
+            // `tick.arrivals` cap binds, which this leaves out.
             'days' => ($n * $sizes[$id]['households'] * $residents) / ($n * $growth),
         ];
 
@@ -388,6 +389,24 @@ class EconomyTest extends TestCase
 
         for ($goods = 1; $goods <= count($this->souks()); $goods++) {
             $this->assertGreaterThan($growth($goods - 1), $growth($goods), "[{$goods} goods] must not be worse than fewer");
+        }
+    }
+
+    public function test_the_arrivals_table_is_readable_and_never_stalls_a_town(): void
+    {
+        // arrivalsOn() in tick.js takes the last band the population has reached.
+        $table = config('sultanate.tick.arrivals');
+        $this->assertSame(0, $table[0][0], 'an empty town needs a rate too');
+
+        $from = array_column($table, 0);
+        $ascending = array_unique($from);
+        sort($ascending);
+        $this->assertSame($ascending, $from, 'bands must ascend');
+
+        foreach ($table as [$population, $per10]) {
+            // Under one person a day some days bring nobody, and a town with
+            // room and order would look stuck.
+            $this->assertGreaterThanOrEqual(10, $per10, "band from {$population}");
         }
     }
 

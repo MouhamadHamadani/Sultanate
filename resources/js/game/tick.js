@@ -96,6 +96,19 @@ export function taxOf(grid, cell, K, trade = 1) {
     return Math.round(K.tax_per_watered_home * grid.multipliersOf(cell).tax * trade);
 }
 
+/**
+ * The most people who may arrive in town on `day`, from config's `tick.arrivals`
+ * bands of `[from_population, newcomers_per_10_days]`. Days differ by one so
+ * that any ten of them add up to the band's figure; `bonus` is the trade goods'.
+ */
+export function arrivalsOn(day, population, table, bonus = 1) {
+    const per10 = table.findLast(([from]) => population >= from)[1];
+    // Divided last, so whole rates stay whole: no float drift across days.
+    const by = (d) => Math.floor((d * per10 * bonus) / 10);
+
+    return by(day + 1) - by(day);
+}
+
 /** People the houses in `homes` (grid.homes()) have roofs for, dry ones and ruins included. */
 const roomIn = (homes, K) => homes.reduce((n, h) => n + Math.round(K.residents_per_home * h.households), 0);
 
@@ -189,9 +202,15 @@ export function tick(grid, stats, K) {
     // Growth stops at what the fed houses hold. That ceiling applies only on a
     // day with net growth, and then a town above it drops to it at once. On any
     // other day it is not applied: the town moves by growth minus decline (and
-    // the homeless share below can take more).
+    // the homeless share below can take more). The same day's net rise is also
+    // held to what the whole town can take in (`arrivals`); a fall never is.
     let population = stats.population + K.growth_per_tick * growth - K.decline_per_tick * shrinking;
-    if (population > stats.population) population = Math.min(population, capacity);
+    if (population > stats.population) {
+        const arrivals = K.arrivals
+            ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, pool / served)
+            : Infinity;
+        population = Math.min(population, capacity, stats.population + arrivals);
+    }
 
     // People with no roof at all leave. `shrinking` counts houses, so with the
     // houses demolished nothing shrank: the population froze and a dying town
