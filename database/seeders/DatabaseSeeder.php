@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Building;
 use App\Models\Town;
 use App\Models\User;
+use App\Support\Goals;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -161,6 +162,9 @@ class DatabaseSeeder extends Seeder
         // (250/day in from 25 served houses, 199/day out — the gardens are the
         // 8/day difference from the pre-addendum layout.)
         $town->update(['treasury' => 2400, 'population' => 40, 'tick_count' => 0]);
+
+        // What the town is laid out with is not something the player reached.
+        $town->update(['state' => (object) Goals::baseline([], $town->layout()->all(), $town->population)]);
 
         $this->command?->info("  Qasr al-Malih laid out: {$town->tiles()->where('type', '!=', 'empty')->count()} tiles placed.");
     }

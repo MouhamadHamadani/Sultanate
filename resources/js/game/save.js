@@ -94,7 +94,7 @@ export function createSaver({ url, payload, version, intervalMs = 15000, onStatu
 
             const reply = await res.json();
             saveVersion = reply.save_version ?? saveVersion;
-            onStatus({ ok: true, at: reply.saved_at });
+            onStatus({ ok: true, at: reply.saved_at, reply });
         } catch (e) {
             // Network or server error: put the flag back so the next interval
             // retries instead of silently dropping the turn's progress.

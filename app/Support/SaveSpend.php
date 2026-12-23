@@ -194,7 +194,7 @@ class SaveSpend
     }
 
     /** The catalog entry, resolved as Grid#placeableAt does; null if unknown. */
-    private static function placeable(array $tile): ?array
+    public static function placeable(array $tile): ?array
     {
         $building = $tile['building'] ?? null;
 

@@ -434,20 +434,23 @@ return [
      *
      *                      cost  households  net/day  fills in  to patrol
      *   on a 2x2:
-     *     4x small          240      4.0        32     12 days      4
+     *     4x small          240      4.0        32     17 days      4
      *     1x medium         300      5.0        40     60 days      1
      *   on a 3x3:
-     *     9x small          540      9.0        72     12 days      9
+     *     9x small          540      9.0        72     39 days      9
      *     1x medium + 5x small
-     *                       600     10.0        80     60 days      6
+     *                       600     10.0        80     45 days      6
      *     1x large          660     11.0        88    132 days      1
      *
      * Every step up that ladder is more people, more income and fewer houses to
-     * keep inside an order radius — bought with more money up front and a much
-     * longer fill, because growth is 1/day per *house*, not per head. A player
-     * racing the leaderboard's peak-population metric wants cottages; a player
-     * who wants a dense, cheap-to-patrol town wants the big plots. Neither is
-     * free and neither is strictly better.
+     * keep inside an order radius, bought with more money up front.
+     *
+     * "fills in" is that block filling as a town of its own, with no trade
+     * goods: a house takes at most one person a day, and the whole town at most
+     * `tick.arrivals`. So a big plot fills slower only while the town has fewer
+     * growing houses than that cap (two or three). In a grown town the cap sets
+     * the pace whatever the shape, and the price of a big plot is the money and
+     * the ground up front.
      *
      * `radius` moves with `cost`, not with `households`, because a service
      * building sells area rather than people: reach has to be worth what it
@@ -529,6 +532,36 @@ return [
     ],
 
     /*
+     * Goals, judged by App\Support\Goals on every save. Each is reached once and
+     * its reward waits to be claimed. The client shows the first open goal of
+     * each `chain`, in the order listed here.
+     *
+     *   kind   - peak: highest population reached
+     *            homes: houses standing (rubble does not count)
+     *            souk_goods: different trade goods with a souk standing
+     *            level: houses and souks at `level` or higher
+     *   target - the count that meets it
+     *
+     * `node scripts/pacing.mjs` fails if all the rewards together reach 15% of
+     * the tax taken on the way to 1,000 people.
+     */
+    'goals' => [
+        ['id' => 'people_50', 'chain' => 'people', 'title' => 'Reach 50 people', 'kind' => 'peak', 'target' => 50, 'reward' => ['coins' => 100]],
+        ['id' => 'people_100', 'chain' => 'people', 'title' => 'Reach 100 people', 'kind' => 'peak', 'target' => 100, 'reward' => ['coins' => 150]],
+        ['id' => 'people_300', 'chain' => 'people', 'title' => 'Reach 300 people', 'kind' => 'peak', 'target' => 300, 'reward' => ['coins' => 300]],
+        ['id' => 'people_600', 'chain' => 'people', 'title' => 'Reach 600 people', 'kind' => 'peak', 'target' => 600, 'reward' => ['coins' => 600]],
+        ['id' => 'people_1000', 'chain' => 'people', 'title' => 'Reach 1,000 people', 'kind' => 'peak', 'target' => 1000, 'reward' => ['coins' => 1200]],
+        ['id' => 'homes_10', 'chain' => 'building', 'title' => 'Have 10 houses standing', 'kind' => 'homes', 'target' => 10, 'reward' => ['coins' => 100]],
+        ['id' => 'homes_25', 'chain' => 'building', 'title' => 'Have 25 houses standing', 'kind' => 'homes', 'target' => 25, 'reward' => ['coins' => 200]],
+        ['id' => 'souks_3', 'chain' => 'building', 'title' => 'Open a meat, a wool and a date souk (Village)', 'kind' => 'souk_goods', 'target' => 3, 'reward' => ['coins' => 300]],
+        ['id' => 'homes_50', 'chain' => 'building', 'title' => 'Have 50 houses standing', 'kind' => 'homes', 'target' => 50, 'reward' => ['coins' => 400]],
+        ['id' => 'level2_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 2 (Village)', 'kind' => 'level', 'level' => 2, 'target' => 1, 'reward' => ['coins' => 200]],
+        ['id' => 'level2_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 2 or higher (Village)', 'kind' => 'level', 'level' => 2, 'target' => 5, 'reward' => ['coins' => 400]],
+        ['id' => 'level3_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 3 (Town)', 'kind' => 'level', 'level' => 3, 'target' => 1, 'reward' => ['coins' => 500]],
+        ['id' => 'level3_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 3 (Town)', 'kind' => 'level', 'level' => 3, 'target' => 5, 'reward' => ['coins' => 900]],
+    ],
+
+    /*
      * Flat per-tile tick constants. Mirrored in resources/js/game/tick.js —
      * that file is the one that runs; these exist so the server can sanity-check
      * an autosave payload rather than trust whatever the client posts.
@@ -549,6 +582,26 @@ return [
         'order_floor_for_growth' => 40,
         'growth_per_tick' => 1,
         'decline_per_tick' => 1,
+
+        /*
+         * The most people the whole town takes in on a day, as bands of
+         * [from_population, newcomers_per_10_days]: the last band reached
+         * applies, and trade goods raise it (below). Growth per house alone
+         * put Village on day 4 and 1,000 people on day 31, about a minute of
+         * play. Only a net rise above the town's peak is capped: regrowth
+         * after a loss goes at the per-house rate, and money (tax is per
+         * house) does not depend on it. A day's decline is scaled by how full
+         * the town's peak made the houses.
+         *
+         * Set against `node scripts/pacing.mjs`, which fails if a milestone
+         * drifts more than 25% from: 100 people on day 30, 300 on 120, 600 on
+         * 300, 1,000 on 600, or about 1, 4, 10 and 20 minutes at 1x. It
+         * measures days 30, 122, 296 and 585 on all three sizes. The rate falls
+         * from 2.9 people a day to 1.2 so each rank is a longer climb than the
+         * last. Keep every band at 10 or more: under one a day, some days bring
+         * nobody.
+         */
+        'arrivals' => [[0, 29], [100, 19], [300, 15], [600, 12]],
 
         /*
          * Share of the homeless (people beyond what every standing house, dry
@@ -575,11 +628,14 @@ return [
          *     to the growth pool, as it did before categories existed, so this
          *     cannot read as an invisible tax on a town that ignores it.
          *
-         * 0.15 sizes it against the fill time it shortens: a medium home holds
-         * 12 and gains 1/day, so it fills in 12 days at 1x and 8.3 at 1.45x.
-         * Under half a house's payback period (7.5-8.3 days) — worth 440 and
-         * 10/day to a player racing the leaderboard's peak-population metric,
-         * never worth it to one who just wants the town solvent.
+         * 0.15 sizes it against the climb it shortens. It raises what each
+         * reached home takes in, and the town's `arrivals` cap: each good adds
+         * 0.15 of the band's rate once it reaches as many homes as that rate
+         * brings people a day (less for fewer), and a home no souk reaches
+         * never lowers it. So all three goods bring people up to 1.45x as
+         * fast. Worth 440 and 10/day to a player racing the leaderboard's
+         * peak-population metric, never worth it to one who just wants the town
+         * solvent.
          */
         'growth_bonus_per_category' => 0.15,
 

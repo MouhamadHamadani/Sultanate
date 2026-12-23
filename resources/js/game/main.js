@@ -11,6 +11,7 @@ import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgres
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
+import { createClaims } from './goals.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
@@ -76,7 +77,8 @@ let fallSent = false;
 // is what keeps the rank-up banner quiet on load.
 let announcedRank = rankIndex(peak, ranks);
 let rankupTimer = null;
-const RANKUP_MS = 6000;
+let goalTimer = null;
+const RANKUP_MS = 6000; // how long the rank-up banner and the goal notice stay
 
 // Seed the HUD's derived figures without advancing anything — only the
 // water/capacity/income fields are read from this first call.
@@ -109,15 +111,25 @@ try {
     throw e;
 }
 
+// Goal rewards this page has added to the treasury; every save names them.
+const claims = createClaims();
+
 const saver = createSaver({
     url: boot.saveUrl,
     version: boot.town.save_version ?? 0,
     payload: () => {
         fallSent = fallen;
+        const claimed = claims.ids();
         // `peak` is the in-memory high-water mark; the server clamps it like population.
-        return { ...stats, peak_population: peak, tiles: grid.serialize(), ...(fallen && { fallen: true }) };
+        return {
+            ...stats,
+            peak_population: peak,
+            tiles: grid.serialize(),
+            ...(claimed.length && { claimed }),
+            ...(fallen && { fallen: true }),
+        };
     },
-    onStatus: ({ ok, at, error }) => {
+    onStatus: ({ ok, at, error, reply }) => {
         // The fall is stored, so this session is done saving: the server refuses
         // any later write to a fallen town. Stopping here, not right after
         // flush(), is what lets a save that failed, or an ordinary one that was
@@ -127,6 +139,10 @@ const saver = createSaver({
             ? `SAVED ${new Date(at).toLocaleTimeString()}`
             : `SAVE FAILED — ${error}`;
         hud('save').style.color = ok ? '' : 'var(--color-rust)';
+        if (ok) {
+            pay(reply.goals);
+            paintGoals(reply.goals?.show);
+        }
     },
     onConflict: ({ message }) => {
         // Stop the clock too. Letting the sim run on in a session that can no
@@ -230,6 +246,7 @@ function showFallen() {
         btn.classList.add('opacity-35');
     });
     hud('build-panel').classList.add('hidden');
+    hud('goals').classList.add('hidden');
     paintInspector(); // its demolish button goes too
 
     const box = hud('fallen');
@@ -245,6 +262,58 @@ function declareFall() {
     showFallen();
     saver.touch();
     saver.flush();
+}
+
+/**
+ * Add the goal rewards waiting on the server to the treasury, once each. The
+ * next save carries the new treasury and names them, which retires them there.
+ */
+function pay(goals) {
+    const { rewards, coins } = claims.pay(stats, goals?.pending, fallen);
+    if (!rewards.length) return;
+
+    saver.touch();
+    paint();
+    paintSizes();
+    paintUpgrade();
+    // Several titles would wrap the status bar; the notice lists each one.
+    const what = rewards.length > 1 ? `${rewards.length} goals reached` : `goal reached: ${rewards[0].title}`;
+    status(`${what} — +${coins}`);
+    announceGoals(rewards);
+}
+
+/** The open goals, as the server last judged them: nothing is worked out here. */
+function paintGoals(show = []) {
+    const box = hud('goals');
+    // A save reply can arrive after the town has fallen.
+    box.classList.toggle('hidden', fallen || !show.length);
+    box.querySelector('[data-part="list"]').replaceChildren(...show.map((goal) => {
+        const row = document.createElement('div');
+        row.className = 'border-b border-[#1a150e] px-3.5 py-2 last:border-b-0';
+        row.innerHTML = `<div class="text-[12px] leading-snug text-parchment"></div>
+            <div class="mt-0.5 flex justify-between font-mono text-[11px]">
+                <span class="text-muted">${goal.progress.toLocaleString()} / ${goal.target.toLocaleString()}</span>
+                <span class="text-gold">+${goal.reward.toLocaleString()} coins</span>
+            </div>`;
+        row.firstElementChild.textContent = goal.title;
+
+        return row;
+    }));
+}
+
+/** Say which goals have just paid, one line each; hides itself. */
+function announceGoals(rewards) {
+    const box = hud('goal-done');
+    box.querySelector('[data-part="list"]').replaceChildren(...rewards.map((r) => {
+        const line = document.createElement('div');
+        line.textContent = `${r.title} · +${r.reward.toLocaleString()} coins`;
+
+        return line;
+    }));
+    box.classList.remove('hidden');
+
+    clearTimeout(goalTimer);
+    goalTimer = setTimeout(() => box.classList.add('hidden'), RANKUP_MS);
 }
 
 /** The design's decline card: the homeless, else the quarter that is failing, or hides. */
@@ -790,15 +859,20 @@ thumbnails(Object.keys(placeables).map(kindOfTool)).then((art) => {
 hud('clear-tool').addEventListener('click', () => selectTool(null));
 
 /*
- * Collapse the build panel. Purely a view state — nothing is persisted and,
- * deliberately, nothing is deselected: hiding the panel to see the ground
- * underneath it is most useful precisely when you are mid-placement.
+ * Collapse a panel to its header. Purely a view state — nothing is persisted
+ * and, deliberately, nothing is deselected: hiding the build panel to see the
+ * ground underneath it is most useful precisely when you are mid-placement.
  */
-hud('collapse-panel').addEventListener('click', () => {
-    const off = hud('build-body').classList.toggle('hidden');
-    hud('collapse-panel').textContent = off ? '▸' : '▾';
-    hud('collapse-panel').title = off ? 'Show the build panel' : 'Hide the build panel';
-});
+function collapses(button, body, what) {
+    button.addEventListener('click', () => {
+        const off = body.classList.toggle('hidden');
+        button.textContent = off ? '▸' : '▾';
+        button.title = `${off ? 'Show' : 'Hide'} ${what}`;
+    });
+}
+
+collapses(hud('collapse-panel'), hud('build-body'), 'the build panel');
+collapses(hud('collapse-goals'), hud('goals').querySelector('[data-part="list"]'), 'the goals');
 
 hud('ledger-toggle').addEventListener('click', () => toggleLedger());
 
@@ -843,7 +917,7 @@ function frame(now) {
             // the same tick that caused it.
             const { collapsed } = advanceDecay(grid, K, { ruin: boot.modeRules.ruin });
 
-            derived = tick(grid, stats, K);
+            derived = tick(grid, { ...stats, peak }, K);
             stats.treasury = derived.treasury;
             stats.population = derived.population;
             stats.order_level = derived.order_level;
@@ -901,17 +975,22 @@ if (fallen) {
     // Already lost before this visit: nothing runs and nothing is ever saved.
     saver.stop();
     showFallen();
-} else if (emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall, grid.homes().length)) {
-    // Running would lose this town within seconds of opening it. Building works
-    // while paused, so hold the clock until the player starts it.
-    setSpeed(0);
-    const trouble = stats.population ? 'No house stands' : 'This town is empty';
-    status(`${trouble}. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
 } else {
-    setSpeed(1);
+    // Running would lose an emptied town within seconds of opening it. Building
+    // works while paused, so hold the clock until the player starts it.
+    const emptied = emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall, grid.homes().length);
+    setSpeed(emptied ? 0 : 1);
+    // After the speed, which would overwrite what it says, and before the
+    // warning, which must not be overwritten by it.
+    pay(boot.goals);
+    if (emptied) {
+        const trouble = stats.population ? 'No house stands' : 'This town is empty';
+        status(`${trouble}. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
+    }
 }
 paint();
 paintRank();
+paintGoals(boot.goals.show);
 paintInspector();
 paintAlert();
 requestAnimationFrame(frame);

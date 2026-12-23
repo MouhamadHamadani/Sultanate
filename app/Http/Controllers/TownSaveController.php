@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Building;
 use App\Models\Tile;
 use App\Models\Town;
+use App\Support\Goals;
 use App\Support\SaveCeilings;
 use App\Support\SaveSpend;
 use App\Support\TownState;
@@ -97,11 +98,15 @@ class TownSaveController extends Controller
         // a 422, which is fatal to the client. TownState drops what it does not
         // allow, and anything that is not an array leaves the stored one alone.
         $state = $request->input('state');
+        // Ids of the goal rewards already in the posted treasury. Unvalidated
+        // for the same reason; Goals::claim ignores what is not pending.
+        $claimed = $request->input('claimed');
 
         $conflict = null;
         $fallenMeanwhile = null;
+        $reply = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, &$conflict, &$fallenMeanwhile) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, &$conflict, &$fallenMeanwhile, &$reply) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
@@ -139,15 +144,20 @@ class TownSaveController extends Controller
                 'tick_count' => $current->tick_count,
             ];
             // Keyed like the posted tiles, so enforcement can put one back.
-            $storedTiles = $current->tiles()->where('type', '!=', 'empty')
-                ->with('building:id,tile_id,building_type')
-                ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'])
-                ->mapWithKeys(fn ($t) => [$t->x.':'.$t->y => $t->only(
-                    ['x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'],
-                ) + ['building' => $t->building?->building_type]]);
+            $storedTiles = $current->layout();
+
+            // Built on the locked row, so server-owned keys are current. A state
+            // from a newer version (the code was rolled back) is not upgraded.
+            $newer = $current->state_version > TownState::VERSION;
+            $before = $newer ? $current->state : TownState::upgrade($current->state, $current->state_version);
+
+            // Claimed here, before the ceiling, so the reward raises it. Pending
+            // and treasury are written together below, so a reward is in the
+            // stored treasury exactly when it is no longer pending.
+            [$kept, $bonus] = Goals::claim($before, $claimed);
 
             // Ceilings for a given layout: the stats, then the posted peak.
-            $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed) {
+            $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed, $bonus) {
                 $old = $storedTiles->values()->all();
                 $new = $layout->values()->all();
                 $added = SaveSpend::added($old, $new);
@@ -155,7 +165,7 @@ class TownSaveController extends Controller
                 $safe = SaveCeilings::clamp(
                     ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
                     $stored, $old, $new, $elapsed,
-                    SaveSpend::spend($old, $new), $added,
+                    SaveSpend::spend($old, $new) - $bonus, $added,
                 );
 
                 // The posted peak gets the population ceiling too: run it
@@ -231,14 +241,25 @@ class TownSaveController extends Controller
                 && $safe['population'] === 0
                 && $storedPeak >= config('sultanate.fall.min_peak');
 
-            // Merged against the locked row, so server-owned keys are current.
-            // The object cast keeps an empty state stored as `{}`, not `[]`.
-            // A state from a newer version (the code was rolled back) has keys
-            // this code would drop, so it is not rewritten at all.
-            $stateUpdate = is_array($state) && $current->state_version <= TownState::VERSION ? [
-                'state' => (object) TownState::merge(TownState::upgrade($current->state, $current->state_version), $state),
-                'state_version' => TownState::VERSION,
-            ] : [];
+            // Goals are judged on what is about to be stored. The save that fells
+            // the town awards nothing: nobody is left to claim it. A newer state
+            // has keys this code would drop, so it is neither judged nor merged;
+            // only its claim is written, or the reward would pay again on every
+            // load.
+            $judged = $newer || $falls ? $kept : Goals::award($kept, $tiles->all(), $storedPeak);
+            $merge = ! $newer && is_array($state);
+
+            // A save without a state still has goal progress to keep. It must
+            // not go through merge(), which would read it as the client dropping
+            // every key it owns.
+            $stateUpdate = [];
+            if ($merge || $judged !== $before) {
+                // The object cast keeps an empty state stored as `{}`, not `[]`.
+                $stateUpdate['state'] = (object) ($merge ? TownState::merge($judged, $state) : $judged);
+                if (! $newer) {
+                    $stateUpdate['state_version'] = TownState::VERSION;
+                }
+            }
 
             $town->update($stateUpdate + [
                 'save_version' => $current->save_version + 1,
@@ -263,10 +284,6 @@ class TownSaveController extends Controller
                 'level' => 1,
             ]);
 
-            if ($tiles->isEmpty()) {
-                return;
-            }
-
             Tile::upsert(
                 $tiles->map(fn ($t) => [
                     'town_id' => $town->id,
@@ -290,10 +307,6 @@ class TownSaveController extends Controller
 
             $built = $tiles->filter(fn ($t) => ! empty($t['building']));
 
-            if ($built->isEmpty()) {
-                return;
-            }
-
             $ids = $town->tiles()->get(['id', 'x', 'y'])->keyBy(fn ($t) => $t->x.':'.$t->y);
 
             $sizes = config('sultanate.sizes');
@@ -316,6 +329,11 @@ class TownSaveController extends Controller
                     'coverage_radius' => (int) round($p['radius'] * $scale),
                 ];
             })->values()->all());
+
+            // Read while the row is still locked: after the commit another
+            // page's claim could slip in, and this page would never be told of a
+            // reward. Every successful save must reach this line.
+            $reply = $this->savedResponse($town->refresh());
         });
 
         if ($fallenMeanwhile) {
@@ -334,7 +352,7 @@ class TownSaveController extends Controller
             ], 409);
         }
 
-        return $this->savedResponse($town->refresh());
+        return $reply;
     }
 
     private function savedResponse(Town $town)
@@ -342,6 +360,11 @@ class TownSaveController extends Controller
         return response()->json([
             'saved_at' => $town->last_saved_at?->toIso8601String(),
             'save_version' => $town->save_version,
+            'goals' => Goals::view(
+                TownState::sanitize(TownState::upgrade($town->state, $town->state_version)),
+                $town->layout()->all(),
+                $town->peak_population,
+            ),
         ]);
     }
 

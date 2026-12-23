@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Support\Collection;
 
 class Town extends Model
 {
@@ -72,6 +73,17 @@ class Town extends Model
     public function buildings(): HasManyThrough
     {
         return $this->hasManyThrough(Building::class, Tile::class);
+    }
+
+    /** The non-empty tiles as stored, keyed "x:y", in the shape the client posts them. */
+    public function layout(): Collection
+    {
+        return $this->tiles()->where('type', '!=', 'empty')
+            ->with('building:id,tile_id,building_type')
+            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'])
+            ->mapWithKeys(fn (Tile $t) => [$t->x.':'.$t->y => $t->only(
+                ['x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'],
+            ) + ['building' => $t->building?->building_type]]);
     }
 
     /**

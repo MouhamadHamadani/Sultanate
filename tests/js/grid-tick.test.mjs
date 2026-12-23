@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade } from '../../resources/js/game/tick.js';
+import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, arrivalsOn } from '../../resources/js/game/tick.js';
 import { emptyAtBoot, fallStep } from '../../resources/js/game/progression.js';
 
 // Trimmed mirror of config/sultanate.php.
@@ -1572,6 +1572,126 @@ const home = (g, size = 'small') => {
     // Level 1 holds 12. Were households blind to level, half of these would be
     // "homeless" and the town would drain.
     assert.equal(tick(g, { ...day0, population: 24 }, K).population, 24);
+}
+
+/* ── the town-wide cap on daily arrivals ──────────────────────────────── */
+{
+    const table = [[0, 29], [100, 19], [300, 15]];
+    const total = (days, population, goods, b) => {
+        let n = 0;
+        for (let d = days.from; d < days.from + days.count; d++) n += arrivalsOn(d, population, table, goods, b);
+        return n;
+    };
+
+    // Whole people a day, adding up to the band's figure over any ten days.
+    for (let from = 0; from < 200; from++) {
+        assert.equal(total({ from, count: 10 }, 0), 29, `ten days from ${from}`);
+    }
+    assert.equal(arrivalsOn(0, 0, table), 2);
+
+    for (const [population, per10] of [[0, 29], [99, 29], [100, 19], [299, 19], [300, 15], [5000, 15]]) {
+        assert.equal(total({ from: 7, count: 10 }, population), per10, `band at ${population}`);
+    }
+
+    assert.equal(total({ from: 0, count: 100 }, 0, [99, 99, 99], 0.15), 420, 'trade goods raise the cap: floor(100 x 2.9 x 1.45)');
+    assert.equal(total({ from: 0, count: 100 }, 0, [1], 0.15), 305, 'a good in reach of one home: 29 + 0.15 x 10');
+}
+
+/* ── a served town grows by the cap, not by its house count ───────────── */
+{
+    const CAPPED = { ...K, arrivals: [[0, 29]] };
+    const street = (n) => {
+        const g = build();
+        g.place(0, 0, 'well');
+        for (let x = 1; x <= 11; x++) g.place(x, 0, 'channel');
+        for (let x = 1; x <= n; x++) {
+            g.place(x, 1, 'housing');
+            g.place(x, 2, 'road');
+        }
+        return g;
+    };
+    const run = (g, k, days, population = 0, peak) => {
+        let s = { treasury: 0, population, order_level: 100, tick_count: 0 };
+        for (let d = 0; d < days; d++) s = tick(g, { ...s, peak }, k);
+        return s.population;
+    };
+
+    assert.equal(run(street(8), CAPPED, 10), 29, 'eight houses, held to the cap');
+    assert.equal(run(street(8), K, 10), 80, 'no arrivals key: one a day per house, as before');
+
+    // Three souks over five houses: the cap rises with the goods in reach.
+    const goods = street(5);
+    goods.place(2, 3, 'souk_meat');
+    goods.place(3, 3, 'souk_wool');
+    goods.place(4, 3, 'souk_dates');
+    assert.equal(run(goods, CAPPED, 10), 42, 'floor(10 x 2.9 x 1.45)');
+
+    // The capacity ceiling still binds below the cap: one house, room 12.
+    assert.equal(run(street(1), CAPPED, 20), 12);
+
+    // Mixed town, net rise: eight served less three dry is +5, held to the cap,
+    // never turned into a decline.
+    const mixed = street(8);
+    for (const x of [1, 3, 5]) mixed.place(x, 8, 'housing');
+    assert.equal(run(mixed, K, 1, 40), 45);
+    assert.equal(run(mixed, CAPPED, 1, 40), 42);
+
+    // Net decline: exactly what it was before the cap.
+    const dying = street(1);
+    for (const x of [1, 3, 5]) dying.place(x, 8, 'housing');
+    assert.equal(run(dying, K, 1, 30), 28);
+    assert.equal(run(dying, CAPPED, 1, 30), 28);
+
+    // The cap holds back only growth above the peak: a town that lost people
+    // regrows at one a house a day.
+    assert.equal(run(street(8), CAPPED, 1, 20, 90), 28, 'below the peak');
+    assert.equal(run(street(8), CAPPED, 1, 20, 25), 25, 'up to the peak, no further that day');
+    assert.equal(run(street(8), CAPPED, 1, 20, 20), 22, 'above the peak');
+
+    // A house no souk reaches never slows the town.
+    const unsouked = street(5);
+    unsouked.place(2, 3, 'souk_meat');
+    unsouked.place(3, 3, 'souk_wool');
+    unsouked.place(4, 3, 'souk_dates');
+    unsouked.place(10, 1, 'housing');
+    unsouked.place(10, 2, 'road');
+    assert(!Object.values(unsouked.coverageByCategory()).some((m) => m[unsouked.idx(10, 1)]));
+    assert.equal(run(unsouked, CAPPED, 10), 42);
+
+    // Each band brings its own rate.
+    const banded = { ...K, arrivals: [[0, 29], [40, 11]] };
+    assert.equal(run(street(8), banded, 10, 50), 61, 'the second band, not the first');
+}
+
+/* ── the daily loss follows how full the town was at its best ─────────── */
+{
+    const dry = (houses) => {
+        const g = build();
+        for (let i = 0; i < houses; i++) g.place(i % 12, Math.floor(i / 12), 'housing'); // room for 12 each
+        return g;
+    };
+    const after = (g, population, peak) => tick(g, { ...day0, population, peak }, K).population;
+    const daysToEmpty = (g, population, peak) => {
+        let days = 0;
+        for (; population > 0 && days < 500; days++) population = after(g, population, peak);
+        assert.equal(population, 0, 'a town without service still empties');
+        return days;
+    };
+
+    // A town that once filled its houses drains as it did before the peak counted.
+    for (const houses of [3, 10, 84]) {
+        const room = 12 * houses;
+        assert.equal(daysToEmpty(dry(houses), room, room), 12, `${room} people, full`);
+        assert.equal(daysToEmpty(dry(houses), room), 12, `${room} people, no peak given`);
+    }
+
+    // Four times the houses it ever filled: it still drains from its peak as fast.
+    const overbuilt = dry(40); // room 480
+    assert(Math.abs(daysToEmpty(overbuilt, 120, 120) - 12) <= 1);
+    assert.equal(after(overbuilt, 120, 120), 110, 'a quarter of 40 houses');
+    assert.equal(after(overbuilt, 60, 120), 50, 'the loss does not shrink as people leave');
+    assert.equal(after(overbuilt, 120), 80, 'no peak given: one a house');
+    assert.equal(after(overbuilt, 240, 120), 220, 'never judged below the people there now');
 }
 
 console.log('grid + tick self-check passed');

@@ -58,7 +58,8 @@ class TownSaveTest extends TestCase
 
     public function test_a_save_without_state_leaves_the_stored_state_alone(): void
     {
-        $town = $this->town();
+        // A town that reaches no goal: the server writes the state itself otherwise.
+        $town = $this->townSavedAgo(15);
         DB::table('towns')->where('id', $town->id)->update(['state' => '{"kept":1}', 'state_version' => 0]);
 
         // A tab loaded before state shipped, then ones sending something that
@@ -76,7 +77,8 @@ class TownSaveTest extends TestCase
 
     public function test_garbage_state_never_rejects_a_save_and_stores_nothing(): void
     {
-        $town = $this->town();
+        // A town that reaches no goal, so whatever is stored came from the post.
+        $town = $this->townSavedAgo(15);
 
         $deep = 'x';
         for ($i = 0; $i < 100; $i++) {
