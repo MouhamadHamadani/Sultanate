@@ -16,6 +16,7 @@ class Leaderboard extends Component
             // reached nine hundred and then lost its water still reached nine
             // hundred.
             'biggest' => Town::with('user:id,name')
+                ->ranked()
                 ->orderByDesc('peak_population')
                 ->orderBy('id')
                 ->limit(20)
@@ -24,6 +25,7 @@ class Leaderboard extends Component
             // Only towns that still have people in them. Ranking dead towns by
             // age would make abandonment the winning move.
             'oldest' => Town::with('user:id,name')
+                ->ranked()
                 ->standing()
                 ->orderByDesc('tick_count')
                 ->orderBy('id')

@@ -1,0 +1,118 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Town;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class PlayBootTest extends TestCase
+{
+    use RefreshDatabase;
+
+    /** Founds a town, opens the play page as its owner, returns the decoded boot island. */
+    private function boot(?string $mode = null, array $attributes = []): array
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot', null, null, $mode);
+
+        if ($attributes !== []) {
+            $town->forceFill($attributes)->save();
+        }
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()->getContent();
+
+        $this->assertSame(1, preg_match('/id="sultanate-boot"[^>]*>(.*?)<\/script>/s', $html, $m), 'boot island not found');
+
+        return json_decode($m[1], true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    public function test_boot_carries_mode_rules_ranks_and_fall(): void
+    {
+        $boot = $this->boot('relaxed');
+
+        $this->assertSame('relaxed', $boot['mode']);
+        $this->assertFalse($boot['modeRules']['ruin']);
+        $this->assertFalse($boot['fallen']);
+        $this->assertCount(4, $boot['ranks']);
+        $this->assertSame(5, $boot['fall']['grace_days']);
+        $this->assertArrayHasKey('peak_population', $boot['town']);
+    }
+
+    public function test_a_survival_town_boots_with_survival_rules(): void
+    {
+        $boot = $this->boot('survival');
+
+        $this->assertSame('survival', $boot['mode']);
+        $this->assertTrue($boot['modeRules']['ruin']);
+        $this->assertTrue($boot['modeRules']['can_fall']);
+    }
+
+    public function test_a_fallen_town_boots_as_fallen(): void
+    {
+        $boot = $this->boot('survival', ['fallen_at' => now()]);
+
+        $this->assertTrue($boot['fallen']);
+    }
+
+    public function test_an_unknown_stored_mode_falls_back_to_the_default_modes_rules(): void
+    {
+        $boot = $this->boot('survival', ['mode' => 'legacy-nonsense']);
+
+        $this->assertSame(config('sultanate.modes.'.config('sultanate.default_mode')), $boot['modeRules']);
+    }
+
+    public function test_the_page_carries_the_rank_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()
+            ->assertSee('data-hud="rank"', false)
+            ->assertSee('data-hud="rank-bar"', false)
+            ->assertSee('data-hud="rank-next"', false)
+            ->getContent();
+
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="rankup".*?<\/p>/s', $html, $m), 'rank-up banner not found');
+        $this->assertStringContainsString('data-part="rank"', $m[0]);
+        $this->assertStringContainsString('data-part="unlocks"', $m[0]);
+    }
+
+    /** A faster button than the server allows for would clamp every honest save made at that speed. */
+    public function test_no_speed_button_outruns_the_save_ceiling(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()->getContent();
+
+        $this->assertGreaterThan(0, preg_match_all('/data-speed="([\d.]+)"/', $html, $m), 'no speed buttons found');
+        $this->assertLessThanOrEqual(config('sultanate.save_limits.max_speed'), max(array_map('floatval', $m[1])));
+    }
+
+    public function test_the_page_carries_the_fall_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()
+            ->assertSee('data-hud="build-panel"', false)
+            ->getContent();
+
+        // The parts are looked up inside the card, so they have to be in it:
+        // a miss throws from within the frame loop.
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="fallen".*?<\/a>/s', $html, $m), 'fallen card not found');
+        $this->assertStringContainsString('data-part="days"', $m[0]);
+        $this->assertStringContainsString('data-part="peak"', $m[0]);
+        $this->assertStringContainsString('href="'.route('dashboard').'"', $m[0]);
+        $this->assertStringContainsString('Found a new town', $m[0]);
+    }
+
+    public function test_boot_tick_constants_carry_the_day_length(): void
+    {
+        $boot = $this->boot();
+
+        $this->assertSame(2000, $boot['tick']['ms_per_day']);
+    }
+}

@@ -6,6 +6,8 @@ use App\Models\Building;
 use App\Models\Town;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class TownSaveTest extends TestCase
@@ -14,7 +16,32 @@ class TownSaveTest extends TestCase
 
     private function town(): Town
     {
-        return Town::startFor(User::factory()->create(), 'Qasr al-Malih');
+        $town = Town::startFor(User::factory()->create(), 'Qasr al-Malih');
+
+        // The default payload below claims a mature town. Autosaves are clamped
+        // to what an honest client could have reached since the stored save, so
+        // the stored stats have to be where that payload starts from.
+        $town->update(['treasury' => 4120, 'population' => 1344, 'tick_count' => 41]);
+
+        return $town;
+    }
+
+    /** A town whose last save was `$secondsAgo` ago, with the given stored stats. */
+    private function townSavedAgo(int $secondsAgo, array $stored = []): Town
+    {
+        $town = $this->town();
+        $town->update(array_merge([
+            'population' => 0,
+            'peak_population' => 0,
+            'last_saved_at' => now()->subSeconds($secondsAgo),
+        ], $stored));
+
+        return $town;
+    }
+
+    private function house(): array
+    {
+        return ['x' => 4, 'y' => 4, 'type' => 'residential', 'connected_to_water' => true, 'building' => null];
     }
 
     private function payload(array $tiles, array $stats = []): array
@@ -224,6 +251,244 @@ class TownSaveTest extends TestCase
         $this->assertSame(400, $town->fresh()->peak_population, 'the client cannot set its own record');
     }
 
+    public function test_an_impossible_treasury_is_clamped_not_rejected(): void
+    {
+        $town = $this->townSavedAgo(100);
+
+        // 100 s at 8x is 400 ticks of headroom; 141 - 41 = 100 ticks claimed.
+        // One small house earns at most 10 a day, with the 25% slack on top:
+        // 4120 + floor(100 * 10 * 1.25) = 5370.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'treasury' => 2000000000, 'population' => 0, 'tick_count' => 141,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(5370, $town->fresh()->treasury);
+        $this->assertSame(141, $town->fresh()->tick_count);
+    }
+
+    public function test_a_doctored_population_cannot_inflate_the_peak(): void
+    {
+        $town = $this->townSavedAgo(100);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'population' => 999999, 'tick_count' => 141,
+            ]))
+            ->assertOk();
+
+        // One small house holds 12, whatever the payload says.
+        $town->refresh();
+        $this->assertSame(12, $town->population);
+        $this->assertLessThanOrEqual(12, $town->peak_population);
+    }
+
+    public function test_a_clamp_is_logged_with_the_town_id(): void
+    {
+        Log::spy();
+        $town = $this->townSavedAgo(100);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'treasury' => 2000000000, 'population' => 0, 'tick_count' => 141,
+            ]))
+            ->assertOk();
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => $message === 'save clamped'
+                && ($context['town'] ?? null) === $town->id
+                && ($context['fields'] ?? null) === ['treasury'])
+            ->once();
+    }
+
+    public function test_an_honest_save_is_not_logged_as_clamped(): void
+    {
+        Log::spy();
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([]))
+            ->assertOk();
+
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_an_honest_peak_above_the_stored_peak_is_stored_as_sent(): void
+    {
+        // Peak 11 was reached and lost between saves; population is 10 now.
+        $town = $this->townSavedAgo(100, ['peak_population' => 5]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'population' => 10, 'tick_count' => 141, 'peak_population' => 11,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(11, $town->fresh()->peak_population);
+    }
+
+    public function test_a_doctored_peak_is_clamped_to_the_capacity_bound(): void
+    {
+        Log::spy();
+        $town = $this->townSavedAgo(100, ['peak_population' => 5]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'population' => 10, 'tick_count' => 141, 'peak_population' => 999999,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(12, $town->fresh()->peak_population);
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => ($context['town'] ?? null) === $town->id
+                && ($context['fields'] ?? null) === ['peak_population'])
+            ->once();
+    }
+
+    public function test_a_save_without_a_peak_falls_back_to_the_clamped_population(): void
+    {
+        $town = $this->townSavedAgo(100, ['peak_population' => 5]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'population' => 10, 'tick_count' => 141,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(10, $town->fresh()->peak_population, 'max(stored 5, population 10)');
+
+        // And a doctored population still cannot lift it past the capacity.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'population' => 999999, 'tick_count' => 241,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(12, $town->fresh()->peak_population);
+    }
+
+    public function test_a_posted_peak_never_lowers_the_stored_peak(): void
+    {
+        $town = $this->townSavedAgo(100, ['peak_population' => 50, 'population' => 50]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'population' => 3, 'tick_count' => 141, 'peak_population' => 3,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(3, $town->fresh()->population);
+        $this->assertSame(50, $town->fresh()->peak_population);
+    }
+
+    public function test_an_honest_peak_resent_below_the_current_population_is_not_clamped_or_logged(): void
+    {
+        // Stored peak 50, population 3: the town has shrunk, the client still
+        // posts its all-time peak on every autosave.
+        Log::spy();
+        $town = $this->townSavedAgo(100, ['peak_population' => 50, 'population' => 3]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'population' => 3, 'tick_count' => 41, 'treasury' => 4120, 'peak_population' => 50,
+            ]))
+            ->assertOk();
+
+        Log::shouldNotHaveReceived('warning');
+        $this->assertSame(50, $town->fresh()->peak_population);
+    }
+
+    public function test_a_resent_peak_far_above_what_the_homes_could_hold_is_not_logged(): void
+    {
+        Log::spy();
+        $town = $this->townSavedAgo(100, ['peak_population' => 400, 'population' => 100]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->house()], [
+                'population' => 100, 'tick_count' => 41, 'treasury' => 4120, 'peak_population' => 400,
+            ]))
+            ->assertOk();
+
+        Log::shouldNotHaveReceived('warning');
+        $this->assertSame(400, $town->fresh()->peak_population);
+    }
+
+    public function test_a_negative_or_oversized_peak_is_a_validation_error(): void
+    {
+        $town = $this->town();
+
+        foreach ([-1, 4294967296, 'many'] as $bad) {
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([], ['peak_population' => $bad]))
+                ->assertUnprocessable();
+        }
+    }
+
+    public function test_the_tick_window_runs_from_the_last_save_to_now(): void
+    {
+        Carbon::setTestNow('2026-12-23 12:00:00');
+        try {
+            // Last saved 15 s ago: 15 * 0.5 ticks/s * 8x = 60, plus 10 slack,
+            // on top of the stored 41. A reversed sign would give a 0 s window
+            // (ceiling 51); a float would not be an int at all.
+            $town = $this->townSavedAgo(15);
+
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([], ['tick_count' => 5000]))
+                ->assertOk();
+
+            $this->assertSame(111, $town->fresh()->tick_count);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_a_town_never_saved_measures_from_its_creation(): void
+    {
+        Carbon::setTestNow('2026-12-23 12:00:00');
+        try {
+            $town = $this->town();
+            $town->forceFill(['created_at' => now()->subSeconds(15), 'last_saved_at' => null])->save();
+
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([], ['tick_count' => 5000]))
+                ->assertOk();
+
+            $this->assertSame(111, $town->fresh()->tick_count);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_a_last_save_in_the_future_gives_no_headroom_not_negative_headroom(): void
+    {
+        Carbon::setTestNow('2026-12-23 12:00:00');
+        try {
+            $town = $this->townSavedAgo(-30);
+
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([], ['tick_count' => 5000]))
+                ->assertOk();
+
+            $this->assertSame(51, $town->fresh()->tick_count, 'stored 41 + slack 10');
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_a_tile_size_that_is_not_a_string_never_reaches_the_clamp(): void
+    {
+        $town = $this->town();
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([
+                array_merge($this->house(), ['size' => ['small']]),
+            ]))
+            ->assertUnprocessable();
+    }
+
     public function test_each_accepted_save_bumps_the_version(): void
     {
         $town = $this->town();
@@ -292,6 +557,127 @@ class TownSaveTest extends TestCase
             ->assertOk();
 
         $this->assertSame(1, $town->fresh()->save_version, 'but it still advances the version');
+    }
+
+    /** A town in the given mode, saved 100s ago, with the given stored stats (population 0 by default). */
+    private function modeTown(string $mode, array $stored = []): Town
+    {
+        $town = Town::startFor(User::factory()->create(), 'Qasr al-Malih', null, null, $mode);
+        $town->update(array_merge([
+            'treasury' => 4120, 'population' => 0, 'tick_count' => 41, 'peak_population' => 0,
+            'last_saved_at' => now()->subSeconds(100),
+        ], $stored));
+
+        return $town;
+    }
+
+    private function fall(Town $town, array $stats = [], array $tiles = []): \Illuminate\Testing\TestResponse
+    {
+        return $this->actingAs($town->user)->postJson(route('towns.save', $town), $this->payload($tiles, array_merge([
+            'population' => 0, 'tick_count' => 141, 'fallen' => true,
+        ], $stats)));
+    }
+
+    public function test_a_valid_fall_marks_the_town_and_locks_it(): void
+    {
+        $town = $this->modeTown('survival', ['peak_population' => 20]);
+
+        $this->fall($town)->assertOk();
+
+        $town->refresh();
+        $this->assertNotNull($town->fallen_at);
+        // The fall save stores the real record in the same write.
+        $this->assertSame(0, $town->population);
+        $this->assertSame(141, $town->tick_count);
+        $this->assertSame(20, $town->peak_population);
+        $this->assertEquals($town->last_saved_at, $town->fallen_at);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], ['treasury' => 9999, 'population' => 0, 'tick_count' => 141]))
+            ->assertStatus(423);
+
+        $this->assertSame(4120, $town->fresh()->treasury);
+    }
+
+    public function test_a_crafted_fall_is_ignored(): void
+    {
+        // Relaxed towns cannot fall, whatever the payload says.
+        $relaxed = $this->modeTown('relaxed', ['peak_population' => 20]);
+        $this->fall($relaxed)->assertOk();
+        $this->assertNull($relaxed->fresh()->fallen_at);
+
+        // Survival, but the (clamped) population is not 0.
+        $alive = $this->modeTown('survival', ['peak_population' => 20, 'population' => 10]);
+        $this->fall($alive, ['population' => 10], [$this->house()])->assertOk();
+        $this->assertNull($alive->fresh()->fallen_at);
+
+        // Survival and empty, but the peak never reached min_peak (12).
+        $young = $this->modeTown('survival', ['peak_population' => 11]);
+        $this->fall($young)->assertOk();
+        $this->assertNull($young->fresh()->fallen_at);
+    }
+
+    public function test_a_peak_that_only_reaches_the_minimum_through_the_posted_peak_still_falls(): void
+    {
+        $town = $this->modeTown('survival', ['peak_population' => 5]);
+
+        $this->fall($town, ['peak_population' => 12], [$this->house()])->assertOk();
+
+        $town->refresh();
+        $this->assertNotNull($town->fallen_at);
+        $this->assertSame(12, $town->peak_population);
+    }
+
+    public function test_a_repeated_fall_on_a_fallen_town_is_a_quiet_success(): void
+    {
+        $town = $this->modeTown('survival', ['peak_population' => 20]);
+        $this->fall($town)->assertOk();
+        $before = $town->fresh();
+
+        // A lost reply makes the client send the fall again, even carrying a
+        // version that is now stale. It must not look rejected.
+        $this->fall($town, ['treasury' => 9999, 'save_version' => 0])
+            ->assertOk()
+            ->assertJsonPath('save_version', $before->save_version)
+            ->assertJsonPath('saved_at', $before->last_saved_at->toIso8601String());
+
+        $after = $town->fresh();
+        $this->assertSame($before->save_version, $after->save_version);
+        $this->assertSame(4120, $after->treasury);
+        $this->assertSame($before->tick_count, $after->tick_count);
+        $this->assertSame($before->peak_population, $after->peak_population);
+        $this->assertEquals($before->fallen_at, $after->fallen_at);
+    }
+
+    public function test_any_other_save_to_a_fallen_town_is_locked_and_changes_nothing(): void
+    {
+        $town = $this->modeTown('survival', ['peak_population' => 20]);
+        $this->fall($town)->assertOk();
+        $before = $town->fresh();
+
+        foreach ([[], ['fallen' => false]] as $extra) {
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload([$this->house()], array_merge(
+                    ['treasury' => 9999, 'population' => 5, 'tick_count' => 999, 'peak_population' => 12], $extra)))
+                ->assertStatus(423)
+                ->assertJsonPath('message', 'This town has fallen.');
+        }
+
+        $after = $town->fresh();
+        $this->assertSame($before->save_version, $after->save_version);
+        $this->assertSame(4120, $after->treasury);
+        $this->assertSame(0, $after->population);
+        $this->assertSame(141, $after->tick_count);
+        $this->assertSame(20, $after->peak_population);
+    }
+
+    public function test_the_fallen_flag_must_be_a_boolean(): void
+    {
+        $town = $this->modeTown('survival', ['peak_population' => 20]);
+
+        $this->fall($town, ['fallen' => 'banana'])->assertStatus(422);
+
+        $this->assertNull($town->fresh()->fallen_at);
     }
 
     public function test_it_rejects_a_building_on_a_non_service_tile(): void

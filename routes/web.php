@@ -37,8 +37,16 @@ Route::middleware('auth')->group(function () {
             'boot' => [
                 'town' => $town->only([
                     'id', 'name', 'grid_w', 'grid_h',
-                    'treasury', 'population', 'order_level', 'tick_count', 'save_version',
+                    'treasury', 'population', 'peak_population', 'order_level', 'tick_count', 'save_version',
                 ]),
+                'mode' => $town->mode,
+                // A mode string no longer in config (legacy or corrupt) plays by the
+                // default mode's rules rather than crashing the page.
+                'modeRules' => config('sultanate.modes.'.$town->mode)
+                    ?? config('sultanate.modes.'.config('sultanate.default_mode')),
+                'fallen' => $town->fallen_at !== null,
+                'ranks' => config('sultanate.ranks'),
+                'fall' => config('sultanate.fall'),
                 'tiles' => $tiles->map(fn (Tile $t) => [
                     'x' => $t->x,
                     'y' => $t->y,

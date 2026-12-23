@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -10,15 +11,16 @@ use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 class Town extends Model
 {
     protected $fillable = [
-        'user_id', 'name', 'era', 'grid_w', 'grid_h',
+        'user_id', 'name', 'era', 'mode', 'grid_w', 'grid_h',
         'treasury', 'population', 'peak_population', 'order_level', 'tick_count',
-        'last_saved_at', 'save_version',
+        'last_saved_at', 'fallen_at', 'save_version',
     ];
 
     /** Mirrors the column defaults so a freshly made town is never null here. */
     protected $attributes = [
         'save_version' => 0,
         'peak_population' => 0,
+        'mode' => 'survival',
     ];
 
     /**
@@ -31,10 +33,26 @@ class Town extends Model
         return $query->where('population', '>', 0);
     }
 
+    /**
+     * Towns eligible for the leaderboards: those whose mode is configured as
+     * ranked. Reads the flag from config rather than naming a mode, so adding
+     * a mode never means touching this.
+     */
+    public function scopeRanked(Builder $query): Builder
+    {
+        $ranked = collect(config('sultanate.modes'))
+            ->filter(fn ($mode) => $mode['ranked'] ?? false)
+            ->keys()
+            ->all();
+
+        return $query->whereIn('mode', $ranked);
+    }
+
     protected function casts(): array
     {
         return [
             'last_saved_at' => 'datetime',
+            'fallen_at' => 'datetime',
         ];
     }
 
@@ -59,11 +77,15 @@ class Town extends Model
      * @param int|null $w defaults to the medium preset (== the old fixed
      *                     grid) so every existing caller that doesn't pass a
      *                     size keeps founding the same town it always did.
+     * @param string|null $mode a key of config('sultanate.modes'); null takes
+     *                          config('sultanate.default_mode'), so callers
+     *                          that predate modes found survival towns.
      */
-    public static function startFor(User $user, string $name, ?int $w = null, ?int $h = null): self
+    public static function startFor(User $user, string $name, ?int $w = null, ?int $h = null, ?string $mode = null): self
     {
         $town = $user->towns()->create([
             'name' => $name,
+            'mode' => $mode ?? config('sultanate.default_mode'),
             'grid_w' => $w ?? config('sultanate.grid.w'),
             'grid_h' => $h ?? config('sultanate.grid.h'),
             'treasury' => config('sultanate.starting_treasury'),

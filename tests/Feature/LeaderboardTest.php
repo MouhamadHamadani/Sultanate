@@ -56,6 +56,22 @@ class LeaderboardTest extends TestCase
         $this->assertStringNotContainsString('Ghost Town', $survival, 'a dead town must not rank for survival');
     }
 
+    public function test_relaxed_towns_are_on_neither_board(): void
+    {
+        // A relaxed town cannot fall, so it would top both boards on sheer
+        // size and age. Ranking is for survival towns only.
+        $this->town('Relaxed Metropolis', [
+            'mode' => 'relaxed', 'population' => 100, 'peak_population' => 5000, 'tick_count' => 900,
+        ]);
+        $this->town('Survival Hamlet', [
+            'mode' => 'survival', 'population' => 40, 'peak_population' => 40, 'tick_count' => 12,
+        ]);
+
+        Livewire::test(Leaderboard::class)
+            ->assertDontSee('Relaxed Metropolis')
+            ->assertSee('Survival Hamlet');
+    }
+
     public function test_it_says_so_when_no_town_is_left_standing(): void
     {
         $this->town('Ghost Town', ['population' => 0, 'peak_population' => 500, 'tick_count' => 9999]);

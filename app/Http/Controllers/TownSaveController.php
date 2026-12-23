@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Building;
 use App\Models\Tile;
 use App\Models\Town;
+use App\Support\SaveCeilings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -20,6 +22,13 @@ class TownSaveController extends Controller
     {
         abort_unless($town->user_id === $request->user()->id, 403);
 
+        // A fallen town is final. Decided before validation: the answer depends
+        // on nothing in the payload but the flag, and a stale version must not
+        // turn the repeat below into a 409.
+        if ($town->fallen_at) {
+            return $this->fallenResponse($request, $town);
+        }
+
         $placeables = collect(config('sultanate.placeables'));
         $buildingTypes = $placeables->pluck('building')->filter()->values()->all();
 
@@ -28,6 +37,13 @@ class TownSaveController extends Controller
             'population' => 'required|integer|between:0,4294967295',
             'order_level' => 'required|integer|between:0,100',
             'tick_count' => 'required|integer|between:0,4294967295',
+
+            // The highest population the client has seen this session. Held in
+            // memory only, so a peak reached and lost between two autosaves
+            // would otherwise never be recorded. Untrusted: clamped below with
+            // the same ceiling as `population`. `sometimes` so a tab loaded
+            // before this shipped keeps saving.
+            'peak_population' => 'sometimes|integer|between:0,4294967295',
 
             // Only non-empty tiles are sent; an absent tile means "cleared".
             'tiles' => 'present|array|max:'.($town->grid_w * $town->grid_h),
@@ -53,6 +69,11 @@ class TownSaveController extends Controller
             // ponytail: drop the `sometimes` — make it required — once no
             // pre-versioning clients can still be open.
             'save_version' => 'sometimes|integer|min:0',
+
+            // The client's claim that the town has fallen. Only a claim: the
+            // server decides below, from the clamped figures, and ignores it
+            // silently otherwise (a 4xx here would be fatal to the client).
+            'fallen' => 'sometimes|boolean',
         ]);
 
         // Dedupe by coordinate so a malformed payload cannot violate the
@@ -68,12 +89,21 @@ class TownSaveController extends Controller
         }
 
         $conflict = null;
+        $fallenMeanwhile = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, &$conflict) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, &$conflict, &$fallenMeanwhile) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
             $current = Town::whereKey($town->getKey())->lockForUpdate()->first();
+
+            // Another tab may have felled the town between the unlocked check
+            // above and this lock. Same rule, on the row that is now ours.
+            if ($current->fallen_at) {
+                $fallenMeanwhile = $current;
+
+                return;
+            }
 
             if (array_key_exists('save_version', $data) && $data['save_version'] !== $current->save_version) {
                 $conflict = $current;
@@ -81,16 +111,84 @@ class TownSaveController extends Controller
                 return;
             }
 
+            // Pull the stats back inside what an honest client could have
+            // reached since the stored save. This clamps and carries on, never
+            // rejects: save.js treats every 4xx as fatal and would stop saving
+            // for the rest of the session. The stored layout has to be read
+            // here, before the reset below wipes it.
+            $now = now();
+            $last = $current->last_saved_at ?? $current->created_at;
+            // Whole seconds by timestamp subtraction, so the sign and the type
+            // do not depend on the Carbon major (diffInSeconds is signed and
+            // fractional in 3.x). A last save in the future gives no headroom.
+            $elapsed = max(0, $now->getTimestamp() - $last->getTimestamp());
+
+            $stored = [
+                'treasury' => $current->treasury,
+                'population' => $current->population,
+                'tick_count' => $current->tick_count,
+            ];
+            $storedTiles = $current->tiles()->where('type', 'residential')->get(['type', 'size'])
+                ->map(fn ($t) => ['type' => $t->type, 'size' => $t->size])->all();
+            $postedTiles = $tiles->map(fn ($t) => ['type' => $t['type'], 'size' => $t['size'] ?? null])
+                ->values()->all();
+
+            $safe = SaveCeilings::clamp(
+                ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
+                $stored, $storedTiles, $postedTiles, $elapsed,
+            );
+            $clamped = $safe['clamped'];
+
+            // The posted peak gets the population ceiling too: run it through
+            // the same clamp as if it were the population, over the same tick
+            // window (the already-clamped count), and read the population back.
+            //
+            // Only a peak strictly above the stored one can change anything, so
+            // only that one is examined. An honest client re-posts its peak on
+            // every autosave, including after the town has shrunk below it; a
+            // peak that cannot raise the stored value is ignored, not clamped,
+            // so it neither flags nor logs.
+            $peak = 0;
+            if (isset($data['peak_population']) && $data['peak_population'] > $current->peak_population) {
+                $peakRun = SaveCeilings::clamp(
+                    ['treasury' => $safe['treasury'], 'population' => $data['peak_population'], 'tick_count' => $safe['tick_count']],
+                    $stored, $storedTiles, $postedTiles, $elapsed,
+                );
+                $peak = $peakRun['population'];
+                if ($peak !== (int) $data['peak_population']) {
+                    $clamped[] = 'peak_population';
+                }
+            }
+
+            if ($clamped) {
+                Log::warning('save clamped', ['town' => $town->id, 'fields' => $clamped]);
+            }
+
+            // Server-owned high-water mark: never lowered, and every figure
+            // feeding it has been through the population ceiling, so a
+            // doctored payload cannot inflate it past what the homes hold.
+            $storedPeak = max($current->peak_population, $peak, $safe['population']);
+
+            // The fall is the server's call, made from the clamped figures. The
+            // flag alone opens nothing: the mode must allow it, nobody may be
+            // left, and the town must once have been big enough to lose. A mode
+            // string no longer in config plays by the default mode's rules.
+            $rules = config('sultanate.modes.'.$current->mode)
+                ?? config('sultanate.modes.'.config('sultanate.default_mode'));
+            $falls = ($data['fallen'] ?? false)
+                && ($rules['can_fall'] ?? false)
+                && $safe['population'] === 0
+                && $storedPeak >= config('sultanate.fall.min_peak');
+
             $town->update([
                 'save_version' => $current->save_version + 1,
-                'treasury' => $data['treasury'],
-                'population' => $data['population'],
-                // Server-owned high-water mark. The client never sends this, so
-                // it cannot be inflated by a doctored payload.
-                'peak_population' => max($current->peak_population, $data['population']),
+                'treasury' => $safe['treasury'],
+                'population' => $safe['population'],
+                'peak_population' => $storedPeak,
                 'order_level' => $data['order_level'],
-                'tick_count' => $data['tick_count'],
-                'last_saved_at' => now(),
+                'tick_count' => $safe['tick_count'],
+                'last_saved_at' => $now,
+                'fallen_at' => $falls ? $now : null,
             ]);
 
             // Reset then re-apply. Cheaper and far less error-prone than
@@ -154,6 +252,10 @@ class TownSaveController extends Controller
             })->values()->all());
         });
 
+        if ($fallenMeanwhile) {
+            return $this->fallenResponse($request, $fallenMeanwhile);
+        }
+
         if ($conflict) {
             // 409, not 422: nothing is wrong with the payload — this town just
             // belongs to a newer session now. The client stops saving rather
@@ -166,11 +268,26 @@ class TownSaveController extends Controller
             ], 409);
         }
 
-        $town->refresh();
+        return $this->savedResponse($town->refresh());
+    }
 
+    private function savedResponse(Town $town)
+    {
         return response()->json([
             'saved_at' => $town->last_saved_at?->toIso8601String(),
             'save_version' => $town->save_version,
         ]);
+    }
+
+    /**
+     * What a save to an already-fallen town gets. Re-sending the fall is the
+     * client retrying after a lost reply, so it is answered as the success it
+     * already was, with nothing written; anything else is locked out.
+     */
+    private function fallenResponse(Request $request, Town $town)
+    {
+        return $request->boolean('fallen')
+            ? $this->savedResponse($town)
+            : response()->json(['message' => 'This town has fallen.'], 423);
     }
 }

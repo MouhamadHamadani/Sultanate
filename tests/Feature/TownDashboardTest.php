@@ -127,6 +127,90 @@ class TownDashboardTest extends TestCase
         $this->assertSame(0, $user->towns()->count());
     }
 
+    public function test_a_town_can_be_founded_relaxed(): void
+    {
+        $user = User::factory()->create();
+
+        Livewire::actingAs($user)->test(TownDashboard::class)
+            ->set('name', 'A')
+            ->call('selectMode', 'relaxed')
+            ->call('found')
+            ->assertHasNoErrors();
+
+        $this->assertSame('relaxed', Town::firstWhere('user_id', $user->id)->mode);
+    }
+
+    public function test_mode_defaults_to_survival(): void
+    {
+        $user = User::factory()->create();
+
+        $this->found($user, ['name' => 'A'])->assertHasNoErrors();
+
+        $this->assertSame('survival', Town::firstWhere('user_id', $user->id)->mode);
+    }
+
+    /** Same lesson as the size preset: $mode is client-supplied, so a bogus one must reach validation, not a render crash. */
+    public function test_an_unknown_mode_is_a_validation_error_not_a_crash(): void
+    {
+        $user = User::factory()->create();
+
+        $this->found($user, ['name' => 'A', 'mode' => 'bogus'])
+            ->assertHasErrors('mode')
+            ->assertOk();
+
+        $this->assertSame(0, $user->towns()->count());
+    }
+
+    public function test_each_town_card_shows_its_mode_badge(): void
+    {
+        $user = User::factory()->create();
+        Town::startFor($user, 'Alpha', null, null, 'relaxed');
+        Town::startFor($user, 'Beta');
+
+        Livewire::actingAs($user)->test(TownDashboard::class)
+            ->assertSeeHtml('data-town-mode="relaxed"')
+            ->assertSeeHtml('data-town-mode="survival"');
+    }
+
+    public function test_a_town_with_an_unknown_stored_mode_still_renders(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Odd');
+        $town->forceFill(['mode' => 'legacy'])->save();
+
+        Livewire::actingAs($user)->test(TownDashboard::class)
+            ->assertOk()
+            ->assertSeeHtml('data-town-mode="legacy"')
+            ->assertSeeHtml('>Legacy</span>');
+    }
+
+    public function test_a_fallen_town_shows_its_record(): void
+    {
+        $user = User::factory()->create();
+        Town::startFor($user, 'Ruin')->forceFill([
+            'fallen_at' => now(),
+            'tick_count' => 87,
+            'peak_population' => 240,
+        ])->save();
+
+        Livewire::actingAs($user)->test(TownDashboard::class)
+            ->assertSeeText('Fallen')
+            ->assertSeeText('87')
+            ->assertSeeText('240')
+            ->assertSeeHtml('>View</a>')
+            ->assertDontSeeHtml('>Enter</a>');
+    }
+
+    public function test_a_standing_town_is_entered_and_not_called_fallen(): void
+    {
+        $user = User::factory()->create();
+        Town::startFor($user, 'Alive');
+
+        Livewire::actingAs($user)->test(TownDashboard::class)
+            ->assertDontSeeText('Fallen')
+            ->assertSeeHtml('>Enter</a>');
+    }
+
     /** Regression guard: the size picker must not have loosened name validation. */
     public function test_a_town_still_needs_a_name(): void
     {

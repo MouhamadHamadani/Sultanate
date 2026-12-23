@@ -71,6 +71,20 @@
                 @endforeach
             </div>
 
+            {{-- Rank, a bar to the next one, and what it brings. Filled by
+                 main.js from the ladder in the boot JSON; the last line goes
+                 empty on the top rung. --}}
+            <div class="flex w-52 flex-none flex-col justify-center gap-1 border-l border-hairline px-4">
+                <div class="flex items-baseline justify-between gap-2">
+                    <span class="label-mono">Rank</span>
+                    <span class="font-display text-sm leading-tight text-gold" data-hud="rank">—</span>
+                </div>
+                <div class="h-0.5 overflow-hidden rounded-sm bg-hairline">
+                    <div class="h-full w-0 bg-gold" data-hud="rank-bar"></div>
+                </div>
+                <div class="truncate text-[10px] leading-tight text-muted" data-hud="rank-next"></div>
+            </div>
+
             <div class="flex items-center gap-1.5 border-l border-hairline px-4" data-hud="speeds">
                 @foreach (['⏸' => 0, '▶' => 1, '▶▶' => 3, '▶▶▶' => 8] as $glyph => $rate)
                     <button data-speed="{{ $rate }}"
@@ -90,7 +104,8 @@
         {{-- max-h rather than bottom-N: the panel has to shrink to its header
              when collapsed, which a pinned bottom edge would not let it do.
              70px clears the resource bar, 44px the status bar and a margin. --}}
-        <div class="absolute left-3.5 top-[70px] flex max-h-[calc(100vh-114px)] w-58 flex-col border border-edge bg-panel/95 backdrop-blur">
+        <div class="absolute left-3.5 top-[70px] flex max-h-[calc(100vh-114px)] w-58 flex-col border border-edge bg-panel/95 backdrop-blur"
+             data-hud="build-panel">
             <div class="flex flex-none items-center justify-between border-b border-hairline px-3.5 py-2.5">
                 <span class="label-mono">Build</span>
                 <span class="flex items-center gap-3">
@@ -213,6 +228,17 @@
                  data-hud="alert"></div>
         </div>
 
+        {{-- ── rank-up banner ─────────────────────────────────────────── --}}
+        {{-- The takeover card's shape in gold rather than rust: good news. It
+             hides itself after a few seconds and never takes a click, so it
+             cannot get between the player and the map. --}}
+        <div class="pointer-events-none absolute top-[70px] left-1/2 z-10 hidden w-80 -translate-x-1/2 border border-edge border-l-2 border-l-gold bg-panel p-6"
+             role="status" data-hud="rankup">
+            <div class="label-mono mb-3 text-gold">New rank</div>
+            <div class="font-display text-xl text-parchment" data-part="rank"></div>
+            <p class="mt-2 text-xs leading-relaxed text-muted" data-part="unlocks"></p>
+        </div>
+
         {{-- ── building ledger ────────────────────────────────────────── --}}
         {{-- Same centred card as the takeover panel below, deliberately — but
              pointer-events-none on the wrapper and no scrim, because this one
@@ -224,6 +250,29 @@
             <div class="pointer-events-auto max-h-[calc(100vh-140px)] w-96 overflow-y-auto border border-edge bg-panel/97 shadow-2xl backdrop-blur
                         [scrollbar-color:var(--color-edge)_transparent] [scrollbar-width:thin]"
                  data-part="body"></div>
+        </div>
+
+        {{-- ── the town has fallen ────────────────────────────────────── --}}
+        {{-- The takeover card's look, but no scrim and not centred: a fallen
+             town stays open to look round, so the map, the inspector and the
+             ledger must all stay reachable. It stands where the build panel
+             was, which main.js hides at the same moment. --}}
+        <div class="absolute left-3.5 top-[70px] z-10 hidden w-80 border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-panel p-6"
+             role="status" data-hud="fallen">
+            <div class="label-mono mb-3 text-rust">The end</div>
+            <div class="mb-5 font-display text-xl text-parchment">Your town has fallen</div>
+            <div class="mb-5 grid grid-cols-2 gap-px bg-hairline">
+                <div class="bg-panel py-2">
+                    <div class="label-mono mb-1">Days survived</div>
+                    <div class="font-mono text-[17px] text-parchment" data-part="days"></div>
+                </div>
+                <div class="bg-panel py-2 pl-3.5">
+                    <div class="label-mono mb-1">Peak population</div>
+                    <div class="font-mono text-[17px] text-parchment" data-part="peak"></div>
+                </div>
+            </div>
+            <a href="{{ route('dashboard') }}"
+               class="inline-block bg-gold px-5 py-2.5 text-sm font-semibold text-ink hover:bg-gold-bright">Found a new town</a>
         </div>
 
         {{-- ── another session took this town over ────────────────────── --}}

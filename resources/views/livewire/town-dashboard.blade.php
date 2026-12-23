@@ -15,15 +15,27 @@
                         <a href="{{ route('play', $town) }}" class="font-display text-lg text-parchment hover:text-gold">
                             {{ $town->name }}
                         </a>
+                        {{-- ucfirst fallback: a stored mode the config no longer knows must still render. --}}
+                        <span data-town-mode="{{ $town->mode }}"
+                              class="label-mono ml-2 border border-edge px-1.5 py-0.5 align-middle">{{ $modes[$town->mode]['label'] ?? ucfirst($town->mode) }}</span>
+                        @if ($town->fallen_at)
+                            <span class="label-mono ml-1 border border-[#5a2f22] px-1.5 py-0.5 align-middle text-rust">Fallen</span>
+                        @endif
                         <div class="label-mono mt-1">
-                            Day {{ $town->tick_count }} ·
-                            Pop {{ number_format($town->population) }} ·
-                            Treasury {{ number_format($town->treasury) }} ·
-                            Order {{ $town->order_level }}
+                            {{-- A fallen town's live figures are all zero or moot; its record is what is left. --}}
+                            @if ($town->fallen_at)
+                                Stood {{ $town->tick_count }} days ·
+                                Peak pop {{ number_format($town->peak_population) }}
+                            @else
+                                Day {{ $town->tick_count }} ·
+                                Pop {{ number_format($town->population) }} ·
+                                Treasury {{ number_format($town->treasury) }} ·
+                                Order {{ $town->order_level }}
+                            @endif
                         </div>
                     </div>
                     <a href="{{ route('play', $town) }}"
-                       class="border border-edge px-4 py-2 text-xs text-parchment hover:border-gold hover:text-gold">Enter</a>
+                       class="border border-edge px-4 py-2 text-xs text-parchment hover:border-gold hover:text-gold">{{ $town->fallen_at ? 'View' : 'Enter' }}</a>
                     <button wire:click="abandon({{ $town->id }})"
                             wire:confirm="Abandon {{ $town->name }}? Every tile is lost."
                             class="text-xs text-dim hover:text-rust">Abandon</button>
@@ -39,6 +51,26 @@
                    class="border border-edge bg-ink px-3.5 py-3 text-sm text-parchment outline-none focus:border-gold">
         </label>
         @error('name') <p class="mb-4 text-xs text-rust">{{ $message }}</p> @enderror
+
+        <div class="mb-4">
+            <span class="label-mono mb-2 block">Mode</span>
+            <div class="flex gap-1.5">
+                @foreach ($modes as $id => $m)
+                    <button type="button" wire:click="selectMode('{{ $id }}')"
+                            class="flex-1 border px-3 py-2 text-left {{ $mode === $id ? 'border-gold text-gold' : 'border-edge text-dim hover:border-gold' }}">
+                        <span class="block text-[13px] font-medium">{{ $m['label'] }}</span>
+                    </button>
+                @endforeach
+            </div>
+
+            {{-- isset, as with $sizePreset below: $mode is client-supplied, and a bogus
+                 one has to survive long enough to render its own validation error. --}}
+            @if (isset($modes[$mode]))
+                <p class="mt-2.5 text-[11px] leading-relaxed text-muted">{{ $modes[$mode]['desc'] }}</p>
+            @endif
+
+            @error('mode') <p class="mt-2.5 text-xs text-rust">{{ $message }}</p> @enderror
+        </div>
 
         <div class="mb-4">
             <span class="label-mono mb-2 block">Town size</span>

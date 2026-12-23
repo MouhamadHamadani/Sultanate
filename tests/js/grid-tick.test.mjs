@@ -1043,6 +1043,38 @@ const served = (g, x, y, size = 'medium') => {
     assert.equal(house.decay, 0, 'water mends it all the way back to sound');
 }
 
+/* ── relaxed mode: decay stalls one short of ruin, nothing collapses ──── */
+{
+    const g = build();
+    g.place(5, 5, 'housing');
+    const house = g.at(5, 5);
+
+    for (let i = 0; i < 100; i++) {
+        const { collapsed } = advanceDecay(g, K, { ruin: false });
+        assert.equal(collapsed, 0, `relaxed mode never reports a collapse (tick ${i + 1})`);
+    }
+    assert.equal(house.decay, K.ruined_at - 1, 'a neglected house stalls one short of ruin');
+
+    // The identical house under the default rules does fall.
+    const h = build();
+    h.place(5, 5, 'housing');
+    for (let i = 0; i < 100; i++) advanceDecay(h, K);
+    assert.equal(h.at(5, 5).decay, K.ruined_at, 'default still ruins it');
+
+    // Explicit ruin: true is the default, spelled out.
+    const e = build();
+    e.place(5, 5, 'housing');
+    for (let i = 0; i < 100; i++) advanceDecay(e, K, { ruin: true });
+    assert.equal(e.at(5, 5).decay, K.ruined_at, 'ruin: true is the default behaviour');
+
+    // A house parked at the relaxed ceiling is not rubble: water still mends it.
+    g.place(4, 4, 'well');
+    g.place(4, 5, 'channel');
+    assert.equal(house.watered, true);
+    advanceDecay(g, K, { ruin: false });
+    assert.equal(house.decay, K.ruined_at - 1 - K.repair_per_wet_tick, 'water mends a stalled house');
+}
+
 /* ── rubble does not heal itself ──────────────────────────────────────── */
 {
     const g = build();

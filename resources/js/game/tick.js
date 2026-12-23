@@ -20,9 +20,14 @@ const QUARTERS = ['north-west', 'north-east', 'south-west', 'south-east'];
  *
  * Rubble does not heal. Once a house is down the player has to clear the plot
  * and pay to build again — which is what stops neglect from being free.
+ *
+ * `ruin: false` is relaxed mode: decay stalls at `ruined_at - 1`, so a neglected
+ * house is as bad as it can get without ever falling. It stays mendable, because
+ * it never reaches the rubble state that the skip below treats as final.
  */
-export function advanceDecay(grid, K) {
+export function advanceDecay(grid, K, { ruin = true } = {}) {
     let collapsed = 0;
+    const ceiling = ruin ? K.ruined_at : K.ruined_at - 1;
 
     for (let y = 0; y < grid.h; y++) {
         for (let x = 0; x < grid.w; x++) {
@@ -34,8 +39,8 @@ export function advanceDecay(grid, K) {
                 continue;
             }
 
-            cell.decay = Math.min(K.ruined_at, cell.decay + dryRate(x, y, K));
-            if (cell.decay >= K.ruined_at) collapsed++;
+            cell.decay = Math.min(ceiling, cell.decay + dryRate(x, y, K));
+            if (ruin && cell.decay >= K.ruined_at) collapsed++;
         }
     }
 
