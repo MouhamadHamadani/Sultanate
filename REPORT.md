@@ -1566,12 +1566,16 @@ verified", items 5 and 6.
    - [x] Play at 1x and 8x at each tax setting wrote no `save clamped` or
          `save invalid` line.
    - [x] The landing and sign-in scenes render without console errors.
-   - [ ] The new panel entries, panels and notices fit at 1280×600 and 1100 px
-         wide, with the alert card up. *At Town rank everything fitted at both
-         sizes; at City rank the top-centre notices overlapped the demands panel.
-         Fixed since, and not yet measured again.*
+   - [x] The new panel entries, panels and notices fit at 1280×600 and 1100 px
+         wide, with the alert card up. *At City rank the top-centre notices first
+         overlapped the demands panel. Re-measured after the fix, on 2026-12-24:
+         a City-rank town on its grace, 600 px high, at 1024, 1100 and 1280 px
+         wide, with three demand lines, both grace notices, the alert card and
+         the buy-land card up. No panel, notice or card overlapped another, and
+         Buy and Cancel fitted inside the card.*
    - [ ] The school's and city hall's box shapes and thumbnails read as
-         buildings. *Not checked.*
+         buildings. *Both have rendered thumbnails in the build panel and shapes
+         on the map; whether they read as buildings is the owner's call.*
 
    Not checked: relaxed mode in the browser; a fallen town.
 
