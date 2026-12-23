@@ -93,8 +93,10 @@ class SaveSpend
      * level-only change is checked for its level alone.
      *
      * @param int $peak the highest population the town has reached
+     * @param (\Closure(int, int): bool)|null $open whether a cell can be built
+     *        on (Land::open); null when the whole grid can
      */
-    public static function illegal(array $stored, array $posted, int $w, int $h, int $peak): array
+    public static function illegal(array $stored, array $posted, int $w, int $h, int $peak, ?\Closure $open = null): array
     {
         $tiles = self::diff($stored, $posted);
         usort($tiles, fn ($a, $b) => [$a['change'] === 'new', $a['y'], $a['x']] <=> [$b['change'] === 'new', $b['y'], $b['x']]);
@@ -124,6 +126,15 @@ class SaveSpend
                     $kinds[] = 'outside';
                 } elseif (array_intersect_key($cells, $claimed)) {
                     $kinds[] = 'overlap';
+                }
+                if ($open) {
+                    // every cell of the footprint, not the anchor alone
+                    foreach (array_keys($cells) as $cell) {
+                        if (! $open(...array_map(intval(...), explode(':', $cell)))) {
+                            $kinds[] = 'land';
+                            break;
+                        }
+                    }
                 }
                 if ($p && self::rankIndex($p['rank'] ?? null) > $reached) {
                     $kinds[] = 'rank';

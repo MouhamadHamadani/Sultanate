@@ -6,6 +6,7 @@ use App\Models\Building;
 use App\Models\Tile;
 use App\Models\Town;
 use App\Support\Goals;
+use App\Support\Land;
 use App\Support\SaveCeilings;
 use App\Support\SaveSpend;
 use App\Support\TownState;
@@ -101,12 +102,15 @@ class TownSaveController extends Controller
         // Ids of the goal rewards already in the posted treasury. Unvalidated
         // for the same reason; Goals::claim ignores what is not pending.
         $claimed = $request->input('claimed');
+        // Every block of land bought this session, in order. Unvalidated too;
+        // Land::buy skips what the town cannot have.
+        $buy = $request->input('buy');
 
         $conflict = null;
         $fallenMeanwhile = null;
         $reply = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, &$conflict, &$fallenMeanwhile, &$reply) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, $buy, &$conflict, &$fallenMeanwhile, &$reply) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
@@ -195,12 +199,39 @@ class TownSaveController extends Controller
 
             [$safe, $peak] = $limit($tiles);
 
+            // Land is bought out of what the ceiling allows, so a block is
+            // granted only if the town could have paid for it. An owned block is
+            // skipped, so one is paid for once however often it is posted.
+            [$map, $paid] = Land::buy(
+                $current->map, $current->grid_w, $current->grid_h, $buy,
+                config('sultanate.world.price_step'), $safe['ceiling'],
+            );
+
+            $charge = function (array $safe) use ($paid) {
+                if ($safe['treasury'] > $safe['ceiling'] - $paid) {
+                    $safe['treasury'] = $safe['ceiling'] - $paid;
+                    $safe['clamped'] = array_values(array_unique([...$safe['clamped'], 'treasury']));
+                }
+
+                return $safe;
+            };
+            $safe = $charge($safe);
+
+            $ignored = is_array($buy)
+                ? array_filter($buy, fn ($id) => ! in_array($id, $map['owned'] ?? [], true))
+                : [];
+            if ($ignored) {
+                Log::warning('save land ignored', ['town' => $town->id, 'blocks' => array_slice($ignored, 0, 20)]);
+            }
+
             // Rank gates read the peak as this save leaves it: one reached
             // since the last save counts.
             $illegal = SaveSpend::illegal(
                 $storedTiles->values()->all(), $tiles->values()->all(),
                 $current->grid_w, $current->grid_h,
                 max($current->peak_population, $peak, $safe['population']),
+                // the map as bought: a block and a house on it may come together
+                Land::open($map, $current->grid_w),
             );
 
             if ($illegal) {
@@ -218,6 +249,7 @@ class TownSaveController extends Controller
 
                     // What never landed raises no ceiling either.
                     [$safe, $peak] = $limit($tiles);
+                    $safe = $charge($safe);
                 }
             }
 
@@ -261,7 +293,10 @@ class TownSaveController extends Controller
                 }
             }
 
-            $town->update($stateUpdate + [
+            // Only what was bought is written: no save takes land away.
+            $mapUpdate = $map === $current->map ? [] : ['map' => $map];
+
+            $town->update($stateUpdate + $mapUpdate + [
                 'save_version' => $current->save_version + 1,
                 'treasury' => $safe['treasury'],
                 'population' => $safe['population'],

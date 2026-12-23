@@ -77,7 +77,10 @@ class SaveCeilings
      * the old ones are demolished pay tax and hold people alongside them, which
      * neither end layout shows.
      *
-     * @return array{treasury:int, population:int, tick_count:int, clamped:list<string>}
+     * `ceiling` is the most the treasury could have been, so that a purchase
+     * the layouts do not show (land) can be taken off it.
+     *
+     * @return array{treasury:int, population:int, tick_count:int, ceiling:int, clamped:list<string>}
      */
     public static function clamp(array $posted, array $stored, array $storedTiles, array $postedTiles, int $elapsedSeconds, int $spend = 0, array $added = []): array
     {
@@ -129,6 +132,7 @@ class SaveCeilings
             'treasury' => $treasury,
             'population' => $population,
             'tick_count' => $ticks,
+            'ceiling' => $treasuryCeiling,
             'clamped' => $clamped,
         ];
     }
