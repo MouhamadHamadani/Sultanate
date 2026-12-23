@@ -41,7 +41,9 @@ the two can't drift. Never hardcode a game number in JS; add it here.
   town size is now chosen per-town, not fixed at 24×20.
 - `main.js` — glue: boots the Grid + Scene, owns the rAF loop and the plain-
   DOM HUD bindings.
-- `save.js` — autosave client (debounced POST, conflict/takeover handling).
+- `save.js` — autosave client (debounced POST, conflict/takeover handling, and
+  `resumeSave()`, which `main.js` awaits before drawing so a reload cannot 409
+  itself; `REPORT.md` §11 item 4q).
 
 ## Testing in this environment
 

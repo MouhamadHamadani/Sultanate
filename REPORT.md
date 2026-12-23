@@ -12,7 +12,7 @@ Generated 2026-08-12 against the working tree and the live dev database.
 
 ```bash
 php artisan test        # 183 passing, 900 assertions (2026-12-23); see §9
-npm test                # 4 self-checks (grid/tick, geometry, thumbnails, progression)
+npm test                # 5 self-checks (grid/tick, geometry, thumbnails, progression, save)
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
 ```
@@ -848,6 +848,7 @@ the illustration of it.
 | Structure geometry, cell bounds across every mask and wear level, determinism, ghost sizing and the proportional set-back inside every tier's block, souk awnings | `tests/js/buildings.test.mjs` | assertion script |
 | Build-panel thumbnail fallback with no renderer available | `tests/js/thumbnails.test.mjs` | assertion script |
 | Rank from peak, progress bar, locks and their reason text, unlock lists, the fall counter (grace days, peak condition, reset by any resident), which empty towns open paused, days left before a fall | `tests/js/progression.test.mjs` | assertion script |
+| Autosave across a reload: the closing save arriving late, never, or while an autosave is in flight; a second tab is still stopped and never written over | `tests/js/save.test.mjs` | assertion script |
 
 Measured on 2026-12-23 against branch `phase-one-modes-fall-ranks` on the real
 machine: `php artisan test` **128 passed, 652 assertions** (`phpunit.xml` uses
@@ -981,9 +982,10 @@ verified", item 5.
    the seven existing rows already use. The ledger *is* verified end to end,
    because it is plain DOM behind a button and needs no raycast.
 
-2. **The save-conflict client branch has no automated test.** The server side has
-   four tests including the stale-tab scenario. The client's takeover panel was
-   seen in a browser on 2026-12-23, though not from a second tab: see §11 item 4q.
+2. **The takeover panel has no automated test.** The server side has four tests
+   including the stale-tab scenario, and `tests/js/save.test.mjs` covers the
+   client's 409 handling. The panel itself was seen from a real second tab on
+   2026-12-23.
 
 3. **No load testing.** The autosave rewrites the whole grid every 15s. Fine at
    480 tiles and one player; unmeasured beyond that.
@@ -1237,12 +1239,17 @@ which lowers the tile count at which the on-close `keepalive` save can still be
 sent (the browser's 64 KB cap; large maps were already near it). Demolishing and
 rebuying on the same cells counts both towards the population bound.
 
-4q. **Reloading a running town can stop its autosave (older than batch 1).** The
-new page is served before the old page's `pagehide` save arrives, so it holds a
-stale `save_version`. Its first autosave gets a 409, the "saved from another
-session" panel appears with one tab open, and the play since the reload is lost.
-Reproduced twice on 2026-12-23; `save.js` and the version check are unchanged by
-batch 1. A paused town with nothing unsaved reloads cleanly.
+4q. **Reloading a running town stopped its autosave (fixed 2026-12-23).** The
+new page is served before the old page's `pagehide` save arrives, so it booted a
+version behind, got a 409 on its first autosave and showed "saved from another
+session" with one tab open. Now `pagehide` also leaves that request in
+`sessionStorage`, and `resumeSave()` sends it again, unchanged, before the new
+page's sim starts, then reloads so the page boots from the stored town. The
+version check is untouched: whichever copy arrives second gets the 409, and
+neither can write over another tab. A reload with unsaved play therefore loads
+the page twice. It also saves a town whose closing request is over the browser's
+64 KiB `keepalive` limit, on a reload or a later visit from the same tab.
+Closing the tab for good on such a town still loses up to 15 s (see 4p).
 
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
 
@@ -1259,7 +1266,7 @@ app/Models/User.php                   39
 app/Livewire/Auth/Register.php        45
 app/Livewire/Auth/Login.php           53
 resources/js/game/hero.js             81
-resources/js/game/save.js             83
+resources/js/game/save.js            133
 routes/web.php                        85
 app/Livewire/TownDashboard.php        88
 app/Models/Town.php                  107

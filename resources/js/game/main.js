@@ -10,10 +10,18 @@ import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previe
 import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker } from './progression.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
-import { createSaver } from './save.js';
+import { createSaver, resumeSave } from './save.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
+
+// After a reload this page can be older than the closing save of the one it
+// replaced (see save.js). Settled before anything is drawn or ticks, so there is
+// no play to lose by loading again.
+if (await resumeSave({ url: boot.saveUrl, version: boot.town.save_version ?? 0 })) {
+    location.reload();
+    await new Promise(() => {}); // the stale page goes no further
+}
 
 const MS_PER_TICK = K.ms_per_day; // at speed 1; the ▶▶ buttons multiply this
 const TOP_LEVEL = Math.max(1, ...Object.keys(boot.levels).map(Number));
