@@ -731,9 +731,10 @@ not affected: a channel on the bank is fed whoever owns the river.
 `2026_12_23_140000_give_towns_a_supply_grace`. The key is server-owned, so a save
 can neither write nor drop it. New towns have none.
 
-**On screen.** A souk's inspector says `Supplied`, or which producer to join (and
-during grace, the days of full tax left); a producer's says how many souks it is
-feeding. After the grace an unfed souk has a dull awning. An old town shows a
+**On screen.** A souk's inspector says `Supplied`, or which producer it needs,
+with room and joined by road (and during grace, the days of full tax left); a
+producer's says how many souks it is feeding. Both leave out the rows that would
+read "—". After the grace an unfed souk has a dull awning. An old town shows a
 notice with the days left, and opens paused the first time if it has a souk.
 
 **Server.** Producers go through the same cost and legality checks as anything
@@ -1197,7 +1198,7 @@ Batch 4, measured on 2026-12-23 against branch `v1-batch-4-supply`:
 eight scripts; `npm run build` clean; `node scripts/pacing.mjs` matching §7. On
 the dev MySQL database (dumped first) the grace migration ran, was rolled back
 one step and run again; the 7 towns' tiles and buildings were unchanged.
-**Nothing has been checked in a browser** (item 7 below).
+The browser check came after (item 7 below).
 
 What the automated tests cover is the rules and the endpoint. What they do not cover is
 anything that needs a DOM or a GPU — those were checked by hand, under "NOT
@@ -1369,24 +1370,41 @@ verified", items 5 and 6.
    Not checked: the built bundle in a browser; closing a tab on a town whose save
    is over 64 KiB.
 
-7. **Batch 4 in the browser: not checked yet.** Use throwaway or copied towns,
-   never the dev town itself.
+7. **Batch 4 in the browser: checked on 2026-12-23,** on throwaway towns,
+   before the final review's fixes. An unticked box was not checked in full.
 
-   - [ ] A souk with no producer says so and its houses pay half.
-   - [ ] Joining it to a producer by road supplies it; removing one road tile
-         starves it again, and the awning changes both times.
-   - [ ] A producer says how many souks it feeds; a fourth souk on it stays
-         unfed.
+   - [x] A souk with no producer says so, naming the producer, and a house in its
+         reach pays 5 a day instead of 10.
+   - [x] Joining it to a producer by road supplies it; removing one road tile
+         starves the souks at once and the house drops to 5, and relaying it
+         restores them. An unfed awning is grey, a fed one coloured.
+   - [x] A producer says how many souks it feeds: one date grove fed the 3
+         nearest ("Feeding 3 of 3 souks"), not the 4th. A house reached by a fed
+         souk paid 10, and the ledger total matched.
    - [ ] A dock is refused away from the river (message and rust ghost) and
-         built on the bank.
+         built on the bank. *Refused away from the river ("that must touch the
+         river") and on an unowned bank ("that river is not yours — buy its land
+         first"); placed after buying the block, and saved. Rust ghost not
+         checked.*
    - [ ] A new town can found, supply a date souk and earn more than it spends.
-   - [ ] A copy of an old town opens paused with the notice, keeps full tax for
-         the grace days, and drops to half after them, with the top bar and the
-         ledger agreeing on that day.
-   - [ ] Play at 1x and 8x writes no `save clamped` or `save invalid` line.
+         *A town founded from the dashboard showed no grace notice and earned
+         more than it spent. Supplying a date souk there not checked.*
+   - [x] A copy of an old town opens paused with the notice, keeps full tax for
+         the grace days, and drops to half after them. A copy of the dev town
+         opened paused with the notice (100 days) and the status "souks now need
+         supplies — read the notice, then press play", still paused on a reload
+         before play. A copy with 3 days of grace counted 3, 2, 1; the notice
+         went, tax halved from 250 to 125 a day, the souks greyed with no edit,
+         and the ledger net matched the top bar.
+   - [x] Play at 1x and 8x wrote no new log lines.
    - [ ] The Supply panel group, the inspector row and the notice fit at
          1280×600 and 1100 px wide, with a souk selected and the alert card up.
+         *The five new panel entries fit, and the notice, ledger and goals do not
+         collide at 1280×600 or 1100×600. The notice and the alert card on screen
+         together not checked. The inspector row pushed Upgrade below the fold
+         (fixed since, §11 4ae).*
    - [ ] Landing and sign-in scenes still draw souks with coloured awnings.
+         *Both render; awning colours not checked.*
 
 ---
 
@@ -1686,14 +1704,18 @@ outside the box around its old blocks, so it may own none, and a very large one
 has no river at all (4w). Its fish souk stays at half tax until it buys a block
 with river, if there is one.
 
-4ae. **Small supply gaps.** A selected souk is not repainted when grace ends or a
-day passes, so its "full tax for N days" stays stale until the next click. With
-`unsupplied_tax_share` set to 1 an old town would still open paused and say souks
-now need supplies. The grace wiring in `main.js` (the notice, the paused first
-opening, the re-read of income on the boundary day) has no automated test.
-`PlayBootTest` pins 100, 0.5 and 3 as literals, so a retune edits the test.
-`SeededTownTest`'s road check is looser than the sim's pairing. At 1280×600 the
-new inspector row may push a souk's Demolish below the fold (not yet looked at).
+4ae. **Small supply gaps.** A selected souk is repainted when grace ends but not
+on other days, so its "full tax for N days" stays stale until the next click.
+With `unsupplied_tax_share` set to 1 an old town would still open paused and say
+souks now need supplies. The grace wiring in `main.js` (the notice, the paused
+first opening, the re-read of income and the repaint on the boundary day) has no
+automated test. `PlayBootTest` pins 100, 0.5 and 3 as literals, so a retune
+edits the test. `SeededTownTest`'s road check is looser than the sim's pairing.
+At 600 px high the new inspector row pushed a souk's Upgrade button below the
+panel's fold; fixed, as a souk's or producer's panel now drops its "—" rows.
+Demolish is still partly below the fold there, as it was before this batch.
+Measured on the panel's markup at 1280×600, not on a live town, and without the
+alert card, which shortens the panel.
 
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
 

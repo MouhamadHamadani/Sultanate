@@ -55,9 +55,9 @@ My calls (flagged, he can overturn any of them):
   server-authoritative simulation only if real money or prizes ever appear.
 - **Terrain is flat.** Tiles are buildable, water, or blocked (hill/mountain).
   No building on varying heights.
-- **Supplies:** three goods matching the three souk categories (meat, wool, dates
-  plus fish if added as a fourth). One road-connected producer feeds souks in
-  range; a starved souk earns less. Visible carts are v2 decoration.
+- **Supplies:** four goods matching the four souk categories (meat, wool, dates
+  and fish). A producer feeds the souks joined to it by road; a starved souk earns
+  less. Visible carts are v2 decoration.
 - **Research:** a small tree (about 10-15 nodes). Ranks (population) unlock
   buildings; research unlocks upgrades and some special buildings. Keep the two
   distinct.
@@ -99,8 +99,8 @@ is merged by Mouhamad.
    fourth good. Settled with Mouhamad on 2026-12-23: a souk with no supplies
    collects half tax, one producer feeds three souks, "connected" means an unbroken
    road. Old towns get a grace period (my call).
-   *Prompt: `BATCH-4-PROMPT.md`.* Built; not yet checked in a browser. Old towns
-   get 100 days. Pacing is unchanged, and producers take only 2 to 3% of a late
+   *Prompt: `BATCH-4-PROMPT.md`.* Built, and checked in a browser on
+   2026-12-23 (`REPORT.md` §9 item 7 marks what was not). Old towns get 100 days. Pacing is unchanged, and producers take only 2 to 3% of a late
    town's surplus, so the late money still needs a sink.
 5. **Civic life.** City hall (tax lever, census), residents' demands panel, more
    services (clinic or hospital, police, school, library). Split from batch 4.
