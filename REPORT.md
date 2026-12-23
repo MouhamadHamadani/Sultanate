@@ -1381,14 +1381,12 @@ verified", items 5 and 6.
    - [x] A producer says how many souks it feeds: one date grove fed the 3
          nearest ("Feeding 3 of 3 souks"), not the 4th. A house reached by a fed
          souk paid 10, and the ledger total matched.
-   - [ ] A dock is refused away from the river (message and rust ghost) and
-         built on the bank. *Refused away from the river ("that must touch the
-         river") and on an unowned bank ("that river is not yours — buy its land
-         first"); placed after buying the block, and saved. Rust ghost not
-         checked.*
-   - [ ] A new town can found, supply a date souk and earn more than it spends.
-         *A town founded from the dashboard showed no grace notice and earned
-         more than it spent. Supplying a date souk there not checked.*
+   - [x] A dock is refused away from the river (message and rust ghost) and
+         built on the bank. It was also refused on an unowned bank ("that river
+         is not yours — buy its land first"), then placed after buying the block
+         and saved.
+   - [x] A new town can found, supply a date souk and earn more than it spends.
+         Founded from the dashboard, it showed no grace notice.
    - [x] A copy of an old town opens paused with the notice, keeps full tax for
          the grace days, and drops to half after them. A copy of the dev town
          opened paused with the notice (100 days) and the status "souks now need
@@ -1399,12 +1397,11 @@ verified", items 5 and 6.
    - [x] Play at 1x and 8x wrote no new log lines.
    - [ ] The Supply panel group, the inspector row and the notice fit at
          1280×600 and 1100 px wide, with a souk selected and the alert card up.
-         *The five new panel entries fit, and the notice, ledger and goals do not
-         collide at 1280×600 or 1100×600. The notice and the alert card on screen
-         together not checked. The inspector row pushed Upgrade below the fold
-         (fixed since, §11 4ae).*
-   - [ ] Landing and sign-in scenes still draw souks with coloured awnings.
-         *Both render; awning colours not checked.*
+         *Panel entries, notice, ledger, goals and alert card do not collide.
+         With a souk selected and no alert card, Upgrade is in view at 1280×600;
+         with the card up it is below the panel's fold and needs a scroll
+         (§11 4ae).*
+   - [x] Landing and sign-in scenes still draw souks with coloured awnings.
 
 ---
 
@@ -1712,10 +1709,11 @@ first opening, the re-read of income and the repaint on the boundary day) has no
 automated test. `PlayBootTest` pins 100, 0.5 and 3 as literals, so a retune
 edits the test. `SeededTownTest`'s road check is looser than the sim's pairing.
 At 600 px high the new inspector row pushed a souk's Upgrade button below the
-panel's fold; fixed, as a souk's or producer's panel now drops its "—" rows.
-Demolish is still partly below the fold there, as it was before this batch.
-Measured on the panel's markup at 1280×600, not on a live town, and without the
-alert card, which shortens the panel.
+panel's fold; a souk's or producer's panel now drops its "—" rows, which brings
+it back into view. Checked on a live town at 1280×600: with the alert card up
+the panel is shorter and Upgrade is still below the fold, reachable by
+scrolling. Demolish is partly below the fold either way, as it was before this
+batch.
 
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
 
