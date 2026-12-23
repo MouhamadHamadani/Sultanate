@@ -744,11 +744,12 @@ return [
          * Set against `node scripts/pacing.mjs`, which fails if a milestone
          * drifts more than 25% from: 100 people on day 30, 300 on 120, 600 on
          * 300, 1,000 on 600, or about 1, 4, 10 and 20 minutes at 1x. It
-         * measures days 30, 122, 296 and 585 on maps 1, 2 and 3. The rate falls
-         * from 2.9 people a day to 1.2 so each rank is a longer climb than the
-         * last. Keep every band at 10 or more: under one a day, some days bring
-         * nobody. Unmet demands and High tax do scale a band below that (at
-         * the floor 12 becomes 6), and the empty days are the slowing itself.
+         * measures days 30, 123–130, 297–304 and 586–594 on maps 1, 2 and 3.
+         * The rate falls from 2.9 people a day to 1.2 so each rank is a longer
+         * climb than the last. Keep every band at 10 or more: under one a day,
+         * some days bring nobody. Unmet demands and High tax do scale a band
+         * below that (at the floor 12 becomes 6), and the empty days are the
+         * slowing itself.
          */
         'arrivals' => [[0, 29], [100, 19], [300, 15], [600, 12]],
 
