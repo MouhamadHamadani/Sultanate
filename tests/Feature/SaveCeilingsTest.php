@@ -93,10 +93,15 @@ class SaveCeilingsTest extends TestCase
 
     public function test_growth_per_tick_counts_categories_from_the_placeables(): void
     {
-        // Four shipped categories: ceil(20 * 1.6) = 32.
+        // Four shipped categories, of which three speed growth: ceil(20 * 1.45) = 29.
+        $this->assertSame(29, SaveCeilings::growthPerTick($this->houses(20)));
+
+        // The cap is config's: at four, all the shipped ones count: ceil(20 * 1.6) = 32.
+        config(['sultanate.tick.max_growth_goods' => 4]);
         $this->assertSame(32, SaveCeilings::growthPerTick($this->houses(20)));
 
-        // A fifth category in the catalog widens the bonus: ceil(20 * 1.75) = 35.
+        // Under a higher cap, a fifth category in the catalog widens the bonus: ceil(20 * 1.75) = 35.
+        config(['sultanate.tick.max_growth_goods' => 5]);
         config(['sultanate.placeables.souk_spice' => [
             'role' => 'tax', 'category' => 'spice',
         ]]);

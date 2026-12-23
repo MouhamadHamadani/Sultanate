@@ -140,6 +140,13 @@ class DatabaseSeeder extends Seeder
             $put($x, $y, "souk_{$good}");
         }
 
+        // One producer for each good sold, facing the same long street as the
+        // stalls: a souk with none joined to it by road collects only part of
+        // its tax, and a town founded now has no grace.
+        foreach ([[4, 13, 'date_grove'], [15, 13, 'livestock_farm'], [17, 13, 'camel_yard']] as [$x, $y, $producer]) {
+            $put($x, $y, $producer);
+        }
+
         // A service lane behind the northern housing row. The design's street
         // plan leaves this strip blank, but a house now needs a road on one of
         // its four sides as well as water — without the lane the whole northern
@@ -170,10 +177,10 @@ class DatabaseSeeder extends Seeder
             $put($x, $y, 'housing');
         }
 
-        // Runs at +51/day: enough that the loop visibly works from the first
+        // Runs at +39/day: enough that the loop visibly works from the first
         // tick, not so much that the player never has to think about money.
-        // (250/day in from 25 served houses, 199/day out — the gardens are the
-        // 8/day difference from the pre-addendum layout.)
+        // (250/day in from 25 served houses, 211/day out, 12 of it the three
+        // producers.)
         $town->update(['treasury' => 2400, 'population' => 40, 'tick_count' => 0]);
 
         // What the town is laid out with is not something the player reached.

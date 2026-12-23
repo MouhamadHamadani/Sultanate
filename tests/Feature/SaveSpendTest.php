@@ -171,6 +171,30 @@ class SaveSpendTest extends TestCase
         $this->assertSame(['level@0,0'], $this->kinds([], [$this->tile('well', 0, 0, 'medium', 2)], 600));
     }
 
+    public function test_a_new_dock_must_have_the_river_beside_it(): void
+    {
+        $dock = fn (int $x, int $y) => $this->tile('fishing_dock', $x, $y);
+        $at = fn (array $stored, array $posted, ?\Closure $river) => array_column(
+            SaveSpend::illegal($stored, $posted, 12, 12, 100, null, $river), 'kind',
+        );
+        $river = fn (int $x, int $y) => $x === 5 && $y === 5;
+
+        foreach ([[4, 5], [6, 5], [5, 4], [5, 6]] as [$x, $y]) {
+            $this->assertSame([], $at([], [$dock($x, $y)], $river), "beside, at $x,$y");
+        }
+        // A corner is not a side.
+        $this->assertSame(['river'], $at([], [$dock(4, 4)], $river));
+        // No river anywhere: an open grid.
+        $this->assertSame(['river'], $at([], [$dock(4, 5)], null));
+        // Off the grid is never asked: a string offset would wrap round to another row.
+        $outside = fn (int $x, int $y) => $x < 0 || $y < 0 || $x >= 12 || $y >= 12;
+        $this->assertSame(['river'], $at([], [$dock(0, 0)], $outside));
+        $this->assertSame(['river'], $at([], [$dock(11, 11)], $outside));
+        // A standing dock is not checked, and nothing else needs the river.
+        $this->assertSame([], $at([$dock(1, 1)], [$dock(1, 1)], null));
+        $this->assertSame([], $at([], [$this->tile('date_grove', 1, 1)], null));
+    }
+
     public function test_a_level_only_change_checks_only_the_level(): void
     {
         // A souk_meat standing at a peak of 0: upgrading it is one fault, not two.

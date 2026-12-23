@@ -68,8 +68,8 @@ class EconomyTest extends TestCase
         $p = $this->placeables();
 
         // The whole opening, not a fragment of it: a well, the channel to carry
-        // it somewhere, a souk to collect from, a short street, and enough
-        // houses to be worth collecting from. At 1,500 this bought the well and
+        // it somewhere, a souk to collect from and the grove that supplies it, a
+        // short street, and enough houses to be worth collecting from. At 1,500 this bought the well and
         // two houses, and the opening minutes were spent waiting for tax rather
         // than building — which is the bug this figure now stands for.
         //
@@ -83,13 +83,14 @@ class EconomyTest extends TestCase
         $opening = $at($p['well'])
             + $at($p['channel'], 4)
             + $at($p['souk_dates'])
+            + $at($p['date_grove'])
             + $at($p['road'], 8)
             + $at($p['housing'], 6);
 
         $this->assertGreaterThanOrEqual(
             $opening,
             config('sultanate.starting_treasury'),
-            'a new town must afford a well, a channel, a souk, a street and a few houses, or it cannot begin',
+            'a new town must afford a well, a channel, a supplied souk, a street and a few houses, or it cannot begin',
         );
 
         // And not so much that it never has to earn. Treasury is the pressure

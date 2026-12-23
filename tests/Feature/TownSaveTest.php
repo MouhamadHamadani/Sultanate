@@ -1147,6 +1147,69 @@ class TownSaveTest extends TestCase
         $this->assertSame(0, $town->fresh()->peak_population);
     }
 
+    /** A 24x20 town on a map it owns 20x20 of, with a river down its west edge. */
+    private function riverTown(): Town
+    {
+        $town = $this->townSavedAgo(15, ['peak_population' => 100]);
+        $town->update(['map' => [
+            'seed' => 0, 'terrain' => str_repeat('r'.str_repeat('.', 23), 20),
+            'block' => 10, 'owned' => [0, 1, 2, 3], 'bought' => 0,
+        ]]);
+
+        return $town;
+    }
+
+    public function test_a_dock_beside_the_river_is_not_logged(): void
+    {
+        Log::spy();
+        $town = $this->riverTown();
+
+        $this->paused($town, 3870, [$this->built('fishing_dock', 1, 5)]);
+
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_a_dock_away_from_the_river_is_logged_and_still_stored(): void
+    {
+        foreach (['on a map' => $this->riverTown(), 'on an open grid' => $this->townSavedAgo(15, ['peak_population' => 100])] as $case => $town) {
+            Log::spy();
+
+            $this->paused($town, 3870, [$this->built('fishing_dock', 3, 5)]);
+
+            $this->assertSame('service', $this->tileAt($town, 3, 5)->type, $case);
+            Log::shouldHaveReceived('warning')
+                ->withArgs(fn ($message, $context = []) => $message === 'save invalid'
+                    && $context['town'] === $town->id
+                    && $context['tiles'] === [['kind' => 'river', 'x' => 3, 'y' => 5]])
+                ->once();
+        }
+    }
+
+    public function test_a_producer_is_paid_for_and_stores_no_coverage_radius(): void
+    {
+        $this->assertPausedClamp($this->townHolding([]), 4120, [$this->built('date_grove', 2, 2)], 3870);
+
+        $this->assertNull(Building::where('building_type', 'date_grove')->sole()->coverage_radius);
+    }
+
+    /** A souk with no producer collects less, so its full tax is still under the ceiling. */
+    public function test_an_unfed_town_posting_full_tax_is_not_clamped(): void
+    {
+        $tiles = [$this->smallHouse(2), $this->built('souk_dates', 3, 2)];
+        $town = $this->townHolding($tiles, 1000);
+        Log::spy();
+
+        // 30 ticks of 10 tax, as if the souk were fed.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($tiles, [
+                'treasury' => 1300, 'population' => 0, 'tick_count' => 71,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(1300, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
+    }
+
     public function test_the_peak_reached_in_this_window_unlocks_the_build(): void
     {
         Log::spy();
