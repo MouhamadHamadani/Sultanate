@@ -285,6 +285,53 @@ const finite = (n) => Number.isFinite(n);
     assert.ok(ghostBox('watchtower').h > ghostBox('housing').h, 'and a tower still previews taller than a house');
 }
 
+/* ── levels add floors to houses and souks, and to nothing else ───────── */
+{
+    const top = (p) => p.y + (p.t === 'dome' ? p.r : p.h);
+    const UPGRADABLE = ['housing', 'souk_meat', 'souk_wool', 'souk_dates'];
+
+    for (const kind of KINDS) {
+        for (let x = 0; x < 24; x++) {
+            for (const watered of [true, false]) {
+                const opts = { x, y: 3, watered };
+                const plain = describe(kind, opts);
+                assert.deepEqual(describe(kind, { ...opts, level: 1 }), plain, `${kind}: level 1 must be unchanged`);
+
+                for (const level of [2, 3]) {
+                    const up = describe(kind, { ...opts, level });
+                    if (!UPGRADABLE.includes(kind)) {
+                        assert.deepEqual(up, plain, `${kind} has no levels`);
+                        continue;
+                    }
+
+                    // An unchanged prefix is also the proof that a level draws
+                    // nothing from the cell's rng.
+                    assert.deepEqual(up.slice(0, plain.length), plain, `${kind}: level ${level} reshaped the building`);
+                    const added = up.slice(plain.length);
+                    assert.equal(added.length, level - 1, `${kind}: level ${level} adds ${level - 1} floors`);
+
+                    // A house builds on its walls (the first box), a stall above its awning.
+                    const roof = kind === 'housing' ? plain[0].h : top(plain.find((p) => p.y > 0.6 && p.w > 0.7));
+                    added.forEach((p, i) => {
+                        assert.equal(p.t, 'box');
+                        assert.ok(p.y >= (i ? top(added[i - 1]) : roof) - 1e-9, `${kind}: floor ${i + 1} is not stacked`);
+                        assert.ok(p.w <= 0.6 && p.d <= 0.6, `${kind}: floor too wide`);
+                        assert.ok(Math.abs(p.x) + p.w / 2 <= 0.5 && Math.abs(p.z) + p.d / 2 <= 0.5, `${kind}: floor escapes the cell`);
+                    });
+                }
+            }
+        }
+    }
+
+    for (const level of [2, 3]) {
+        assert.deepEqual(
+            describe('housing', { x: 4, y: 4, ruined: true, level }),
+            describe('housing', { x: 4, y: 4, ruined: true }),
+            'rubble has no floors',
+        );
+    }
+}
+
 /* ── the seeded rng is deterministic and in range ─────────────────────── */
 {
     const a = rng(seedFor(4, 8));

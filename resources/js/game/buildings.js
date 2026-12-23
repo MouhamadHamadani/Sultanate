@@ -331,6 +331,34 @@ function channel(wet, mask = 0) {
     return out;
 }
 
+/* ── levels ───────────────────────────────────────────────────────────── */
+
+const FLOOR_H = 0.55;
+
+/**
+ * One extra floor per level above the first, for houses and souks only. Stacked
+ * on top of the finished shape, so level 1 is untouched and nothing here draws
+ * from the cell's rng. Each floor is narrower than the one under it, or two
+ * would read as one tall block.
+ */
+function addFloors(kind, prims, level) {
+    const stall = kind.startsWith('souk_');
+    if (!stall && kind !== 'housing') return prims;
+
+    // A house builds on its walls, in its parapet's colour so the new floor
+    // stands out from the plaster; a stall builds above its awning.
+    const base = stall ? 0.67 : prims[0].h;
+    const z = stall ? -0.02 : 0;
+    const color = stall ? PALETTE.cream : prims[1].color;
+
+    for (let i = 0; i < level - 1; i++) {
+        const w = 0.6 - 0.12 * i;
+        prims.push(box(0, base + i * FLOOR_H, z, w, FLOOR_H, w, color));
+    }
+
+    return prims;
+}
+
 /* ── entry point ──────────────────────────────────────────────────────── */
 
 const BUILDERS = {
@@ -353,16 +381,17 @@ const BUILDERS = {
  * Describe one structure as primitives.
  *
  * @param {string} kind  a key of BUILDERS
- * @param {{x:number, y:number, watered:boolean, ruined:boolean, wear:number, mask:number}} cell
+ * @param {{x:number, y:number, watered:boolean, ruined:boolean, wear:number, mask:number, level:number}} cell
  * @returns {Array<object>} primitives in cell-local space, empty if unknown
  */
 export function describe(kind, cell = {}) {
     const builder = BUILDERS[kind];
     if (!builder) return [];
 
-    const { x = 0, y = 0, watered = true, ruined = false, wear = 0, mask = 0 } = cell;
+    const { x = 0, y = 0, watered = true, ruined = false, wear = 0, mask = 0, level = 1 } = cell;
+    const prims = builder(rng(seedFor(x, y)), { watered, ruined, wear, mask });
 
-    return builder(rng(seedFor(x, y)), { watered, ruined, wear, mask });
+    return ruined ? prims : addFloors(kind, prims, level);
 }
 
 export const KINDS = Object.keys(BUILDERS);

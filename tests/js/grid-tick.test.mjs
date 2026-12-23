@@ -1541,4 +1541,16 @@ const home = (g, size = 'small') => {
     assert.equal(s.sources('tax')[0].radius, 4);
 }
 
+/* an upgraded house has room for its extra people, so none of them are homeless */
+{
+    const g = leveled();
+    home(g);
+    g.upgrade(1, 1);
+    g.upgrade(1, 1);
+
+    // Level 1 holds 12. Were households blind to level, half of these would be
+    // "homeless" and the town would drain.
+    assert.equal(tick(g, { ...day0, population: 24 }, K).population, 24);
+}
+
 console.log('grid + tick self-check passed');

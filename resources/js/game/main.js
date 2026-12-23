@@ -6,8 +6,8 @@
  * DOM diffing and a continuous rAF loop cannot share a page.
  */
 import { Grid } from './grid.js';
-import { tick, diagnose, advanceDecay, residentsOf, taxOf } from './tick.js';
-import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt } from './progression.js';
+import { tick, diagnose, advanceDecay, residentsOf, taxOf, previewUpgrade } from './tick.js';
+import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker } from './progression.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
 import { createSaver } from './save.js';
@@ -16,6 +16,7 @@ const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
 
 const MS_PER_TICK = K.ms_per_day; // at speed 1; the ▶▶ buttons multiply this
+const TOP_LEVEL = Math.max(1, ...Object.keys(boot.levels).map(Number));
 
 /*
  * Demolish rides the same `tool` slot as the placeables rather than a parallel
@@ -329,6 +330,7 @@ function paintInspector() {
         ['Cell', span > 1 ? `${x}, ${y} — ${span}×${span}` : `${x}, ${y}`],
         ['Type', ruined ? 'ruin' : cell.type],
         ['Size', built?.sizes ? (sizes[cell.size]?.label ?? cell.size) : '—'],
+        ...(built?.levels ? [['Level', `${grid.levelOf(cell)} of ${TOP_LEVEL}`]] : []),
         ['Water', home ? (cell.watered ? 'Connected' : 'Not connected') : '—'],
         // A house needs a road as much as it needs water, so the inspector has
         // to name it — otherwise a fed house earning nothing is a mystery.
@@ -356,12 +358,43 @@ function paintInspector() {
                 <div class="text-[13px] ${FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
             </div>`).join('')}
         </div>
+        ${!fallen && built?.levels ? `<button data-hud="upgrade" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-parchment enabled:hover:text-gold disabled:cursor-default disabled:text-dim"></button>` : ''}
         ${fallen ? '' : `<button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
             Demolish — no refund
         </button>`}`;
 
+    hud('upgrade')?.addEventListener('click', () => upgrade(x, y));
     hud('demolish')?.addEventListener('click', () => demolish(x, y));
     scene.showCoverage(x, y, reach ?? 0, span);
+    paintUpgrade();
+}
+
+/** Everything upgradeBlocker needs that changes as the days pass. */
+const purse = () => ({ treasury: stats.treasury, peak, ranks, ruinedAt: K.ruined_at });
+
+/**
+ * The Upgrade button's text and disabled state. The rest of the inspector is a
+ * snapshot, but this one spends money, so it is repainted every day and after
+ * every edit.
+ */
+function paintUpgrade() {
+    const btn = hud('upgrade');
+    if (!btn || !selected) return;
+
+    const [x, y] = selected;
+    const cell = grid.at(x, y);
+    const home = cell.type === 'residential';
+    // Rubble cannot be upgraded, and a house can collapse while it is inspected.
+    btn.classList.toggle('hidden', home && cell.decay >= K.ruined_at);
+
+    const reason = upgradeBlocker(grid, x, y, purse());
+    const gain = previewUpgrade(grid, x, y, K); // null at the top level
+    btn.disabled = reason !== null;
+    btn.innerHTML = [
+        gain ? `<span class="block">Upgrade to level ${grid.levelOf(cell) + 1} — ${grid.upgradeCost(cell)}</span>
+            <span class="block text-[11px] text-muted">+${home ? `${gain.residents} residents` : `${gain.reach} cells reach`}, +${gain.tax} tax/day</span>` : '',
+        reason ? `<span class="block text-[11px] ${gain ? 'text-rust' : ''}">${reason}</span>` : '',
+    ].join('');
 }
 
 /**
@@ -611,6 +644,7 @@ function refreshAfterEdit() {
     // A tier can unlock as the town grows, and the price shown must follow the
     // selected tool.
     paintSizes();
+    paintUpgrade();
 }
 
 function place(x, y) {
@@ -634,6 +668,24 @@ function place(x, y) {
     stats.treasury -= cost;
     refreshAfterEdit();
     status(`${p.label} placed at ${x}, ${y}`);
+}
+
+/** Raise the inspected building one level. Checked again here, at the moment of spending. */
+function upgrade(x, y) {
+    if (fallen) return;
+
+    const reason = upgradeBlocker(grid, x, y, purse());
+    if (reason) {
+        status(reason);
+        return;
+    }
+
+    const cell = grid.at(x, y);
+    stats.treasury -= grid.upgradeCost(cell);
+    grid.upgrade(x, y);
+    refreshAfterEdit();
+    paintInspector(); // new figures, and the coverage ring at the new reach
+    status(`${grid.placeableAt(cell).label} upgraded to level ${grid.levelOf(cell)}`);
 }
 
 /**
@@ -795,6 +847,7 @@ function frame(now) {
             paintAlert();
             paintSizes();
             paintLocks();
+            paintUpgrade();
             announceRankUp();
 
             // Only redraw the town when a house actually falls — a full mesh
