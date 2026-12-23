@@ -283,6 +283,7 @@ const factor = (g, needs) => tick(g, stats({ needs }), K).demandFactor;
 {
     assert.equal(demandLine({ label: 'School', homes: 80, reached: 46 }), 'School: 34 of 80 houses not reached');
     assert.equal(demandLine({ label: 'School', homes: 80, reached: 80 }), 'School: every house reached');
+    assert.equal(demandLine({ label: 'School', homes: 0, reached: 0 }), 'School: no served houses yet');
 
     assert.equal(slowedText(1), '');
     assert.equal(slowedText(0.5), 'New arrivals slowed by 50%');

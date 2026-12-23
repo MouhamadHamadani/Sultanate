@@ -882,6 +882,11 @@ function place(x, y) {
     const p = placeables[tool];
     const cost = grid.costOf(tool, size);
 
+    // Before the price: no sum of coins would buy a second one.
+    if (grid.refusalReason(x, y, tool, size) === 'one only') {
+        status(REFUSALS['one only']);
+        return;
+    }
     if (stats.treasury < cost) {
         status(`treasury short — ${p.label} costs ${cost}`);
         return;

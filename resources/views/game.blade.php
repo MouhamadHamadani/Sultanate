@@ -278,14 +278,18 @@
              One column, so that whatever is up stacks rather than overlaps; the
              buy-land card comes first, so that nothing arriving can move its Buy
              under a waiting pointer. The ledger below shares its z-index and so
-             covers all three. --}}
-        <div class="pointer-events-none absolute top-[70px] left-1/2 z-10 flex w-80 -translate-x-1/2 flex-col gap-3">
+             covers all three. From 1024px it keeps to the lane between the left
+             panels (which end 500px in) and the inspector (which starts 302px
+             from the right edge), so it is narrower than w-80 on a small
+             window. --}}
+        <div class="pointer-events-none absolute top-[70px] left-1/2 z-10 flex w-80 -translate-x-1/2 flex-col gap-3
+                    lg:left-[510px] lg:right-[312px] lg:mx-auto lg:w-auto lg:max-w-80 lg:translate-x-0">
             <div class="pointer-events-auto hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
                  data-hud="buy-land">
                 <div class="label-mono mb-3 text-gold">Buy this block</div>
                 <div class="font-display text-xl text-parchment" data-part="price"></div>
                 <p class="mt-2 mb-4 text-xs leading-relaxed text-muted">Nothing is refunded.</p>
-                <div class="flex gap-3">
+                <div class="flex flex-wrap gap-3">
                     <button data-part="buy"
                             class="bg-gold px-5 py-2.5 text-sm font-semibold text-ink enabled:hover:bg-gold-bright disabled:cursor-default disabled:opacity-35">Buy</button>
                     <button data-part="cancel"

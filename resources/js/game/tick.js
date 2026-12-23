@@ -168,6 +168,7 @@ export function supplyNotice(left, share) {
 
 /** The demands panel's line for one row of Grid#demands(). */
 export function demandLine({ label, homes, reached }) {
+    if (!homes) return `${label}: no served houses yet`;
     const missed = homes - reached;
 
     return `${label}: ${missed ? `${missed} of ${homes} houses not reached` : 'every house reached'}`;
