@@ -103,6 +103,22 @@ class Land
      */
     public static function open(?array $map, int $w): ?\Closure
     {
+        return self::owned($map, $w, '.');
+    }
+
+    /**
+     * Whether a cell is river on the town's own land, which is what a dock needs
+     * beside it. Null for an open grid, which has no river.
+     *
+     * @return (\Closure(int, int): bool)|null
+     */
+    public static function river(?array $map, int $w): ?\Closure
+    {
+        return self::owned($map, $w, 'r');
+    }
+
+    private static function owned(?array $map, int $w, string $kind): ?\Closure
+    {
         if ($map === null) {
             return null;
         }
@@ -111,7 +127,7 @@ class Land
         $owned = array_flip($map['owned']);
         $cols = intdiv($w, $block);
 
-        return fn (int $x, int $y): bool => $terrain[$y * $w + $x] === '.'
+        return fn (int $x, int $y): bool => $terrain[$y * $w + $x] === $kind
             && isset($owned[intdiv($y, $block) * $cols + intdiv($x, $block)]);
     }
 }

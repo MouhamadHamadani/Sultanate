@@ -1185,6 +1185,33 @@ class TownSaveTest extends TestCase
         }
     }
 
+    public function test_a_dock_needs_the_river_on_the_towns_own_land(): void
+    {
+        // The river is the first column of blocks 1 and 3; the dock stands beside it.
+        $dockOn = function (array $owned): Town {
+            $town = $this->townSavedAgo(15, ['peak_population' => 100]);
+            $town->update(['map' => [
+                'seed' => 0, 'terrain' => str_repeat(str_repeat('.', 10).'r'.str_repeat('.', 13), 20),
+                'block' => 10, 'owned' => $owned, 'bought' => 0,
+            ]]);
+            $this->paused($town, 3870, [$this->built('fishing_dock', 9, 5)]);
+            $this->assertSame('service', $this->tileAt($town, 9, 5)->type);
+
+            return $town;
+        };
+        Log::spy();
+
+        $dockOn([0, 1, 2, 3]);
+        Log::shouldNotHaveReceived('warning');
+
+        $town = $dockOn([0, 2]);
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => $message === 'save invalid'
+                && $context['town'] === $town->id
+                && $context['tiles'] === [['kind' => 'river', 'x' => 9, 'y' => 5]])
+            ->once();
+    }
+
     public function test_a_producer_is_paid_for_and_stores_no_coverage_radius(): void
     {
         $this->assertPausedClamp($this->townHolding([]), 4120, [$this->built('date_grove', 2, 2)], 3870);

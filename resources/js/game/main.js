@@ -775,6 +775,7 @@ function refreshAfterEdit() {
 const REFUSALS = {
     river: 'that is river', hill: 'that is a hill', 'not your land': 'not your land',
     'not on the river': 'that must touch the river',
+    'river not yours': 'that river is not yours — buy its land first',
 };
 
 function place(x, y) {

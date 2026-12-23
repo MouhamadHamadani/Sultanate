@@ -212,6 +212,21 @@ const feedingAt = (g, x, y) => g.feeding.get(g.idx(x, y)) ?? 0;
     assert.equal(open.refusalReason(6, 3, 'fishing_dock'), 'not on the river');
 }
 
+/* ── and only on a river the town owns ────────────────────────────────── */
+{
+    // River down x = 10, the first column of block 1. The town owns block 0.
+    const terrain = Array.from({ length: 12 * 20 }, (_, i) => (i % 20 === 10 ? 'r' : '.')).join('');
+    const g = build({ world: { terrain, block: 10, owned: [0], bought: 0, priceStep: 1, riverReach: 9, origin: [0, 0] } });
+
+    assert.equal(g.refusalReason(9, 3, 'fishing_dock'), 'river not yours');
+    assert.equal(g.canPlace(9, 3, 'fishing_dock'), false);
+    assert.equal(g.refusalReason(8, 3, 'fishing_dock'), 'not on the river');
+
+    assert.equal(g.buy(1), true);
+    assert.equal(g.refusalReason(9, 3, 'fishing_dock'), null);
+    put(g, 'fishing_dock', 9, 3);
+}
+
 /* ── supply is derived, never saved ───────────────────────────────────── */
 {
     const g = build();

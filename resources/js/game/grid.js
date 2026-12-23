@@ -354,19 +354,23 @@ export class Grid {
 
     /**
      * Why this spot refuses this placeable whatever is cleared off it: the
-     * ground itself (see blockedReason), or `'not on the river'`. Null otherwise,
-     * including for a spot that is only occupied or runs off the map.
+     * ground itself (see blockedReason), `'not on the river'`, or `'river not
+     * yours'` when the only river beside it is on land the town does not own.
+     * Null otherwise, including for a spot that is only occupied or runs off the
+     * map.
      */
     refusalReason(x, y, toolId, size = this.defaultSize) {
         const n = this.footprintFor(toolId, size);
         const ground = this.block(x, y, n)?.map(([cx, cy]) => this.blockedReason(cx, cy)).find(Boolean);
         if (ground) return ground;
 
-        const river = (_, nx, ny) => this.terrainAt(nx, ny) === 'r';
+        if (!this.placeables[toolId]?.needs_river) return null;
 
-        return this.placeables[toolId]?.needs_river && !this.autotileMask(x, y, river, n)
-            ? 'not on the river'
-            : null;
+        const river = (_, nx, ny) => this.terrainAt(nx, ny) === 'r';
+        const ours = (c, nx, ny) => river(c, nx, ny) && this.owns(nx, ny);
+        if (this.autotileMask(x, y, ours, n)) return null;
+
+        return this.autotileMask(x, y, river, n) ? 'river not yours' : 'not on the river';
     }
 
     /** Would place() accept this here. */

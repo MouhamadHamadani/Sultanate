@@ -96,7 +96,7 @@ class SaveSpend
      * @param (\Closure(int, int): bool)|null $open whether a cell can be built
      *        on (Land::open); null when the whole grid can
      * @param (\Closure(int, int): bool)|null $river whether a cell on the grid
-     *        is river; null when there is none anywhere
+     *        is river on the town's own land; null when there is none anywhere
      */
     public static function illegal(array $stored, array $posted, int $w, int $h, int $peak, ?\Closure $open = null, ?\Closure $river = null): array
     {

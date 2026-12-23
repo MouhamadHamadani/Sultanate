@@ -226,7 +226,7 @@ class TownSaveController extends Controller
                 max($current->peak_population, $peak, $safe['population']),
                 // the map as bought: a block and a house on it may come together
                 Land::open($map, $current->grid_w),
-                $map === null ? null : fn (int $x, int $y) => $map['terrain'][$y * $current->grid_w + $x] === 'r',
+                Land::river($map, $current->grid_w),
             );
 
             if ($illegal) {
