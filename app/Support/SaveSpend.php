@@ -106,6 +106,7 @@ class SaveSpend
         $reached = self::rankReached($peak);
         $claimed = [];
         $illegal = [];
+        $count = []; // of each building that has a `limit`
 
         foreach ($tiles as $t) {
             $p = self::placeable($t);
@@ -123,6 +124,14 @@ class SaveSpend
             }
 
             $kinds = [];
+            // Standing ones sort first, so it is a new one that goes over.
+            if (isset($p['limit'])) {
+                $count[$p['building']] = ($count[$p['building']] ?? 0) + 1;
+                if ($t['change'] === 'new' && $count[$p['building']] > $p['limit']) {
+                    $kinds[] = 'limit';
+                }
+            }
+
             if ($t['change'] === 'new') {
                 if (! $inside) {
                     $kinds[] = 'outside';

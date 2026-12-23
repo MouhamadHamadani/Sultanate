@@ -202,4 +202,28 @@ class SaveSpendTest extends TestCase
 
         $this->assertSame(['level@0,0'], $this->kinds($at(1), $at(2), 0));
     }
+
+    public function test_the_school_and_city_hall_are_charged(): void
+    {
+        $this->assertSame(400, SaveSpend::cost($this->tile('school')));
+        $this->assertSame(2000, SaveSpend::cost($this->tile('school', 0, 0, 'medium')));
+        $this->assertSame(600, SaveSpend::cost($this->tile('city_hall', 0, 0, 'medium')), 'one size');
+        $this->assertSame(1000, SaveSpend::spend([], [$this->tile('school'), $this->tile('city_hall', 1, 0)]));
+    }
+
+    public function test_more_of_a_building_than_its_limit_is_flagged(): void
+    {
+        $hall = fn (int $x, int $y) => $this->tile('city_hall', $x, $y);
+
+        // Two new ones: the first in y,x order stands.
+        $this->assertSame(['limit@0,5'], $this->kinds([], [$hall(0, 5), $hall(5, 0)], 100));
+        // The standing one wins, wherever the new one falls.
+        $this->assertSame(['limit@0,0'], $this->kinds([$hall(5, 5)], [$hall(0, 0), $hall(5, 5)], 100));
+        // Standing buildings are never checked, two of them included.
+        $this->assertSame([], $this->kinds([$hall(0, 0), $hall(1, 0)], [$hall(0, 0), $hall(1, 0)], 100));
+        // Demolished and built elsewhere in one window: still one.
+        $this->assertSame([], $this->kinds([$hall(0, 0)], [$hall(5, 5)], 100));
+        // Nothing without a limit is counted.
+        $this->assertSame([], $this->kinds([], [$this->tile('school', 0, 0), $this->tile('school', 1, 0)], 100));
+    }
 }

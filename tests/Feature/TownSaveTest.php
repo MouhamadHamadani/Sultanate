@@ -1419,4 +1419,69 @@ class TownSaveTest extends TestCase
 
         return [$kept, $old, $new];
     }
+
+    /** The setting is the player's; the day the demands start is the server's. */
+    public function test_the_tax_level_is_stored_and_the_demand_grace_cannot_be_set(): void
+    {
+        $town = $this->townSavedAgo(15);
+        $town->update(['state' => ['demands_from' => 141]]);
+        $save = fn (array $extra) => $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([], $extra))
+            ->assertOk();
+
+        $save(['state' => ['tax_level' => 'high', 'demands_from' => 999999]]);
+        $this->assertEquals(['demands_from' => 141, 'tax_level' => 'high'], $town->refresh()->state);
+
+        // A tab loaded before the setting shipped sends no state at all.
+        $save([]);
+        $this->assertEquals(['demands_from' => 141, 'tax_level' => 'high'], $town->refresh()->state);
+
+        $save(['state' => ['tax_level' => 'huge']]);
+        $this->assertEquals(['demands_from' => 141, 'tax_level' => 'huge'], $town->refresh()->state);
+
+        $save(['state' => ['tax_level' => 5]]);
+        $this->assertSame(['demands_from' => 141], $town->refresh()->state);
+    }
+
+    public function test_a_high_tax_town_posting_what_it_earned_is_not_clamped(): void
+    {
+        // No slack, so it is the High rate alone that covers the income.
+        config(['sultanate.save_limits.treasury_slack' => 1]);
+        $tiles = [$this->built('city_hall', 1, 1), $this->house()];
+        $town = $this->townHolding($tiles);
+        Log::spy();
+
+        // 20 days at 12 a day, twice over.
+        foreach ([1 => [4360, 61], 2 => [4600, 81]] as [$treasury, $ticks]) {
+            $this->travel(15)->seconds();
+            $this->actingAs($town->user)
+                ->postJson(route('towns.save', $town), $this->payload($tiles, [
+                    'treasury' => $treasury, 'population' => 0, 'tick_count' => $ticks,
+                    'state' => ['tax_level' => 'high'],
+                ]))
+                ->assertOk();
+
+            $this->assertSame($treasury, $town->fresh()->treasury);
+        }
+
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_a_second_city_hall_is_logged_and_the_first_is_not(): void
+    {
+        $town = $this->townSavedAgo(15, ['treasury' => 3000, 'peak_population' => 100]);
+        Log::spy();
+
+        $this->paused($town, 2400, [$this->built('city_hall', 1, 1)]);
+        $this->paused($town, 2400, [$this->built('city_hall', 1, 1)]);
+        Log::shouldNotHaveReceived('warning');
+
+        $this->paused($town, 1800, [$this->built('city_hall', 1, 1), $this->built('city_hall', 3, 3)]);
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => $message === 'save invalid'
+                && $context['town'] === $town->id
+                && $context['tiles'] === [['kind' => 'limit', 'x' => 3, 'y' => 3]])
+            ->once();
+    }
 }

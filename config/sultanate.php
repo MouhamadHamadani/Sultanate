@@ -163,6 +163,13 @@ return [
     'supply_grace_days' => 100,
 
     /*
+     * Days a town founded before residents' demands gets to build for them,
+     * counted from the day it is on when migrated (`state.demands_from`). A
+     * town founded afterwards gets none.
+     */
+    'demand_grace_days' => 100,
+
+    /*
      * Every placeable the BUILD panel offers.
      *
      *   tile     - what Tile.type becomes when this is placed

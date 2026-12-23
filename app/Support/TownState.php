@@ -10,7 +10,9 @@ namespace App\Support;
  * A new key goes in schema(), its default in defaults() if it needs one, and,
  * only if an already stored shape has to change, a step in steps() plus a
  * VERSION bump. Goals (App\Support\Goals) own the two goal keys; `supply_from`
- * is the first day the supply rule applies to a town, written by a migration.
+ * and `demands_from` are the first days the supply rule and residents' demands
+ * apply to a town, written by migrations. `tax_level` is the player's setting;
+ * the client reads a value it does not know as Normal.
  *
  * Three things a key has to live with:
  *   - the save payload passes through Laravel's TrimStrings and
@@ -37,6 +39,8 @@ class TownState
             'goals_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
             'goals_pending' => ['type' => 'map', 'owner' => 'server', 'max_items' => 100],
             'supply_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'demands_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'tax_level' => ['type' => 'string', 'owner' => 'client', 'max_length' => 6],
         ];
     }
 

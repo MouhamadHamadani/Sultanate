@@ -198,4 +198,18 @@ class SaveCeilingsTest extends TestCase
         $well = ['type' => 'service', 'size' => 'medium', 'level' => 3, 'building' => 'well'];
         $this->assertSame(20, SaveCeilings::maxDailyTax([$home, $well]));
     }
+
+    /** Only a town with a seat can set High, so only its ceiling allows for it. */
+    public function test_a_city_hall_raises_the_tax_ceiling_to_the_high_rate(): void
+    {
+        $home = ['type' => 'residential', 'size' => 'small', 'level' => 2, 'building' => null];
+        $souk = ['type' => 'service', 'size' => 'small', 'level' => 2, 'building' => 'souk_wool'];
+        $hall = ['type' => 'service', 'size' => 'small', 'level' => 1, 'building' => 'city_hall'];
+        $layout = [...array_fill(0, 5, $home), $souk];
+
+        // round(10 * 1.5 * 1.1) = 17 a house; at High round(19.8) = 20, house by
+        // house: the town's total rounded once would be 99.
+        $this->assertSame(85, SaveCeilings::maxDailyTax($layout));
+        $this->assertSame(100, SaveCeilings::maxDailyTax([...$layout, $hall]));
+    }
 }
