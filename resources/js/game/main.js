@@ -358,12 +358,14 @@ function paintInspector() {
                 <div class="text-[13px] ${FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
             </div>`).join('')}
         </div>
-        ${!fallen && built?.levels ? `<button data-hud="upgrade" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-parchment enabled:hover:text-gold disabled:cursor-default disabled:text-dim"></button>` : ''}
+        ${!fallen && built?.levels ? `<button data-hud="upgrade" class="h-20 w-full overflow-hidden border-t border-hairline px-4 text-xs text-parchment enabled:hover:text-gold disabled:cursor-default disabled:text-dim"></button>` : ''}
         ${fallen ? '' : `<button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
             Demolish — no refund
         </button>`}`;
 
-    hud('upgrade')?.addEventListener('click', () => upgrade(x, y));
+    // The second click of a double-click lands on the repainted button, and
+    // would buy another level with no refund.
+    hud('upgrade')?.addEventListener('click', (e) => { if (e.detail < 2) upgrade(x, y); });
     hud('demolish')?.addEventListener('click', () => demolish(x, y));
     scene.showCoverage(x, y, reach ?? 0, span);
     paintUpgrade();
@@ -376,6 +378,9 @@ const purse = () => ({ treasury: stats.treasury, peak, ranks, ruinedAt: K.ruined
  * The Upgrade button's text and disabled state. The rest of the inspector is a
  * snapshot, but this one spends money, so it is repainted every day and after
  * every edit.
+ *
+ * Its height is fixed, and it goes invisible rather than leaving the flow:
+ * Demolish sits right below, and must never slide under a waiting pointer.
  */
 function paintUpgrade() {
     const btn = hud('upgrade');
@@ -385,7 +390,7 @@ function paintUpgrade() {
     const cell = grid.at(x, y);
     const home = cell.type === 'residential';
     // Rubble cannot be upgraded, and a house can collapse while it is inspected.
-    btn.classList.toggle('hidden', home && cell.decay >= K.ruined_at);
+    btn.classList.toggle('invisible', home && cell.decay >= K.ruined_at);
 
     const reason = upgradeBlocker(grid, x, y, purse());
     const gain = previewUpgrade(grid, x, y, K); // null at the top level
