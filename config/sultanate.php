@@ -591,7 +591,7 @@ return [
          * play. Only a net rise above the town's peak is capped: regrowth
          * after a loss goes at the per-house rate, and money (tax is per
          * house) does not depend on it. A day's decline is scaled by how full
-         * the houses are.
+         * the town's peak made the houses.
          *
          * Set against `node scripts/pacing.mjs`, which fails if a milestone
          * drifts more than 25% from: 100 people on day 30, 300 on 120, 600 on

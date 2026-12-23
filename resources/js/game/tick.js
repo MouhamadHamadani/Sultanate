@@ -139,7 +139,10 @@ export function homelessAlert(grid, K, { population, peak, canFall, fall }) {
     return { title: 'homeless', message };
 }
 
-/** `stats.peak`, optional, is the most people the town has held: regrowth up to it is not capped. */
+/**
+ * `stats.peak`, optional, is the most people the town has held. Regrowth up to it
+ * is not capped, and the daily loss is scaled by how full it ever made the houses.
+ */
 export function tick(grid, stats, K) {
     const trade = grid.tradeCoverage(); // 0 where no souk reaches
     const ordered = grid.coverage('order');
@@ -212,13 +215,14 @@ export function tick(grid, stats, K) {
     const shrinking = all.length - growing;
     if (!growing) capacity = 0;
 
-    // A shrinking house loses in proportion to how full the town's roofs are, so
-    // a half-empty town drains no faster than its share. Rounded up, so a dying
-    // town still reaches nothing.
+    // A shrinking house loses in proportion to how full the town was at its
+    // best, so houses laid and never filled do not drain it faster. Its best, not
+    // today's count: that would shrink the loss as people leave and put off the
+    // fall. With no peak given the houses count as full.
     const room = roomIn(all, K);
-    const loss = room
-        ? Math.ceil((K.decline_per_tick * shrinking * Math.min(stats.population, room)) / room)
-        : K.decline_per_tick * shrinking;
+    const best = stats.peak === undefined ? room : Math.min(room, Math.max(stats.peak, stats.population));
+    // Divided last, so an exact share is not rounded up by float drift.
+    const loss = Math.ceil(room ? (K.decline_per_tick * shrinking * best) / room : K.decline_per_tick * shrinking);
 
     // Growth stops at what the fed houses hold. That ceiling applies only on a
     // day with net growth, and then a town above it drops to it at once. On any
