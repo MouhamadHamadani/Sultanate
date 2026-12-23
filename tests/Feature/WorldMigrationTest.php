@@ -224,6 +224,40 @@ class WorldMigrationTest extends TestCase
         $this->assertSame(2500, $town->tiles()->count());
     }
 
+    /** The anchor is the top-left cell, so a big building can stand inside and reach over. */
+    public function test_down_keeps_a_town_with_a_building_over_its_old_edge(): void
+    {
+        // The old ground is x 13..36, y 15..34 once moved.
+        foreach ([[36, 20, 'medium', null], [20, 33, 'large', 'souk_dates']] as [$x, $y, $size, $building]) {
+            $town = $this->oldTown();
+            $this->migration()->up();
+            $tile = $town->tiles()->where(['x' => $x, 'y' => $y])->first();
+            $tile->update(['type' => $building ? 'service' : 'residential', 'size' => $size]);
+            if ($building) {
+                Building::create(['tile_id' => $tile->id, 'building_type' => $building, 'coverage_radius' => 9]);
+            }
+            $after = [$town->fresh()->getAttributes(), $this->built($town)];
+
+            $this->migration()->down();
+
+            $this->assertSame($after, [$town->fresh()->getAttributes(), $this->built($town)], "{$size} at {$x},{$y}");
+        }
+    }
+
+    /** Right up to the edge is not over it; and a road has no footprint, whatever size its row says. */
+    public function test_down_puts_back_a_town_built_up_to_its_old_edge(): void
+    {
+        $town = $this->oldTown();
+        $this->migration()->up();
+        $town->tiles()->where(['x' => 35, 'y' => 33])->update(['type' => 'residential', 'size' => 'medium']);
+        $town->tiles()->where(['x' => 36, 'y' => 20])->update(['type' => 'road', 'size' => 'medium']);
+
+        $this->migration()->down();
+
+        $this->assertSame([24, 20], [$town->fresh()->grid_w, $town->fresh()->grid_h]);
+        $this->assertGridIsWhole($town->fresh());
+    }
+
     /** down() reads `map.was`, so a purchase must not drop it; and land paid for stays. */
     public function test_down_keeps_a_town_that_bought_land(): void
     {

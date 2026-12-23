@@ -25,14 +25,15 @@ export function createPurchase() {
          * Read a save reply's `land`. Null when nothing waits; otherwise the
          * block's `id` and a `result`: 'granted', 'refused' (the price is back
          * in the treasury) or 'waiting' (the reply is to a save sent before the
-         * click, so another has to be sent).
+         * click, so another has to be sent). A reply with no `land` is refused:
+         * that server takes no price, and would be asked again forever.
          */
         settle(town, land) {
             if (!pending) return null;
 
             const { id, price } = pending;
             const result = land?.owned.includes(id) ? 'granted'
-                : land?.asked.includes(id) ? 'refused'
+                : !land || land.asked.includes(id) ? 'refused'
                     : 'waiting';
 
             if (result === 'refused') town.treasury += price;

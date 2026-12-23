@@ -106,7 +106,7 @@ return new class extends Migration
             fn ($q) => $q->where('x', '<', $ox)->orWhere('x', '>=', $ox + $w)
                 ->orWhere('y', '<', $oy)->orWhere('y', '>=', $oy + $h),
         );
-        if ($outside()->where('type', '!=', 'empty')->exists()) {
+        if ($outside()->where('type', '!=', 'empty')->exists() || $this->hangsOver($id, $ox + $w, $oy + $h)) {
             return;
         }
 
@@ -119,6 +119,27 @@ return new class extends Migration
             'map' => null,
             'save_version' => $town->save_version + 1,
         ]);
+    }
+
+    /**
+     * Whether a building's ground crosses the right or bottom edge (both
+     * exclusive). Its tile is the top-left cell, so one can stand inside and
+     * reach over. Only placeables with sizes are wider than a cell.
+     */
+    private function hangsOver(int $id, int $right, int $bottom): bool
+    {
+        $sized = collect(config('sultanate.placeables'))->where('sizes', true);
+
+        return DB::table('tiles')->leftJoin('buildings', 'buildings.tile_id', '=', 'tiles.id')
+            ->where('town_id', $id)->where('type', '!=', 'empty')
+            ->get(['x', 'y', 'type', 'size', 'building_type'])
+            ->contains(function ($t) use ($sized, $right, $bottom) {
+                $n = $sized->contains(fn ($p) => $p['tile'] === $t->type && $p['building'] === $t->building_type)
+                    ? config("sultanate.sizes.{$t->size}.footprint", 1)
+                    : 1;
+
+                return $t->x + $n > $right || $t->y + $n > $bottom;
+            });
     }
 
     /**

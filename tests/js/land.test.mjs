@@ -210,7 +210,7 @@ const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from
     assert.deepEqual(purchase.fields(stats), { treasury: 5040, buy: [1] });
 
     // Replies to saves sent before the click say nothing about it.
-    for (const land of [{ owned: START, asked: [] }, { owned: START, asked: [2] }, null]) {
+    for (const land of [{ owned: START, asked: [] }, { owned: START, asked: [2] }]) {
         assert.deepEqual(purchase.settle(stats, land), { id: 1, result: 'waiting' });
     }
     assert.equal(stats.treasury, 3040);
@@ -225,6 +225,15 @@ const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from
     assert.equal(stats.treasury, 3040, 'the price comes back');
     assert.equal(purchase.waiting(), false);
     assert.equal(purchase.settle(stats, { owned: START, asked: [2] }), null, 'and only once');
+
+    // A reply with no land at all is from a server that takes no price for any:
+    // waiting on it would post saves back to back until a reload.
+    for (const land of [null, undefined]) {
+        purchase.reserve(stats, 2, 3000);
+        assert.deepEqual(purchase.settle(stats, land), { id: 2, result: 'refused' }, `land: ${land}`);
+        assert.equal(stats.treasury, 3040);
+        assert.equal(purchase.waiting(), false);
+    }
 }
 
 /* ── a click while a save is on the wire still gets its own save soon ──── */
