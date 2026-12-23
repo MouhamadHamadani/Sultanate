@@ -3,6 +3,8 @@
  * population milestone, on the starting square of a generated map. Fails when a milestone is more than 25%
  * off its target day; `tick.arrivals` in config is what to tune. Also fails when
  * the goal rewards add up to 15% or more of the tax taken on the way to 1,000.
+ * Then reports, without judging them, the same days for a player who ignores
+ * every demand and for one who sets Low tax.
  *
  *     node scripts/pacing.mjs
  *
@@ -15,22 +17,33 @@
  * unfed souk would collect half; the run fails if the player ever has one, or
  * ever goes into debt.
  *
+ * From Village it keeps a city hall, and it meets every demand: before the next
+ * plot it buys, one at a time, the schools, hakims and mosques that leave no
+ * served house unreached. It demolishes a house to make room for one when that
+ * reaches at least two more houses than any free cell does, or no free cell
+ * reaches any. The tax setting is Normal.
+ *
  * It buys one plot at a time together with everything that plot needs first, or
  * nothing until it can afford all of it. A plot that river or hill cuts off from
- * the column or from its well, or lies under, is left empty. It buys no land and
+ * the column or from its well, or lies under, is left empty, and so is one whose
+ * new souk no grove can reach. It buys no land and
  * clicks infinitely fast: any number of purchases between two days.
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Grid } from '../resources/js/game/grid.js';
-import { tick, advanceDecay } from '../resources/js/game/tick.js';
+import { tick, advanceDecay, taxSetting } from '../resources/js/game/tick.js';
+import { activeNeeds, isUnlocked } from '../resources/js/game/progression.js';
 
 const cwd = fileURLToPath(new URL('..', import.meta.url));
 const php = (code) => JSON.parse(execFileSync('php', ['-r', code], { cwd }));
 
 const config = php("echo json_encode(require 'config/sultanate.php');");
-const { placeables, sizes, tick: K, world: W } = config;
+const { placeables, sizes, ranks, tick: K, world: W } = config;
+
+// The city hall and whatever meets a demand.
+const CIVIC = Object.keys(placeables).filter((id) => placeables[id].hall || placeables[id].meets);
 
 /** The ground Town::startFor gives a new town for this terrain seed. */
 const groundFor = (seed) => php(`
@@ -54,7 +67,7 @@ const MAX_DAYS = 5000;
 const ORDER_KEPT = 60;
 const BAND = 4; // rows per band: road, houses, channel, houses
 
-function play({ terrain, owned, square: [x0, y0, x1, y1] }) {
+function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLevel = 'normal' } = {}) {
     const grid = new Grid({
         w: W.map, h: W.map, placeables, sizes, defaultSize: config.default_size,
         world: { terrain, block: W.block, owned, bought: 0, priceStep: W.price_step, riverReach: W.river_reach },
@@ -96,7 +109,77 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }) {
 
     const houseCells = [...plots]; // a grove may also take one the player skipped
     let groves = 0;
+    let civicBuilt = 0;
+    let demolished = 0;
     const inReach = (a, b, r) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 <= r * r;
+
+    /**
+     * The house cell where a building of this radius reaches most of `wanted`,
+     * which outweigh any number of plots still to come and not in `mask`.
+     * `price` counts against a cell, in thousandths of a house (free cells only,
+     * unless told), and a cell reaching fewer than `least` of `wanted` is passed
+     * over. Undefined when no cell is left.
+     */
+    function site(cells, radius, mask, wanted, { price = (p) => (grid.isFree(p.x, p.y) ? 0 : Infinity), least = 0 } = {}) {
+        let at;
+        let top = -Infinity;
+        for (const p of cells) {
+            const cost = price(p);
+            if (cost === Infinity) continue;
+            const n = wanted.filter((w) => inReach(p, w, radius)).length;
+            if (n < least) continue;
+            const s = 1000 * n - cost
+                + plots.filter((q) => !mask[grid.idx(q.x, q.y)] && grid.isFree(q.x, q.y) && inReach(p, q, radius)).length;
+            if (s > top) [at, top] = [p, s];
+        }
+        return at;
+    }
+
+    /**
+     * The city hall once it unlocks, then one demand building at a time until
+     * every served house is reached. 'built', 'saving' (buy nothing else first),
+     * or null when nothing is wanted.
+     */
+    function buildCivic() {
+        const buy = (tool, at) => {
+            const cost = grid.costOf(tool);
+            if (stats.treasury < cost) return 'saving';
+
+            if (grid.at(at.x, at.y).type === 'residential') {
+                grid.clear(at.x, at.y);
+                demolished++;
+            }
+            assert(grid.place(at.x, at.y, tool), `could not place ${tool} at ${at.x},${at.y}`);
+            stats.treasury -= cost;
+            civicBuilt += cost;
+            return 'built';
+        };
+
+        if (!grid.hall() && isUnlocked(placeables.city_hall, stats.population, ranks)) {
+            // Its ground does not matter: the far end, out of the way.
+            return buy('city_hall', houseCells.findLast((p) => grid.isFree(p.x, p.y)));
+        }
+
+        for (const need of meet ? activeNeeds(placeables, stats.population, ranks) : []) {
+            const reached = grid._demandMask(need);
+            const missed = grid.homes().filter((h) => h.served && !reached[grid.idx(h.x, h.y)]);
+            if (!missed.length) continue;
+
+            const tool = CIVIC.find((id) => placeables[id].meets === need);
+            const at = site(houseCells, placeables[tool].radius, reached, missed, {
+                // A house may make way, at the price of one and a half reached.
+                price: (p) => {
+                    if (grid.isFree(p.x, p.y)) return 0;
+                    return grid.at(p.x, p.y).type === 'residential' ? 1500 : Infinity;
+                },
+                least: 1,
+            });
+            assert(at, `no ${tool} site reaches the house at ${missed[0].x},${missed[0].y}`);
+            return buy(tool, at);
+        }
+
+        return null;
+    }
 
     /** Deal with the next plot. False when there is none, or it cannot be afforded yet. */
     function buildNext() {
@@ -151,18 +234,9 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }) {
         const bare = (p) => !ordered[grid.idx(p.x, p.y)];
         const exposed = grid.homes().filter(bare);
         if (bare(plot) && 100 - K.order_penalty_per_uncovered * (exposed.length + 1) < ORDER_KEPT) {
-            const radius = placeables.watchtower.radius;
-            // Standing houses (and this one) outweigh any number of future plots.
-            const score = (at) => 1000 * [...exposed, plot].filter((p) => inReach(at, p, radius)).length
-                + plots.filter((p) => bare(p) && grid.isFree(p.x, p.y) && inReach(at, p, radius)).length;
-
-            let best = plot; // nowhere else left: the tower takes this plot
-            let top = -1;
-            for (const p of plots) {
-                if (p === plot || !grid.isFree(p.x, p.y) || taken(p)) continue;
-                const s = score(p);
-                if (s > top) [best, top] = [p, s];
-            }
+            // Nowhere else left: the tower takes this plot.
+            const others = plots.filter((p) => p !== plot && !taken(p));
+            const best = site(others, placeables.watchtower.radius, ordered, [...exposed, plot]) ?? plot;
             buys.push([best.x, best.y, 'watchtower']);
         }
 
@@ -190,7 +264,12 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }) {
                 grid.clear(p.x, p.y);
                 return false;
             });
-            assert(at, `no grove can reach the souks near ${souk.x},${souk.y}`);
+            if (!at) {
+                // Nowhere left for one: this plot is left empty, like one the
+                // terrain cuts off, rather than opening a souk that goes unfed.
+                for (const [bx, by] of buys) grid.clear(bx, by);
+                return Boolean(plots.shift());
+            }
             buys.push([at.x, at.y, 'date_grove']);
             left = unfed();
         }
@@ -211,15 +290,25 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }) {
     let taxed = 0; // up to the last milestone, where the loop stops
     let groveUpkeep = 0; // likewise
     let lowest = stats.treasury;
+    let civicPaid = 0; // up to the last milestone, like the groves'
+    let unmetDays = 0;
+    const civicCount = (id) => grid.cells.filter((c) => grid.placeableAt(c) === placeables[id]).length;
+    const civicUpkeep = () => CIVIC.reduce((sum, id) => sum + civicCount(id) * grid.upkeepOf(id), 0);
     while (stats.tick_count < MAX_DAYS && stats.population < MILESTONES.at(-1)) {
-        while (buildNext());
+        for (;;) {
+            const civic = buildCivic();
+            if (civic === 'saving' || (!civic && !buildNext())) break;
+        }
 
         const before = stats.population;
         advanceDecay(grid, K);
         // This player never loses anyone, so the peak is the population.
-        const day = tick(grid, { ...stats, peak: before }, K);
+        const needs = activeNeeds(placeables, before, ranks);
+        const day = tick(grid, { ...stats, peak: before, needs, taxLevel }, K);
         taxed += day.income;
         groveUpkeep += groves * grid.upkeepOf('date_grove');
+        civicPaid += civicUpkeep();
+        unmetDays += Number(day.demandFactor < 1);
         stats = {
             treasury: day.treasury,
             population: day.population,
@@ -229,12 +318,13 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }) {
 
         // The player's promises: never in debt, every souk supplied, every house
         // watered, roaded and taxed, order kept.
-        assert(stats.treasury >= 0, `in debt (${stats.treasury}) on day ${day.tick_count}`);
+        // Only judged for the run held to the targets; the others report it.
+        if (meet && taxLevel === 'normal') assert(stats.treasury >= 0, `in debt (${stats.treasury}) on day ${day.tick_count}`);
         lowest = Math.min(lowest, stats.treasury);
         assert(grid.sources('tax').every((s) => grid.isFed(s.x, s.y)), `unfed souk on day ${day.tick_count}`);
         assert.equal(day.water_pct, 100);
         assert.equal(day.served, grid.homes().length);
-        assert.equal(day.income, day.served * K.tax_per_watered_home);
+        assert.equal(day.income, day.served * Math.round(K.tax_per_watered_home * taxSetting(grid, K, taxLevel).tax));
         assert(day.order_level >= ORDER_KEPT, `order ${day.order_level} on day ${day.tick_count}`);
         assert(day.population >= before && day.population <= day.capacity, `population on day ${day.tick_count}`);
 
@@ -246,15 +336,21 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }) {
                     net: day.income - day.upkeep,
                     groves,
                     groveUpkeep: groves * grid.upkeepOf('date_grove'),
+                    civicUpkeep: civicUpkeep(),
+                    civic: CIVIC.map((id) => `${civicCount(id)} × ${placeables[id].label}`).join(', '),
                 };
             }
         }
 
-        // Map full and everyone moved in.
-        if (!plots.length && stats.population === before) break;
+        // Map full and everyone moved in. Slowed arrivals can bring nobody on a day.
+        if (!plots.length && stats.population >= day.capacity) break;
     }
 
-    return { grid, stats, reached, taxed, lowest, groveSpend: { build: groves * grid.costOf('date_grove'), upkeep: groveUpkeep } };
+    return {
+        grid, stats, reached, taxed, lowest, unmetDays, demolished,
+        groveSpend: { build: groves * grid.costOf('date_grove'), upkeep: groveUpkeep },
+        civicSpend: { build: civicBuilt, upkeep: civicPaid },
+    };
 }
 
 const rewards = config.goals.reduce((sum, goal) => sum + goal.reward.coins, 0);
@@ -262,7 +358,7 @@ const rewards = config.goals.reduce((sum, goal) => sum + goal.reward.coins, 0);
 const misses = [];
 for (const seed of SEEDS) {
     const ground = groundFor(seed);
-    const { grid, stats, reached, taxed, lowest, groveSpend } = play(ground);
+    const { grid, stats, reached, taxed, lowest, unmetDays, demolished, groveSpend, civicSpend } = play(ground);
     const [x0, y0, x1, y1] = ground.square;
     let blocked = 0;
     for (let y = y0; y < y1; y++) {
@@ -289,9 +385,27 @@ for (const seed of SEEDS) {
             + `and ${groveSpend.upkeep} in upkeep, ${(100 * (groveSpend.build + groveSpend.upkeep) / taxed).toFixed(1)}% of the tax. At ${MILESTONES.at(-1)} people: ${last.groveUpkeep} a day against a net of `
             + `${last.net} (${(100 * last.groveUpkeep / last.net).toFixed(1)}%), treasury ${last.treasury}.`);
     }
+    if (last) {
+        console.log(`City hall and demand buildings up to then: ${last.civic}; ${civicSpend.build} to build and `
+            + `${civicSpend.upkeep} in upkeep, ${(100 * (civicSpend.build + civicSpend.upkeep) / taxed).toFixed(1)}% of the tax. At ${MILESTONES.at(-1)} people: `
+            + `${last.civicUpkeep} a day against a net of ${last.net}, ${(100 * last.civicUpkeep / (last.net + last.civicUpkeep)).toFixed(1)}% of the surplus before it.`);
+    }
+    console.log(`Days with a demand unmet: ${unmetDays}. Houses demolished to make room: ${demolished}.`);
     console.log(`Never in debt: the treasury ends no day below ${lowest}.`);
     console.log(`Goal rewards ${rewards} of ${taxed} tax: ${(100 * rewards / taxed).toFixed(1)}%.`);
     assert(rewards < 0.15 * taxed, `seed ${seed}: goal rewards ${rewards} are 15% or more of ${taxed} tax`);
+
+    const runs = [
+        ['Demands met, Normal tax', { reached, lowest, stats }],
+        ['Every demand ignored, Normal tax', play(ground, { meet: false })],
+        ['Demands met, Low tax', play(ground, { taxLevel: 'low' })],
+    ];
+    console.log(`\n| Day of each population | ${MILESTONES.join(' | ')} | Treasury at the end | Lowest |`);
+    console.log(`|---|${MILESTONES.map(() => '---:|').join('')}---:|---:|`);
+    for (const [name, run] of runs) {
+        const days = MILESTONES.map((m) => run.reached[m]?.day ?? '-').join(' | ');
+        console.log(`| ${name} | ${days} | ${run.stats.treasury} | ${run.lowest} |`);
+    }
 
     for (const m of MILESTONES) {
         const day = reached[m]?.day;

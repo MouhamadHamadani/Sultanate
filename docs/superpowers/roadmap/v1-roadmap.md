@@ -106,7 +106,10 @@ is merged by Mouhamad.
    Settled with Mouhamad on 2026-12-23: school, health and faith are asked for from
    Village, Town and City, and an ignored demand slows new arrivals. The watchtower
    and hakim serve as police and clinic; the library moves to batch 6.
-   *Prompt: `BATCH-5-PROMPT.md`.*
+   *Prompt: `BATCH-5-PROMPT.md`.* Built; the browser checks are not yet done
+   (`REPORT.md` §9 item 8). School upkeep was lowered to 12 by the pacing script.
+   The demand buildings take 32 to 55% of a late town's surplus, so money still
+   piles up, and Low tax can bankrupt a small town (§11 5a, owner's call).
 6. **Atmosphere and depth.** Day/night visual clock, research tree, events.
 7. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
    engine; bilingual text if decided; launch checklist (hosting, accounts, error

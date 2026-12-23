@@ -422,3 +422,28 @@ throwaway towns; the one box left open is in §9 item 7.
   `SaveCeilings`.
 - `scripts/pacing.mjs` buys date groves and fails on an unfed souk or a debt.
   Producers take 2–3% of a late town's net, so the late surplus still has no sink.
+
+## Batch 5: civic life (2026-12-23)
+
+Branch `v1-batch-5-civic`. Rules and figures are in `REPORT.md` §6 ("Demands",
+"The city hall and the tax setting"), §7 and §10; open items in §11 (5a–5f).
+**Not yet checked in a browser** (§9 item 8).
+
+- **Residents ask for services:** learning (school) from Village, health (hakim)
+  from Town, faith (mosque) from City, by the peak. A building names what it
+  answers with `meets`; `activeNeeds()` lists them and `Grid#demands` counts the
+  served houses reached, empty ones included.
+- **The only effect is on the arrivals cap**, from `tick.unmet_demand_floor`
+  (0.5) to 1. Pass `stats.needs` and `stats.taxLevel` to `tick`; `today()` in
+  `main.js` does, and neither goes into `stats`.
+- **A city hall** (`hall`, `limit: 1`) holds the census and the tax setting
+  (`tick.tax_levels`, 0.8 / 1 / 1.2). Read it through `taxSetting`: it is Normal
+  without a hall. The setting is `state.tax_level`, client-owned, so **every save
+  must post it** or the stored one is dropped.
+- **Old towns have a grace**, `state.demands_from` (server-owned, set by
+  migration).
+- The server prices a layout with a hall at High tax and logs a second hall.
+- School upkeep is 12, tuned by `scripts/pacing.mjs`, which now builds the civic
+  buildings and also reports ignored demands and Low tax. On two of three maps
+  its Low tax player goes broke (§11 5a). Demand buildings take 32–55% of a late
+  town's net.
