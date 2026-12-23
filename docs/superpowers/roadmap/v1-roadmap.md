@@ -99,7 +99,7 @@ is merged by Mouhamad.
   never a Livewire component. State crosses only through the boot JSON (in) and
   `POST /api/towns/{town}/save` (out).
 - Every game number lives in `config/sultanate.php` and reaches the client through
-  the boot JSON. Nothing hard-coded in JS. `config/sultanate.php` is CRLF: keep it.
+  the boot JSON. Nothing hard-coded in JS. `config/sultanate.php` is LF: keep it.
 - `save.js` treats **any** 4xx as fatal and stops autosaving. The save endpoint
   clamps or ignores; it never rejects an honest-looking payload.
 - Numbers are simulation-verified, not guessed: tests or a script prove the

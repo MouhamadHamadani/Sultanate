@@ -11,7 +11,7 @@ Generated 2026-08-12 against the working tree and the live dev database.
 ## 1. Verify it yourself
 
 ```bash
-php artisan test        # 129 passing, 654 assertions (2026-12-23); see §9
+php artisan test        # 183 passing, 900 assertions (2026-12-23); see §9
 npm test                # 4 self-checks (grid/tick, geometry, thumbnails, progression)
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
@@ -115,6 +115,8 @@ tick_count      int unsigned     MUL
 save_version    int unsigned           optimistic concurrency
 last_saved_at   timestamp NULL
 fallen_at       timestamp NULL         set once when a survival town falls; final
+state           json                   default '{}'  versioned, empty until batch 2
+state_version   smallint unsigned      default 1
 created_at / updated_at
 ```
 
@@ -135,7 +137,13 @@ connected_to_water tinyint(1)
 connected_to_road  tinyint(1)            orthogonal neighbour check, no pathfinding
 decay              tinyint unsigned      0 sound … 240 collapsed
 size               enum(small, medium, large)   default medium
+level              tinyint unsigned             default 1   houses and souks, 1-3
 ```
+
+`level` and the two `towns.state*` columns come from the batch 1 migrations
+(`2026_12_23_100000_add_state_to_towns_table`,
+`2026_12_23_100100_add_level_to_tiles_table`). `level` sits beside `size` for the
+same reason `size` is on `tiles`.
 
 `size` lives on `tiles`, not on `buildings`, because housing — the main user of
 the size system — carries no `Building` row at all. Putting it on `buildings`
@@ -396,6 +404,26 @@ immediately — that is the alarm — but past half decay the render starts fall
 off the walls in patches and the parapet loses teeth, so a quarter in trouble
 looks wrong from across the map before any number moves.
 
+### Homeless residents leave
+If more people live in a town than its houses have room for, a share of the
+overflow (`tick.homeless_leave_share`, 0.25, rounded up) leaves each day. Room
+counts every house, dry and collapsed ones included, so ordinary neglect empties
+a town at exactly the speed it did before: only removing houses creates
+overflow. It applies in both modes (a relaxed town cannot fall either way).
+
+This closes a dodge: with no houses at all nothing used to shrink, so clearing
+every house froze the population and the fall never started. With everything
+demolished, 36 people take 11 days to leave, 120 take 15, 1,000 take 22 and
+5,000 take 28. That is not quicker than neglect (a town of small houses loses one
+person per house per day and is empty in about 12); it only has to reach zero.
+
+The player is told. While more people live in a town than its houses hold, the
+alert card says how many have no home (it takes the place of the quarter
+diagnosis); with no house at all in a town that can fall, it adds that the town
+falls after `fall.grace_days` empty days. A town that can fall and is opened with
+people but no house starts paused with the same warning, so one saved frozen
+before this change does not drain away unseen.
+
 ### Modes, ranks and the fall
 
 Phase one (2026-12-22/23) gives a town a mode, a ladder to climb and, in one
@@ -474,8 +502,9 @@ save is an ordinary one — a 4xx here would be fatal to the client.
   strip, `w-52`, in the top bar). Crossing a rung during play shows a banner that
   hides after 6 s; loading an already-ranked town shows none. Locked build
   buttons are disabled and say "Unlocks at {rank} ({n} population)".
-- **The gate is client-side.** The server does not check a placeable's rank
-  (§11 item 3b already said the same of the large tier). See §11 item 4b.
+- **The gate is enforced by the client.** Since batch 1 the server also checks
+  rank, size and level on every new build, but in shadow mode: it logs and stores
+  the build anyway (see "What was built" below and §11 item 4b).
 
 **Save ceilings: clamp, never reject.** `App\Support\SaveCeilings` (pure maths, no
 database, request or clock) bounds what an autosave may claim by what an honest
@@ -486,13 +515,15 @@ tick constants. `TownSaveController` stores `min(posted, ceiling)` and logs
 | Field | Ceiling |
 |---|---|
 | `tick_count` | stored + elapsed seconds × (1000 / `tick.ms_per_day`) × `max_speed` + `slack_ticks`; elapsed runs from `last_saved_at`, or `created_at` before the first save |
-| `treasury` | stored + ticks gained × the larger daily-tax maximum of the stored and posted layouts × `treasury_slack` |
+| `treasury` | stored + ticks gained × the daily-tax maximum × `treasury_slack` − the cost of what was built since the stored save. The tax maximum is taken over the stored tiles plus the newly bought ones |
 | `population` | the lower of stored + ticks gained × growth per tick (every home at full category bonus) and the capacity of the more generous layout; never below the stored figure |
 | `peak_population` | the same population ceiling; examined only when the posted peak is above the stored one |
 
-Only *increases* are limited — a figure that went down is always accepted — and
-the server counts the whole catalog's categories and every home as earning, so
-the ceiling is an upper bound that honest play does not reach.
+For ticks and population only *increases* are limited. The treasury is different
+since batch 1: a save that bought something must show the coins gone, so a figure
+lower than the stored one can still be clamped. The server counts the whole
+catalog's categories and every home as earning, so the income part is an upper
+bound that honest play does not reach.
 
 *Why clamp and not reject:* `save.js` treats every 4xx as fatal and stops
 autosaving for the session, so a refusal on a bad estimate (a throttled tab, a
@@ -515,6 +546,67 @@ Offline time counts toward the ceilings, so the bound is elapsed time plus the
 posted layout: the boards are bounded, not cheat-proof.
 Day length is `config('sultanate.tick.ms_per_day')` (2000) because the server now
 needs the same number the loop uses.
+
+### Building levels
+Houses and the three souks can be upgraded from level 1 to 3 in the inspector.
+The numbers are in §7. Level 2 needs Village, level 3 needs Town (peak
+population, like every other lock). A building must also be working: a house
+watered, roaded and standing; a souk with at least one standing house in reach.
+There is no refund and no downgrade. Levels behave the same in relaxed and
+survival.
+
+A souk's level also raises the tax of the houses it covers (+10% at level 2,
++20% at level 3). The best covering souk wins; bonuses never stack, so more
+stalls still do not multiply money.
+
+**The server checks cost and rank, not the working condition.** Whether a house
+is watered or a souk has a customer is the client's sim; the server does not
+replay it (§11 item 4m).
+
+Level is a column on the anchor tile. A posted tile with no `level` is stored as
+1, so only a client older than this batch could strip upgrades, and such a tab
+cannot own any without first being refused with a 409.
+
+### Town state
+`towns.state` is a JSON object with a version beside it, for progress that later
+batches add (goals first). `App\Support\TownState` is pure: a schema of allowed
+keys, each owned by the client or the server, an upgrade chain between versions,
+and a sanitiser that drops what it does not know and caps the size at
+`save_limits.state_max_bytes` (16 KB), applied to client keys only. Server keys
+are kept as stored, and a stored version newer than the code's is left alone.
+Nothing is ever rejected. The schema is
+empty today, so every town stores `{}`.
+
+### What was built: spend accounting and shadow checks
+On every autosave the server diffs the posted tiles against the stored ones
+(`App\Support\SaveSpend`). A tile counts as bought when its placeable, size or
+level differs; an upgrade costs the step, anything else the full price, because
+nothing is ever refunded. That spend comes off the treasury ceiling, so a
+request cannot add a building and keep the money.
+
+**Why honest play lands at or under the ceiling.** An honest client's treasury is
+the stored figure, plus tax on the days that passed, minus upkeep, minus every
+purchase. Purchases it kept are exactly what the diff charges (the same rounding
+as the client's), and purchases it did not keep only lower the client's figure.
+Tax, residents, growth and peak are bounded by every house that was standing at
+either end of the window: the stored tiles plus the new ones (a house only raised
+a level counts once, at the new level), so building replacements before
+demolishing the old houses is covered. Tests pin buying, buying and demolishing inside one
+window, upgrading, several purchases at once, a negative treasury, and the exact
+paused case.
+
+**What it cannot see.** Income is bounded, not replayed. A building put up and
+torn down between two saves is in neither picture; torn down and rebuilt the same
+on the same cell it is not charged. Rank is judged at the peak as of the save,
+not at the moment of building. A contrived window at top speed (build, earn for
+days, tear down, and buy something else, all between two saves) could still be
+clamped.
+
+**Legality is shadow only.** New builds outside the grid, overlapping another
+footprint, above their rank, size gate or level gate are logged as
+`save invalid` with the town and coordinates, and stored unchanged.
+`save_validation.enforce` is `false`; §11 item 4n lists what to fix before
+turning it on.
 
 ---
 
@@ -605,6 +697,48 @@ the largest legal town is wide. It is not a win button — 9,350 to build and
 418/day to run, against roughly 780/day gross from a 78-house town, and gated at
 600 population. It is the end of a ladder that is priced consistently all the way
 up, and it is cheaper per covered cell to build several small ones.
+
+### Building levels
+
+| | step price (× catalog cost at that size) | residents | tax paid | upkeep | souk reach | souk tax bonus | rank |
+|---|---|---|---|---|---|---|---|
+| level 1 | — | ×1 | ×1 | ×1 | ×1 | — | Hamlet |
+| level 2 | 0.75 | ×1.5 | ×1.5 | ×1.5 | ×1.25 | +10% | Village |
+| level 3 | 1.0 | ×2 | ×2 | ×2 | ×1.5 | +20% | Town |
+
+A small house: 60 to build, then 45 and 60 to upgrade; 12 → 18 → 24 residents,
+10 → 15 → 20 tax, 2 → 3 → 4 upkeep. A small souk: 220, then 165 and 220; reach
+4 → 5 → 6; upkeep 5 → 8 → 10 (rounded per building).
+
+**Payback is deliberately slower than building.** A new house repays in 7.5 days.
+The step to level 2 repays in 11.25 and the step to level 3 in 15, on every size,
+because an upgrade needs no land, road, channel, souk or patrol. `EconomyTest`
+pins both figures. A souk's reach grows no faster than its price (radius² stays
+under the cumulative cost), the same rule the size tiers follow.
+
+### Pacing baseline (2026-12-23, measured before tuning)
+
+`node scripts/pacing.mjs` plays a scripted new survival town with the real grid
+and tick: small tier, hamlet placeables, no upgrades, one plot at a time with
+what it needs.
+
+| map | 100 pop | 300 pop | 600 pop | 1000 pop |
+|---|---|---|---|---|
+| small 16×14 | day 4 | day 11 | day 20 | day 30 |
+| medium 24×20 | day 4 | day 10 | day 21 | day 31 |
+| large 34×28 | day 4 | day 10 | day 20 | day 31 |
+
+A day is 2 seconds at 1×, so day 20 is 40 seconds. The script buys between days,
+as a paused player could, and counts no clicking or thinking time: these are best
+cases, and a real player is limited by the roughly 200 placements, not by the
+economy. Read the day column.
+
+**All the climbs are too fast; none is too slow.** Village on day 4 is the worst:
+the meat and wool souks unlock before the opening is finished. City on day 20
+means the top of the ladder arrives in under a minute of clock time. Treasury
+stays low throughout (185 to 770), so money does bind, only briefly. Upgrades
+give coins a second use but were not part of this run. Nothing was tuned in this
+batch; this table is what a later one should be measured against.
 
 ### Where the money shows up
 The economy above was always real; for a long time it was not **legible**. A well
@@ -723,6 +857,31 @@ The `mode` / `fallen_at` migration was run, rolled back and run again on the dev
 MySQL database; all five existing towns came out `survival` / `NULL`.
 The leaderboard label fix made after that added one test: **129 / 654** on SQLite.
 
+Batch 1, measured on 2026-12-23 against branch `v1-batch-1-foundation`:
+`php artisan test` **183 passed, 900 assertions** (SQLite); `npm test` all four
+scripts; `npm run build` clean; `node scripts/pacing.mjs` matching §7. On the dev
+MySQL database the migrations ran, the level migration was rolled back one step
+and re-applied, and the 8 towns and 4,296 tiles were unchanged.
+
+Checked by hand in the app's built-in Chromium against the built bundle, on two
+throwaway towns (`B1 Survival`, `B1 Relaxed`):
+
+| Check | Result |
+|---|---|
+| Upgrade button: cost, gain, coins spent, level kept across reload | PASS |
+| Disabled reasons: rank lock, not enough coins, needs water and a road, no house in reach, max level | PASS |
+| A real double-click buys one level | PASS |
+| Demolish stays put while the button above it changes state | PASS |
+| Extra floor drawn on upgraded buildings; build-panel thumbnails | PASS |
+| Ledger balances with upgraded houses (upkeep rows = footer, net = top bar) | PASS |
+| Tampered save (treasury +500,000, unpaid large house, unpaid level 3): treasury stored as 11,310 (the ceiling, above the honest 9,757), `save clamped` and `save invalid` logged, builds kept | PASS |
+| Honest play at 1x and 8x, building and upgrading, both modes: no `save clamped` or `save invalid` line | PASS |
+| Ruin shows no Level row; homeless card; town with no house opens paused | PASS |
+| Short window (600 px): inspector scrolls, alert visible | PASS after a fix |
+| Touch input, other browsers, widths under 1280 px | COULD NOT CHECK |
+
+Honest play on the test machine found one older bug, 4q in §11.
+
 What these cover is the rules and the endpoint. What they do not cover is
 anything that needs a DOM or a GPU — those were checked by hand, under "NOT
 verified", item 5.
@@ -822,10 +981,9 @@ verified", item 5.
    the seven existing rows already use. The ledger *is* verified end to end,
    because it is plain DOM behind a button and needs no raycast.
 
-2. **The save-conflict client branch was never exercised end to end.** The server
-   side has four tests including the stale-tab scenario; the client's 409
-   handling is verified by reading and by asserting the takeover panel exists.
-   Triggering it for real needs two authenticated browser sessions.
+2. **The save-conflict client branch has no automated test.** The server side has
+   four tests including the stale-tab scenario. The client's takeover panel was
+   seen in a browser on 2026-12-23, though not from a second tab: see §11 item 4q.
 
 3. **No load testing.** The autosave rewrites the whole grid every 15s. Fine at
    480 tiles and one player; unmeasured beyond that.
@@ -926,6 +1084,10 @@ verified", item 5.
 | **Ranks derive from peak population** | Rank is the highest rung whose `min_pop` the peak has reached. Computing it from live population would make it flicker — a town that shrank would lose rungs, and a ranking system that takes away what it gave punishes exactly the player who just had a bad week. Ranks gate *new placement* only and never remove what stands. It reuses the `min_pop` pattern the size tiers already had; an achievements or quests system would have been a content system for the same effect. The ladder is a placeholder to be tuned against the economy tests. |
 | **Relaxed towns are excluded from both leaderboards** | A record set with no risk is not comparable to one set with it, and a relaxed town can hold its peak forever. Rather than a separate relaxed board (a second thing to maintain, and two boards that would each have to explain themselves), relaxed towns are simply not ranked: `ranked: false`. Still listed on the owner's dashboard, still playable. |
 | **The client posts `peak_population` and the server clamps it** | Originally the peak was `max(stored, posted population)`, so a peak reached and lost inside one 15 s autosave window was never seen, and after a reload the rank and the large tier could re-lock. The client now posts its in-memory peak, and the server runs it through the same population ceiling, but only when it is above the stored peak: an honest client re-posts its peak on every save, including after the town has shrunk below it, and clamping and logging those would drown the `save clamped` signal. Stored peak = `max(stored, clamped posted peak, clamped population)`. It also makes the fall check consistent: a town that really peaked at 40 and then emptied inside one window is not refused for a server-side peak under 12. See §6 for what this does and does not guarantee. |
+| **Homeless people leave at a quarter of the overflow a day** | Closes the demolish-everything dodge (old item 4j) with one rule in one place. Houses of any state count as room, so neglect is unchanged. It has to reach zero, not be quick. |
+| **Upgrades pay back slower than new houses** | 11.25 and 15 days against 7.5. An upgrade needs no land or services, so at equal payback it would always be the better buy and the map would stop mattering. |
+| **Income, capacity and peak ceilings use stored plus newly bought tiles** | "The larger of the two layouts, minus spend" clamps an honest player who builds replacements before demolishing (19 small houses to 4 medium: 63 coins over). The union only loosens the bound in a window where something was also bought and charged. |
+| **Legality checks log before they refuse** | A false positive would take a building from an honest player. The logs from real play decide when `enforce` can be turned on. |
 | **The large tier unlocks on peak, not current population** | The spec puts the large tier inside "City", and ranks come from peak. Gating the tier on live population would leave a town that dipped below 600 holding the mosque but not the plots, and would make a rank-based unlock list lie. `sizes.large.min_pop` is now compared with `peak` in `main.js`; the number is unchanged. |
 
 ---
@@ -999,10 +1161,10 @@ verified", item 5.
 
    Known gaps left by that work, all accepted for phase one:
 
-4b. **Ranks are enforced in the browser only.** A doctored payload can still place
-   buildings above its rank (and above the large tier's gate). The server
-   ceilings bound the *numbers* (ticks, treasury, population, peak), not which
-   placeables a layout contains — same posture as 3b and 3d.
+4b. **Ranks are enforced in the browser only, for now.** A doctored payload can
+   still place buildings above its rank. Since batch 1 the server detects it (and
+   the large tier's gate, and footprint overlap, so 3b and 3d too) and logs
+   `save invalid`, but stores it: see 4n.
 
 4c. **The empty-day counter is not persisted.** It lives in memory, so reloading
    during the 5 grace days restarts the count and postpones the fall. The rule is
@@ -1037,12 +1199,10 @@ verified", item 5.
 4i. **Saved tile sizes shift when tier footprints change** — already item 3c, and
    unchanged by phase one; not repeated here.
 
-4j. **OWNER DECISION: demolishing every house freezes the population.** In
-   `tick.js`, `shrinking = all.length - growing`, so with no housing at all
-   nothing shrinks. A dying town that still has people can clear its houses,
-   never reach 0, avoid the fall, pay almost no upkeep and keep climbing the
-   "longest surviving" board. The sim rule predates phase one and was left
-   unchanged; whether homeless people should leave is the owner's call.
+4j. **Demolishing every house no longer freezes the population** (batch 1,
+   §6 "Homeless residents leave"). Built without the owner's confirmation of the
+   rule. Left open: keeping one large collapsed house still leaves room for 132
+   people, who then leave at one a day at no upkeep.
 
 4k. **An honest save can clamp at 8×.** Latency jitter between two autosaves can
    use up `slack_ticks` (10); it self-heals within a save and leaves a false
@@ -1050,6 +1210,40 @@ verified", item 5.
 
 4l. **Recommended follow-up:** commit a stub-DOM run of `main.js` + `save.js`
    (fall flush, saver stop, relaxed never falls). So far these were one-off runs.
+4m. **The server does not check that an upgraded building was working.** Cost and
+   rank only.
+
+4n. **Before `save_validation.enforce` is turned on.** The client is never told
+   that a build was dropped, so it re-posts it and is logged on every save, and
+   the player keeps a building that vanishes on reload with the coins spent.
+   Putting back a demolished large building can land it over legal tiles built
+   since. A rank-gated build can be flagged if the population ceiling had clamped
+   an honest peak (a building bought or upgraded and demolished again inside one
+   window is in neither layout, so it is not counted). And the peak that judges
+   legality is computed from the posted layout, illegal tiles included, so a
+   doctored save can partly unlock its own rank: judge the peak on the legal
+   layout first. Watch the logs from real play first.
+
+4o. **For batch 2, the state container.** Laravel's global middleware trims
+   strings and turns `""` into null inside `state`; an empty nested map comes back
+   as `[]`; `TownState::defaults()` is not applied at boot yet; and the first real
+   key needs an HTTP test that a server-owned value survives a client's post.
+
+4p. **Small things left from batch 1.** A town that is growing and over capacity
+drops to capacity in one tick (older than this batch, faster than the homeless
+share). The level 2 floor does not raise the two-storey house variant, and added
+floors hide some roof props. The `level` field makes a save about 8% larger,
+which lowers the tile count at which the on-close `keepalive` save can still be
+sent (the browser's 64 KB cap; large maps were already near it). Demolishing and
+rebuying on the same cells counts both towards the population bound.
+
+4q. **Reloading a running town can stop its autosave (older than batch 1).** The
+new page is served before the old page's `pagehide` save arrives, so it holds a
+stale `save_version`. Its first autosave gets a 409, the "saved from another
+session" panel appears with one tab open, and the play since the reload is lost.
+Reproduced twice on 2026-12-23; `save.js` and the version check are unchanged by
+batch 1. A paused town with nothing unsaved reloads cleanly.
+
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
 
 ---
@@ -1064,28 +1258,31 @@ app/Livewire/Leaderboard.php          36
 app/Models/User.php                   39
 app/Livewire/Auth/Register.php        45
 app/Livewire/Auth/Login.php           53
-routes/web.php                        80
 resources/js/game/hero.js             81
 resources/js/game/save.js             83
+routes/web.php                        85
 app/Livewire/TownDashboard.php        88
-resources/js/game/progression.js     103
-app/Models/Town.php                  104
+app/Models/Town.php                  107
 resources/js/game/thumbnails.js      113
-app/Support/SaveCeilings.php         159
+app/Support/TownState.php            130
+resources/js/game/progression.js     156
+scripts/pacing.mjs                   159
 database/seeders/DatabaseSeeder.php  167
-resources/js/game/tick.js            243
-app/Http/Controllers/TownSaveCtrl    293
-resources/js/game/buildings.js       398
-config/sultanate.php                 551
-resources/js/game/grid.js            664
-resources/js/game/scene.js           669
-resources/js/game/main.js            832
-                             total  4,882 lines
+app/Support/SaveCeilings.php         202
+app/Support/SaveSpend.php            248
+resources/js/game/tick.js            329
+app/Http/Controllers/TownSaveCtrl    359
+resources/js/game/buildings.js       427
+config/sultanate.php                 603
+resources/js/game/scene.js           670
+resources/js/game/grid.js            760
+resources/js/game/main.js            909
+                             total  5,930 lines
 
-tests/                              3,949 lines
+tests/                              5,501 lines
 ```
 
-Roughly 0.81 lines of test per line of source (re-counted 2026-12-23), concentrated on the things that
+Roughly 0.93 lines of test per line of source (re-counted 2026-12-23), concentrated on the things that
 are hard to check by eye: the water/tick arithmetic, the geometry, and the save
 endpoint. The upkeep-visibility addendum added ~265 lines of source and ~135 of
 test, and computed nothing new — every figure it puts on screen was already
@@ -1099,3 +1296,7 @@ Phase one (modes, ranks, the fall, save ceilings) added `app/Support/SaveCeiling
 `TownSaveController`, `Town`, `TownDashboard`, `Leaderboard`, `routes/web.php`,
 `config/sultanate.php`, `tick.js`, `main.js` and `game.blade.php`. The line counts
 above are re-measured, so they also pick up growth that predates phase one.
+
+Batch 1 (foundation) added `app/Support/SaveSpend.php`, `app/Support/TownState.php`,
+`scripts/pacing.mjs`, the `2026_12_23_*` migrations for town state and tile level,
+and the tests `SaveSpendTest` and `TownStateTest`.
