@@ -107,6 +107,29 @@ class TownSaveTest extends TestCase
         }
     }
 
+    /** The day the supply rule starts is the server's: a save can neither set, move nor remove it. */
+    public function test_a_save_cannot_set_or_remove_the_supply_grace(): void
+    {
+        $town = $this->townSavedAgo(15);
+        $houses = array_map(fn ($x) => ['x' => $x] + $this->house(), range(0, 9));
+        $save = fn (array $extra) => $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($houses, $extra))
+            ->assertOk();
+
+        $save(['state' => ['supply_from' => 999999]]);
+        $this->assertArrayNotHasKey('supply_from', $town->refresh()->state);
+
+        // Judging the goals rewrites `state`, so start again with none met.
+        $town->forceFill(['state' => ['supply_from' => 141]])->save();
+
+        foreach ([[], ['state' => ['supply_from' => 999999]], ['state' => ['supply_from' => null]], ['state' => []]] as $extra) {
+            $save($extra);
+            $this->assertSame(141, $town->refresh()->state['supply_from']);
+        }
+
+        $this->assertContains('homes_10', $town->state['goals_done']);
+    }
+
     /** After a code rollback the stored state has keys this code cannot know: leave it be. */
     public function test_a_state_from_a_newer_version_is_not_overwritten(): void
     {

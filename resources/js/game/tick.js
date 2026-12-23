@@ -97,17 +97,29 @@ export function taxOf(grid, cell, K, trade = 1) {
 }
 
 /**
+ * The share of its tax a souk with no supplies collects on day `tick_count`: all
+ * of it before `supplyFrom`, a town's grace (`state.supply_from`), and
+ * `unsupplied_tax_share` from that day on. With no `supplyFrom` the rule applies.
+ * Everything on screen asks this with the day the next tick starts from, so it
+ * agrees with that tick.
+ */
+export const supplyShare = (K, { tick_count, supplyFrom }) =>
+    (tick_count < (supplyFrom ?? 0) ? 1 : (K.unsupplied_tax_share ?? 1));
+
+/**
  * The most people who may arrive in town on `day`, from config's `tick.arrivals`
  * bands of `[from_population, newcomers_per_10_days]`. Days differ by one so
  * that any ten of them add up to the band's figure.
  *
  * `goods[g]` is how many served houses trade good `g` reaches. Each good adds
  * `b` of the rate, over at most as many houses as the rate has people in ten
- * days, so it only ever adds: a house no souk reaches changes nothing.
+ * days, so it only ever adds: a house no souk reaches changes nothing. Only the
+ * `most` goods that reach the most houses count.
  */
-export function arrivalsOn(day, population, table, goods = [], b = 0) {
+export function arrivalsOn(day, population, table, goods = [], b = 0, most = Infinity) {
     const per10 = table.findLast(([from]) => population >= from)[1];
-    const total = per10 + b * goods.reduce((n, homes) => n + Math.min(homes * 10, per10), 0);
+    const best = [...goods].sort((x, y) => y - x).slice(0, most);
+    const total = per10 + b * best.reduce((n, homes) => n + Math.min(homes * 10, per10), 0);
     // Divided last, so whole rates stay whole: no float drift across days.
     const by = (d) => Math.floor((d * total) / 10);
 
@@ -142,9 +154,10 @@ export function homelessAlert(grid, K, { population, peak, canFall, fall }) {
 /**
  * `stats.peak`, optional, is the most people the town has held. Regrowth up to it
  * is not capped, and the daily loss is scaled by how full it ever made the houses.
+ * `stats.supplyFrom`, optional, is the first day an unfed souk collects short.
  */
 export function tick(grid, stats, K) {
-    const trade = grid.tradeCoverage(); // 0 where no souk reaches
+    const trade = grid.tradeCoverage(supplyShare(K, stats)); // 0 where no souk reaches
     const ordered = grid.coverage('order');
     // One mask per trade good. Merged tax coverage cannot answer "how many
     // different goods reach this house", which is the whole mechanic.
@@ -190,7 +203,7 @@ export function tick(grid, stats, K) {
             goodHomes[g]++;
             reaching++;
         });
-        pool += 1 + (K.growth_bonus_per_category ?? 0) * reaching;
+        pool += 1 + (K.growth_bonus_per_category ?? 0) * Math.min(reaching, K.max_growth_goods ?? Infinity);
     }
 
     // Blight counts against order whether the house is standing or fallen.
@@ -233,7 +246,7 @@ export function tick(grid, stats, K) {
     let population = stats.population + K.growth_per_tick * growth - loss;
     if (population > stats.population) {
         const arrivals = K.arrivals
-            ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, goodHomes, K.growth_bonus_per_category ?? 0)
+            ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, goodHomes, K.growth_bonus_per_category ?? 0, K.max_growth_goods)
             : Infinity;
         population = Math.min(population, capacity, Math.max(stats.peak ?? 0, stats.population + arrivals));
     }
@@ -279,14 +292,15 @@ export function tick(grid, stats, K) {
  * is no next level. A house is quoted at its potential — residents and tax as
  * if served, at the souk bonus it has now or 1x. A souk is quoted as the change
  * in the town's income and in its own reach. The grid is left as it was.
+ * `stats` gives the day and `supplyFrom`, as for tick().
  */
-export function previewUpgrade(grid, x, y, K) {
+export function previewUpgrade(grid, x, y, K, stats = { tick_count: 0 }) {
     const a = grid.anchorOf(x, y);
     if (!a || grid.upgradeCost(a.cell) === null) return null;
 
     const { cell } = a;
     const home = cell.type === 'residential';
-    const bonus = grid.tradeCoverage()[grid.idx(a.x, a.y)] || 1;
+    const bonus = grid.tradeCoverage(supplyShare(K, stats))[grid.idx(a.x, a.y)] || 1;
 
     const measure = () => {
         if (home) {
@@ -298,8 +312,8 @@ export function previewUpgrade(grid, x, y, K) {
             };
         }
 
-        // Only `income` is read, which does not depend on the stats passed in.
-        const out = tick(grid, { treasury: 0, population: 0, order_level: 100, tick_count: 0 }, K);
+        // Only `income` is read, which of the stats depends on the day alone.
+        const out = tick(grid, { treasury: 0, population: 0, order_level: 100, ...stats }, K);
         return {
             residents: 0,
             tax: out.income,

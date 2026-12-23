@@ -155,6 +155,13 @@ return [
     'starting_treasury' => 3000,
 
     /*
+     * Days of full tax a town founded before the supply rule gets to build its
+     * producers, counted from the day it is on when migrated (`state.supply_from`).
+     * A town founded afterwards gets none.
+     */
+    'supply_grace_days' => 100,
+
+    /*
      * Every placeable the BUILD panel offers.
      *
      *   tile     - what Tile.type becomes when this is placed
@@ -727,6 +734,19 @@ return [
          * solvent.
          */
         'growth_bonus_per_category' => 0.15,
+
+        /*
+         * Supply. A souk with no producer of its good joined to it by road
+         * collects this share of its tax; 1 would switch the rule off.
+         */
+        'unsupplied_tax_share' => 0.5,
+
+        /*
+         * The most trade goods that speed growth, per house and for the whole
+         * town. There are four; a fourth earns no more than three, so the
+         * pacing above holds.
+         */
+        'max_growth_goods' => 3,
 
         /*
          * Visible decline. A neglected house takes 16 to 48 days to fall,

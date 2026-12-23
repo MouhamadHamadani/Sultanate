@@ -6,7 +6,7 @@
  * DOM diffing and a continuous rAF loop cannot share a page.
  */
 import { Grid } from './grid.js';
-import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade } from './tick.js';
+import { tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare } from './tick.js';
 import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker } from './progression.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
@@ -62,6 +62,10 @@ const stats = {
     tick_count: boot.town.tick_count,
 };
 
+// What tick.js prices a day with. `supplyFrom` is the server's and is kept out
+// of `stats`, which is posted with every save.
+const today = () => ({ ...stats, supplyFrom: boot.state.supply_from });
+
 /*
  * The most people this town has ever held. Rank and every unlock read this and
  * never `stats.population`, so a bad week cannot take back what was earned. It
@@ -86,7 +90,7 @@ const RANKUP_MS = 6000; // how long the rank-up banner and the goal notice stay
 
 // Seed the HUD's derived figures without advancing anything — only the
 // water/capacity/income fields are read from this first call.
-let derived = tick(grid, stats, K);
+let derived = tick(grid, today(), K);
 let deltas = { water: null, order: null, population: null };
 let tool = null;
 /*
@@ -413,7 +417,7 @@ function paintInspector() {
         if (ruined) return 'Nothing — collapsed';
         if (!cell.watered || !cell.roaded) return 'Not served';
         // The same mask tick() collects against, not a second reading of it.
-        const trade = grid.tradeCoverage()[grid.idx(x, y)];
+        const trade = grid.tradeCoverage(supplyShare(K, today()))[grid.idx(x, y)];
         if (!trade) return 'Outside souk reach';
 
         return `${taxOf(grid, cell, K, trade)}/day`;
@@ -486,7 +490,7 @@ function paintUpgrade() {
     btn.classList.toggle('invisible', home && cell.decay >= K.ruined_at);
 
     const reason = upgradeBlocker(grid, x, y, purse());
-    const gain = previewUpgrade(grid, x, y, K); // null at the top level
+    const gain = previewUpgrade(grid, x, y, K, today()); // null at the top level
     btn.disabled = reason !== null;
     btn.innerHTML = [
         gain ? `<span class="block">Upgrade to level ${grid.levelOf(cell) + 1} — ${grid.upgradeCost(cell)}</span>
@@ -742,7 +746,7 @@ function cancel() {
  * the instant it lands — waiting for the next tick reads as a broken button.
  */
 function refreshAfterEdit() {
-    derived = tick(grid, stats, K);
+    derived = tick(grid, today(), K);
     stats.order_level = derived.order_level;
     scene.rebuild();
     saver.touch();
@@ -1051,11 +1055,14 @@ function frame(now) {
             // the same tick that caused it.
             const { collapsed } = advanceDecay(grid, K, { ruin: boot.modeRules.ruin });
 
-            derived = tick(grid, { ...stats, peak }, K);
+            derived = tick(grid, { ...today(), peak }, K);
             stats.treasury = derived.treasury;
             stats.population = derived.population;
             stats.order_level = derived.order_level;
             stats.tick_count = derived.tick_count;
+            // As the grace ends, the day just counted paid in full and the next
+            // will not: the ledger and top bar must say what the inspector says.
+            if (stats.tick_count === boot.state.supply_from) derived.income = tick(grid, today(), K).income;
             peak = Math.max(peak, stats.population);
 
             deltas = {

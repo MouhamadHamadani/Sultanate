@@ -68,6 +68,8 @@ Route::middleware('auth')->group(function () {
                 'defaultSize' => config('sultanate.default_size'),
                 'levels' => config('sultanate.levels'),
                 'tick' => config('sultanate.tick'),
+                // `state.supply_from` less this is the day a town got its grace.
+                'supplyGraceDays' => config('sultanate.supply_grace_days'),
                 'saveUrl' => route('towns.save', $town),
             ],
         ]);

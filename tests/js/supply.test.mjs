@@ -1,9 +1,11 @@
 /**
- * Supply: which souks a producer reaches by road. Run with:
+ * Supply: which souks a producer reaches by road, and what an unfed one costs.
+ * Run with:
  *   node tests/js/supply.test.mjs
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
+import { tick, supplyShare, previewUpgrade, arrivalsOn } from '../../resources/js/game/tick.js';
 
 // Trimmed mirror of config/sultanate.php.
 const souk = (category) => ({
@@ -17,6 +19,10 @@ const producer = (building, supplies, extra = {}) => ({
 const P = {
     road: { tile: 'road', building: null, radius: null, role: null, cost: 10, upkeep: 0 },
     housing: { tile: 'residential', building: null, radius: null, role: null, cost: 60, upkeep: 2, sizes: true, faces: true, levels: true },
+    channel: { tile: 'water', building: null, radius: null, role: null, cost: 25, upkeep: 1 },
+    well: { tile: 'service', building: 'well', radius: 9, role: 'water', cost: 350, upkeep: 10 },
+    souk_meat: souk('meat'),
+    souk_wool: souk('wool'),
     souk_dates: souk('dates'),
     souk_fish: souk('fish'),
     date_grove: producer('date_grove', 'dates'),
@@ -30,6 +36,7 @@ const SIZES = {
 };
 const LEVELS = {
     1: { households: 1, tax: 1, upkeep: 1, radius: 1, trade: 1 },
+    2: { households: 1.5, tax: 1.5, upkeep: 1.5, radius: 1.25, trade: 1.4, cost: 1.5 },
     3: { households: 2, tax: 2, upkeep: 2, radius: 1.5, trade: 1.2 },
 };
 
@@ -212,6 +219,109 @@ const feedingAt = (g, x, y) => g.feeding.get(g.idx(x, y)) ?? 0;
     for (const row of rows) assert.deepEqual(Object.keys(row), keys);
 
     assert.equal(build({ tiles: rows }).isFed(2, 1), true, 'and comes back on load');
+}
+
+/* ── money: an unfed souk collects half ───────────────────────────────── */
+
+const K = {
+    tax_per_watered_home: 10,
+    residents_per_home: 12,
+    order_penalty_per_uncovered: 2,
+    order_floor_for_growth: 40,
+    growth_per_tick: 1,
+    decline_per_tick: 1,
+    ruined_at: 240,
+    growth_bonus_per_category: 0.15,
+    unsupplied_tax_share: 0.5,
+    max_growth_goods: 3,
+};
+const stats = (more = {}) => ({ treasury: 0, population: 12, order_level: 100, tick_count: 0, ...more });
+
+// One served house at (3,1) and a date souk on its road; `fed` adds the grove.
+const market = (fed = false) => {
+    const g = build();
+    put(g, 'well', 0, 0);
+    for (let x = 1; x <= 3; x++) put(g, 'channel', x, 0);
+    put(g, 'housing', 3, 1);
+    street(g, 2, 0, 8);
+    put(g, 'souk_dates', 5, 1);
+    if (fed) put(g, 'date_grove', 8, 1);
+    return g;
+};
+const income = (g, more) => tick(g, stats(more), K).income;
+
+{
+    assert.equal(income(market(false)), 5);
+    assert.equal(income(market(true)), 10);
+
+    assert.equal(supplyShare(K, { tick_count: 0 }), 0.5, 'no day named: the rule applies now');
+    assert.equal(supplyShare({}, { tick_count: 0 }), 1, 'no constant: nothing is taken');
+
+    assert.equal(income(market(), { tick_count: 99, supplyFrom: 100 }), 10, 'the last day of grace');
+    assert.equal(income(market(), { tick_count: 100, supplyFrom: 100 }), 5, 'the day the rule starts');
+
+    // A town migrated on day 40 collects in full for exactly 100 ticks.
+    let s = stats({ tick_count: 40, supplyFrom: 140 });
+    let full = 0;
+    const g = market();
+    for (let i = 0; i < 130; i++) {
+        const day = tick(g, s, K);
+        full += day.income === 10;
+        s = { ...s, tick_count: day.tick_count };
+    }
+    assert.equal(full, 100);
+}
+
+/* ── the upgrade preview prices what the next tick will ───────────────── */
+for (const [x, y, during, after] of [[3, 1, 5, 3], [5, 1, 4, 2]]) { // the house, then the souk
+    for (const [tickCount, gain] of [[99, during], [100, after]]) {
+        const day = { tick_count: tickCount, supplyFrom: 100 };
+        const g = market();
+        const before = income(g, day);
+        assert.equal(previewUpgrade(g, x, y, K, stats(day)).tax, gain);
+        assert.equal(g.upgrade(x, y), true);
+        assert.equal(income(g, day) - before, gain);
+    }
+}
+
+/* ── growth counts at most three goods ────────────────────────────────── */
+{
+    const ten = (goods, most) => Array.from({ length: 10 }, (_, d) => arrivalsOn(d, 0, [[0, 29]], goods, 0.15, most))
+        .reduce((a, b) => a + b);
+    assert.equal(ten([1, 5, 4, 9], 3), ten([9, 5, 4]), 'the three largest');
+    assert.ok(ten([1, 5, 4, 9]) > ten([9, 5, 4]));
+
+    const town = (goods) => {
+        const g = build();
+        put(g, 'well', 0, 0);
+        for (let x = 1; x <= 3; x++) {
+            put(g, 'channel', x, 0);
+            put(g, 'housing', x, 1);
+        }
+        street(g, 2, 0, 8);
+        goods.forEach((good, i) => put(g, `souk_${good}`, 2 + i, 3));
+        return g;
+    };
+    const grown = (goods, more = {}) => {
+        const g = town(goods);
+        let population = 0;
+        for (let day = 0; day < 10; day++) {
+            population = tick(g, stats({ population, tick_count: day }), { ...K, ...more }).population;
+        }
+        return population;
+    };
+    const three = ['meat', 'wool', 'dates'];
+    const four = [...three, 'fish'];
+
+    // Per house: three homes at 1.45 grow by 4 a day, at 1.6 they would grow by 5.
+    const firstDay = (goods) => tick(town(goods), stats({ population: 0 }), K).population;
+    assert.equal(firstDay(three), 4);
+    assert.equal(firstDay(four), 4);
+
+    // And the town-wide cap on newcomers takes three goods, not four.
+    const capped = { arrivals: [[0, 10]] };
+    assert.equal(grown(four, capped), grown(three, capped));
+    assert.ok(grown(four, { ...capped, max_growth_goods: 4 }) > grown(three, capped), 'the case can tell them apart');
 }
 
 console.log('supply self-check passed');

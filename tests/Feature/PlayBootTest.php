@@ -63,6 +63,18 @@ class PlayBootTest extends TestCase
         $this->assertSame(config('sultanate.modes.'.config('sultanate.default_mode')), $boot['modeRules']);
     }
 
+    public function test_boot_carries_the_supply_rule_and_its_grace(): void
+    {
+        $boot = $this->boot();
+
+        $this->assertSame(100, $boot['supplyGraceDays']);
+        $this->assertSame(0.5, $boot['tick']['unsupplied_tax_share']);
+        $this->assertSame(3, $boot['tick']['max_growth_goods']);
+        $this->assertArrayNotHasKey('supply_from', $boot['state']);
+
+        $this->assertSame(250, $this->boot(null, ['state' => ['supply_from' => 250]])['state']['supply_from']);
+    }
+
     public function test_the_page_carries_the_rank_hooks_main_js_binds_to(): void
     {
         $user = User::factory()->create();
