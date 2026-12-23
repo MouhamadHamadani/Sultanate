@@ -117,6 +117,7 @@ last_saved_at   timestamp NULL
 fallen_at       timestamp NULL         set once when a survival town falls; final
 state           json                   default '{}'  versioned; the goal keys (§6 "Goals")
 state_version   smallint unsigned      default 1
+map             json NULL              terrain, owned land (§6 "The map"); NULL is an open grid
 created_at / updated_at
 ```
 
@@ -126,6 +127,11 @@ test suite, not read back from a live MySQL. Existing towns take `mode =
 'survival'` from the column default, because they were all founded under the
 rules that name now. `peak_population` is described under "Modes, ranks and the
 fall" in §6, including exactly what is and is not guaranteed about it.
+
+`map` (migration `2026_12_23_130000_add_map_to_towns_table`) is `{seed, terrain,
+block, owned, bought}`, plus `was` on a town that was moved onto its map. For such
+a town `grid_w` and `grid_h` are the map's size, and every cell has a tile row,
+owned or not: 2,500 on a 50×50 map.
 
 ### `tiles`
 ```
@@ -194,7 +200,8 @@ Water floods out of each well **along channel tiles only**, spending at most the
 well's radius in steps. A house is fed when it is orthogonally adjacent to a wet
 tile. Consequence: a road does not conduct water, and cutting one channel tile
 severs everything downstream — measured on a real save, cutting a single tile
-took a town from 74% to 6% water.
+took a town from 74% to 6% water. Since batch 3 the river feeds channels too
+("River water" below).
 
 ### A house needs a road as well as water
 Water is necessary and no longer sufficient. A dwelling counts as *served* — the
@@ -604,7 +611,7 @@ shows the first open goal of each.
 
 13 goals, **5,350 coins** in all. `scripts/pacing.mjs` fails if that reaches 15%
 of the tax the scripted player takes on the way to 1,000 people; today it is
-0.3% to 1.1%. Rubble counts as neither a house nor an upgraded building. Both
+0.3% on each of the three pacing maps. Rubble counts as neither a house nor an upgraded building. Both
 modes have the same goals and the same pay.
 
 **Paid exactly once.** Coins live in the client's treasury, so the server cannot
@@ -625,6 +632,66 @@ finds the id already retired. A forged `claimed` adds nothing: only a pending id
 counts. A fallen town is never paid. The migration
 `2026_12_23_120000_mark_goals_already_met` marks what existing towns had already
 met as done, paying nothing; run it with nobody playing.
+
+### The map
+A new town is founded on a 50×50 map (`config('sultanate.world')`) with a river
+and a few hills, and owns the middle 30×30: blocks 6, 7, 8, 11, 12, 13, 16, 17
+and 18 of the 25 blocks of 10×10. Founding asks for no size.
+
+A cell is buildable, river or hill (`.`, `r`, `h`; not `water`, which is the
+channel tile). Nothing stands on river or hill, roads and channels included, and
+there are no bridges. `App\Support\Terrain` (pure) generates it once, from a
+seed, and the string is stored on the town, so a later change to the generator
+leaves standing towns alone. The client gets it in the boot JSON as `world`;
+there is no generator in JS.
+
+- The river runs the length of the map, parallel to one side, 2 cells wide. Its
+  bank moves by at most one cell, at most once every `river_run` (4) cells. It
+  runs through or along the starting square and never cuts it.
+- 12 round hills are tried. One that would touch the river is left out; so, on a
+  new town, is one that would leave less than 80% of the starting square
+  buildable, split that square's buildable cells or cut them off from the river,
+  or leave a block with nothing to build on.
+
+A town with `map` NULL is an **open grid**: everything buildable, nothing to buy.
+`Town::startFor` makes one when a size is passed; the hero and most tests use it.
+
+**Towns from before maps** were moved by
+`2026_12_23_130100_move_towns_onto_maps`: a 50×50 map (larger if the town needed
+it), the old town in the middle, owning the starting nine blocks plus every block
+its old ground touches, free. River and hills appear only outside the box around
+those blocks, and `save_version` goes up so an open tab cannot write the old
+coordinates back. A house's shape and rot rate are hashed from its coordinates,
+so the boot JSON carries `world.origin` and a moved town keeps both.
+
+The migration's `down()` shrinks a town back only if it has bought no land and
+built nothing outside its old ground. Roll back with `--step=1`: see §11 4z.
+
+### Land
+A block can be bought once it shares an edge with an owned one (a corner does not
+count). The n-th block bought costs n × 2,000. Nothing is refunded and no save
+takes land away. The BUILD panel's "Buy land" outlines the blocks for sale with
+their price and asks before spending.
+
+**The server takes the price.** While a purchase waits, the client shows the
+price gone, but each save posts the treasury *without* that deduction and names
+the block (`buy: [id]`). The server clamps the treasury as usual, takes the price
+from the figure it is about to store, and replies `land: {owned, asked}`. The
+client adds the block when it is in `owned`, and refunds itself an id that is in
+`asked` but not owned. So a lost reply, a reload, a retry or a second tab cannot
+charge twice, and a forged purchase always costs the price (a forger can still
+post a treasury up to the save ceiling, as before). A block the town cannot have
+is skipped and logged `save land ignored`, never refused.
+
+A new build on unowned land, river or hill is logged `save invalid` like the
+other legality checks, and stored while `enforce` is off.
+
+### River water
+A channel orthogonally next to the river is wet and carries water as if a well
+stood beside it: the 9th channel from the bank is wet, the 10th dry. Wells still
+matter inland. Houses are never watered by the river directly, only by a channel.
+The flood keeps the most reach any source gives each cell, so wells and river can
+feed one run in any order, and the placement preview shows the same reach.
 
 ### What was built: spend accounting and shadow checks
 On every autosave the server diffs the posted tiles against the stored ones
@@ -742,7 +809,7 @@ against 11.0. Just under, never over: the 4 or 9 cells it stands on are the
 honest downside.
 
 One consequence worth naming: a **large mosque reaches 36 cells**, further than
-the largest legal town is wide. It is not a win button — 9,350 to build and
+the radius of anything else, on a map 50 wide. It is not a win button — 9,350 to build and
 418/day to run, against roughly 780/day gross from a 78-house town, and gated at
 600 population. It is the end of a ladder that is priced consistently all the way
 up, and it is cheaper per covered cell to build several small ones.
@@ -764,6 +831,15 @@ The step to level 2 repays in 11.25 and the step to level 3 in 15, on every size
 because an upgrade needs no land, road, channel, souk or patrol. `EconomyTest`
 pins both figures. A souk's reach grows no faster than its price (radius² stays
 under the cumulative cost), the same rule the size tiers follow.
+
+### Land
+
+| block bought | 1st | 2nd | 3rd | … | 16th | all 16 |
+|---|---|---|---|---|---|---|
+| price | 2,000 | 4,000 | 6,000 | … | 32,000 | **272,000** |
+
+Only bought blocks count towards the next price, never the free ones. A block is
+100 cells.
 
 ### Pacing baseline (2026-12-23, measured before tuning)
 
@@ -806,6 +882,20 @@ so **money stops binding**: tax is per house and the longer climb is long, and t
 scripted player sits on hundreds of thousands of coins by 1,000 people. It also
 means large plots no longer fill more slowly than small ones once a town is
 grown. Both are left for the owner (§11).
+
+Since batch 3 the script plays the starting square of generated maps (terrain
+seeds 1, 2 and 3), leaves empty the plots whose road, channel run or house cell
+is river or hill, and buys no land.
+
+| map | 100 pop | 300 pop | 600 pop | 1000 pop |
+|---|---|---|---|---|
+| seed 1 | day 30 | day 122 | day 296 | day 585 |
+| seed 2 | day 30 | day 122 | day 296 | day 585 |
+| seed 3 | day 30 | day 122 | day 296 | day 585 |
+
+The days match batch 2 because the arrivals cap still sets the pace. The player
+ends with 0.9 to 1.0 million coins, so all the land (272,000) takes only part of
+the late surplus.
 
 ### Where the money shows up
 The economy above was always real; for a long time it was not **legible**. A well
@@ -906,7 +996,11 @@ the illustration of it.
 | Auth, rate limiting, town founding, multi-town, hero pages | `AuthTest.php` | 14 |
 | Economy invariants, size-tier invariants, souk-category invariants, per-tier footprint balance | `EconomyTest.php` | 14 |
 | Leaderboard metrics and exploits; relaxed towns on neither board | `LeaderboardTest.php` | 9 |
-| Town founding sizes, presets, bounds; mode picker, default and validation, mode badge, a fallen town's record and View link | `TownDashboardTest.php` | 18 |
+| Founding gives a map and offers no size; mode picker, default and validation, mode badge, a fallen town's record and View link | `TownDashboardTest.php` | 10 |
+| Terrain guarantees over 200 seeds, determinism, kept land, founding, the boot `world` | `WorldTest.php` | 8 |
+| Buying land: price, adjacency, paid once, junk ignored, builds on unowned land, river and hill | `LandTest.php` | 15 |
+| Moving old towns onto maps, rollback, a moved town's `origin` | `WorldMigrationTest.php` | 9 |
+| Placement on a map, river water and its reach, buying in the grid, the purchase client, a moved town's looks and decay | `tests/js/land.test.mjs` | assertion script |
 | Starter town viability, every watered house is roaded, categories demonstrated | `SeededTownTest.php` | 7 |
 | Mode defaults and `ranked` scope; hamlet can afford the core loop; every placeable names a rank on the ladder | `ModeTest.php` | 5 |
 | Boot JSON carries `modeRules`, ranks, fall and `fallen`; unknown stored mode falls back; the page carries the HUD hooks `main.js` binds to (rank strip, banner, fall card); no speed button faster than `save_limits.max_speed`; day length in the boot constants | `PlayBootTest.php` | 8 |
@@ -972,6 +1066,19 @@ on the built bundle (a copy of the app with its own SQLite database):
 | Fallen town shows no panel | PASS |
 | Level 3 goals, people goals past 300, lost reply and second tab | COULD NOT CHECK by hand (automated tests only) |
 | Touch input, other browsers, widths under 1100 px | COULD NOT CHECK |
+
+Batch 3, measured on 2026-12-23 against branch `v1-batch-3-world`:
+`php artisan test` **240 passed, 11,875 assertions** (SQLite); `npm test` all
+seven scripts; `node scripts/pacing.mjs` matching §7. The sim on a full 50×50 map
+(all 25 blocks owned, river in place), under node on the dev machine, medians:
+
+| town | tiles | `tick()` | `place()` | `serialize()` | tiles as JSON |
+|---|---|---|---|---|---|
+| 527 buildings | 1,017 | 0.57 ms | 0.30 ms | 0.02 ms | 136 KiB |
+| every open cell built (1,156 buildings) | 2,246 | 1.15 ms | 0.45 ms | 0.03 ms | 301 KiB |
+
+`advanceDecay()` is about 0.01 ms in both. Frame rate and server save time are
+not in these figures.
 
 What these cover is the rules and the endpoint. What they do not cover is
 anything that needs a DOM or a GPU — those were checked by hand, under "NOT
@@ -1185,6 +1292,13 @@ verified", item 5.
 | **The cap does not apply below the peak, and losses follow the peak's fill** | Found in review: with the cap on regrowth, one lapse in order took minutes to undo, and half-empty houses drained a town several times faster than before. The cap is there to pace the climb, not to punish a mistake. |
 | **Goal rewards are claimed by the client, not added by the server** | The client owns the treasury and overwrites it on every save, so coins added server-side would be lost. A claim retired in the same write as the treasury is exactly once without a second request. |
 | **Rewards left small against the new economy** | They matter in the first minutes and are decoration later. Larger ones would only add to a treasury that already piles up; the sink has to come first. |
+| **One map per town at full size, the player owning part of it** | Coordinates never change when land is bought, and the player sees what is for sale. Growing the grid instead would either move every saved coordinate or only let a town grow right and down. |
+| **Terrain generated once, in PHP, and stored** | One generator, testable over many seeds, and changing it never reshapes a standing town. |
+| **The server takes the price of land** | The first design had the client pay and the server cap the treasury, which charged an honest retry twice and gave a forger a free block. Posting the figure from before the price, and letting the server subtract it, is exactly once with no second endpoint. |
+| **The river bank moves at most once every `river_run` cells** | A bank that could step on every cell looks jagged, and terrain is stored for good. |
+| **The river waters channels only** | A house watered by standing near the river would skip the routing puzzle. |
+| **A moved town carries its old origin** | Its houses' shapes and rot rates are hashed from coordinates the move changed. |
+| **Rollback never shrinks bought land or buildings** | Keeping a bigger grid costs nothing; dropping paid land or buildings cannot be undone. |
 
 ---
 
@@ -1318,7 +1432,9 @@ verified", item 5.
    window is in neither layout, so it is not counted). And the peak that judges
    legality is computed from the posted layout, illegal tiles included, so a
    doctored save can partly unlock its own rank: judge the peak on the legal
-   layout first. Watch the logs from real play first.
+   layout first. Watch the logs from real play first. Since batch 3 there is one
+more: a land block can be granted out of income from homes that enforcement then
+drops, which leaves the treasury negative.
 
 4o. **The state container's quirks, for the next key.** Laravel's global
    middleware trims strings and turns `""` into null inside `state`; an empty
@@ -1329,7 +1445,8 @@ verified", item 5.
 4r. **Money has nothing to buy late in the climb** (batch 2, §7). The scripted
    player holds hundreds of thousands of coins at 1,000 people, the goal rewards
    are under 1.2% of its tax, and large plots no longer fill more slowly than
-   small ones. A sink (land, research, upkeep that grows) is the fix; owner's call.
+   small ones. Batch 3 added one sink, land (272,000 in all), which takes only part
+of it; research or upkeep that grows are still open, owner's call.
 
 4s. **Nothing on screen explains slow arrivals.** A town with empty, served
    houses grows by about one to four people a day and no panel says why.
@@ -1365,7 +1482,30 @@ the page twice. It also saves a town whose closing request is over the browser's
 64 KiB `keepalive` limit, on a reload or a later visit from the same tab.
 Closing the tab for good on such a town still loses up to 15 s (see 4p).
 
+4v. **A save that stops keeps the land price reserved on screen.** After a fatal
+4xx or a conflict no reply ever answers the purchase, so the coins stay off the
+shown treasury until a reload. Buy pressed after saving has already stopped does
+the same. Separately, a purchase reply can write over the "town has fallen"
+status line.
+
+4w. **A very large old town gets no river or hills.** A town 32 cells or more
+both ways touches all 25 blocks, so it owns the whole map. (31×31 owns 16.)
+
+4x. **A large building from before footprints that overhung the old edge** can
+reach land the town does not own, or terrain.
+
+4y. **An old town that reaches its block edge** may find a channel next to the
+new river carrying water it did not carry before.
+
+4z. **Roll the map migrations back with `--step=1` only.** Rolling back the
+earlier one too (`add_map_to_towns_table`) drops `towns.map`, terrain and owned
+land with it, and migrating again treats those towns as old ones.
+
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
+
+6. **One test fails on MySQL only** (not SQLite):
+`TownSaveTest::test_a_save_without_state_leaves_the_stored_state_alone` compares
+the stored JSON as text, and MySQL spaces it differently. It dates from batch 1.
 
 ---
 
@@ -1421,3 +1561,7 @@ above are re-measured, so they also pick up growth that predates phase one.
 Batch 1 (foundation) added `app/Support/SaveSpend.php`, `app/Support/TownState.php`,
 `scripts/pacing.mjs`, the `2026_12_23_*` migrations for town state and tile level,
 and the tests `SaveSpendTest` and `TownStateTest`.
+
+Batch 3 (world) added `app/Support/Terrain.php`, `app/Support/Land.php`,
+`resources/js/game/land.js`, the `2026_12_23_13*` map migrations, and the tests
+`WorldTest`, `LandTest`, `WorldMigrationTest` and `tests/js/land.test.mjs`.

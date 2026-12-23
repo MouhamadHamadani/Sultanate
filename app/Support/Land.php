@@ -54,8 +54,8 @@ class Land
      * Grant the blocks in `$ids`, in order, that the town can have: on the map,
      * not owned yet, sharing an edge with an owned block (one granted earlier in
      * the list counts) and affordable. The n-th block bought costs n x `$step`.
-     * Anything else is skipped, never refused: `$ids` is the client's, and it
-     * posts every block bought this session on every save.
+     * Anything else is skipped, never refused: `$ids` is the client's, and a
+     * save whose reply was lost names the same block again.
      *
      * @return array{?array, int} the map and the coins paid out of `$available`
      */

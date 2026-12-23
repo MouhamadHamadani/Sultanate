@@ -92,7 +92,9 @@ is merged by Mouhamad.
    Settled with Mouhamad on 2026-12-23: a 50×50 map per town, the middle 30×30
    owned at founding, 16 blocks of 10×10 to buy (2,000 coins, then 2,000 more
    each), and the river waters channels that touch it. No size choice at founding.
-   *Prompt: `BATCH-3-PROMPT.md`.*
+   *Prompt: `BATCH-3-PROMPT.md`.* Built: river and hills only (no mountains on
+   the map, only the ring outside it); existing towns were moved onto maps. All
+   the land costs 272,000, which takes only part of the late surplus.
 4. **Economy depth.** Producer buildings and supply connections for the souks,
    city hall (tax lever, census), residents' demands panel, more services (clinic
    or hospital, police, school, library).

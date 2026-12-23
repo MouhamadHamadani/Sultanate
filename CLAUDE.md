@@ -38,7 +38,7 @@ the two can't drift. Never hardcode a game number in JS; add it here.
   the camera/controls/raycasting. World-space distances (fog, camera max
   distance, pan bounds, the mountain ring) are derived from
   `span = max(grid.w, grid.h)`, not hardcoded — they have to scale because
-  town size is now chosen per-town, not fixed at 24×20.
+  grid size is per town (a 50×50 map, or an older or open grid), not fixed.
 - `main.js` — glue: boots the Grid + Scene, owns the rAF loop and the plain-
   DOM HUD bindings.
 - `save.js` — autosave client (debounced POST, conflict/takeover handling, and
@@ -374,3 +374,29 @@ Branch `v1-batch-2-goals`. Rules and figures are in `REPORT.md` §6 ("Population
 - **`goals_done` is never removed from.** A new goal is met retroactively by
   existing towns and paid, unless a migration baselines it (as
   `2026_12_23_120000_mark_goals_already_met` did for these).
+
+## Batch 3: world (2026-12-23)
+
+Branch `v1-batch-3-world`. Rules and figures are in `REPORT.md` §6 ("The map",
+"Land", "River water"), §7 and §10; open items in §11 (4v–4z, 6).
+
+- **A new town is a 50×50 map** with a river and hills, owning the middle 30×30;
+  the rest is bought in 10×10 blocks (`config('sultanate.world')`). There is no
+  size choice. `towns.map` NULL is an open grid (all buildable, nothing to buy):
+  `Town::startFor` with a size makes one, and the hero and most tests use it.
+- **Terrain is generated once, in PHP** (`App\Support\Terrain`) and stored. No
+  second generator in JS. The tile type `water` is the *channel*; terrain is
+  `.`, `r`, `h`.
+- **Block rules are in two places**, `App\Support\Land` and `Grid#blockAt` /
+  `buyable`: keep them in step. Placement goes through `Grid#isFree` (open ground
+  and empty); "is something standing here" is `Grid#isOccupied`.
+- **The server takes the price of land.** A save posts the treasury without the
+  price of the one block waiting (`land.js`), the server subtracts it, and the
+  reply says whether it was granted. Do not deduct it on the client before
+  posting: that charges twice.
+- **Moved towns have `world.origin`** (`grid.ox`/`oy`). Anything hashed from a
+  cell's coordinates must subtract it.
+- The river waters channels next to it as a well would; never a house directly.
+- Roll back the move migration with `--step=1` only (§11 4z).
+- `scripts/pacing.mjs` plays terrain seeds 1–3 (it needs `php` for the maps).
+  `town_sizes`, `town_size_bounds` and `grid` are gone from config.

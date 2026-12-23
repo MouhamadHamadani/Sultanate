@@ -102,9 +102,10 @@ class TownSaveController extends Controller
         // Ids of the goal rewards already in the posted treasury. Unvalidated
         // for the same reason; Goals::claim ignores what is not pending.
         $claimed = $request->input('claimed');
-        // Every block of land bought this session, in order. Unvalidated too;
-        // Land::buy skips what the town cannot have. The posted treasury still
-        // holds the price of any the client has had no answer for.
+        // Ids of the land blocks asked for; the client names the one block it is
+        // waiting on until a reply answers. Unvalidated too; Land::buy skips
+        // what the town cannot have. The posted treasury still holds the price
+        // of a block the client has had no answer for.
         $buy = $request->input('buy');
 
         $conflict = null;
