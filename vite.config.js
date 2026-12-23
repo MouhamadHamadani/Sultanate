@@ -3,7 +3,20 @@ import laravel from 'laravel-vite-plugin';
 import { bunny } from 'laravel-vite-plugin/fonts';
 import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig({
+// Keep the version in step with the import maps in game.blade.php and
+// layouts/app.blade.php.
+const THREE_CDN = 'https://unpkg.com/three@0.169.0/';
+
+export default defineConfig(({ command }) => ({
+    // `build.rollupOptions.external` below does nothing for `npm run dev`, which
+    // would look for Three.js in node_modules. Send it to the same files the
+    // import map names, so the addons and the game share one copy.
+    resolve: {
+        alias: command === 'serve' ? [
+            { find: /^three$/, replacement: `${THREE_CDN}build/three.module.js` },
+            { find: /^three\/addons\//, replacement: `${THREE_CDN}examples/jsm/` },
+        ] : [],
+    },
     plugins: [
         laravel({
             // app.* is the Livewire/Tailwind side. game/main.js is the render
@@ -35,4 +48,4 @@ export default defineConfig({
             ignored: ['**/storage/framework/views/**'],
         },
     },
-});
+}));
