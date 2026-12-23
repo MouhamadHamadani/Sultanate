@@ -11,6 +11,7 @@ import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgres
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
+import { createClaims } from './goals.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
@@ -109,15 +110,25 @@ try {
     throw e;
 }
 
+// Goal rewards this page has added to the treasury; every save names them.
+const claims = createClaims();
+
 const saver = createSaver({
     url: boot.saveUrl,
     version: boot.town.save_version ?? 0,
     payload: () => {
         fallSent = fallen;
+        const claimed = claims.ids();
         // `peak` is the in-memory high-water mark; the server clamps it like population.
-        return { ...stats, peak_population: peak, tiles: grid.serialize(), ...(fallen && { fallen: true }) };
+        return {
+            ...stats,
+            peak_population: peak,
+            tiles: grid.serialize(),
+            ...(claimed.length && { claimed }),
+            ...(fallen && { fallen: true }),
+        };
     },
-    onStatus: ({ ok, at, error }) => {
+    onStatus: ({ ok, at, error, reply }) => {
         // The fall is stored, so this session is done saving: the server refuses
         // any later write to a fallen town. Stopping here, not right after
         // flush(), is what lets a save that failed, or an ordinary one that was
@@ -127,6 +138,7 @@ const saver = createSaver({
             ? `SAVED ${new Date(at).toLocaleTimeString()}`
             : `SAVE FAILED — ${error}`;
         hud('save').style.color = ok ? '' : 'var(--color-rust)';
+        if (ok) pay(reply.goals);
     },
     onConflict: ({ message }) => {
         // Stop the clock too. Letting the sim run on in a session that can no
@@ -245,6 +257,26 @@ function declareFall() {
     showFallen();
     saver.touch();
     saver.flush();
+}
+
+/**
+ * Add the goal rewards waiting on the server to the treasury, once each. The
+ * next save carries the new treasury and names them, which retires them there.
+ */
+function pay(goals) {
+    // A fallen town is never paid, though its save replies can still list some.
+    if (fallen) return;
+
+    const rewards = claims.take(goals?.pending);
+    if (!rewards.length) return;
+
+    const coins = rewards.reduce((sum, r) => sum + r.reward, 0);
+    stats.treasury += coins;
+    saver.touch();
+    paint();
+    paintSizes();
+    paintUpgrade();
+    status(`goal reached: ${rewards.map((r) => r.title).join(', ')} — +${coins}`);
 }
 
 /** The design's decline card: the homeless, else the quarter that is failing, or hides. */
@@ -901,14 +933,18 @@ if (fallen) {
     // Already lost before this visit: nothing runs and nothing is ever saved.
     saver.stop();
     showFallen();
-} else if (emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall, grid.homes().length)) {
-    // Running would lose this town within seconds of opening it. Building works
-    // while paused, so hold the clock until the player starts it.
-    setSpeed(0);
-    const trouble = stats.population ? 'No house stands' : 'This town is empty';
-    status(`${trouble}. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
 } else {
-    setSpeed(1);
+    // Running would lose an emptied town within seconds of opening it. Building
+    // works while paused, so hold the clock until the player starts it.
+    const emptied = emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall, grid.homes().length);
+    setSpeed(emptied ? 0 : 1);
+    // After the speed, which would overwrite what it says, and before the
+    // warning, which must not be overwritten by it.
+    pay(boot.goals);
+    if (emptied) {
+        const trouble = stats.population ? 'No house stands' : 'This town is empty';
+        status(`${trouble}. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
+    }
 }
 paint();
 paintRank();

@@ -76,6 +76,34 @@ class Goals
     }
 
     /**
+     * Retire the pending rewards a save says it has added to its treasury, and
+     * say how many coins that was. `$claimed` is the client's and can be
+     * anything: only an id that is pending counts, and counts once.
+     *
+     * @return array{0: array, 1: int} the new state, and the coins
+     */
+    public static function claim(array $state, mixed $claimed): array
+    {
+        $pending = $state['goals_pending'] ?? null;
+        if (! is_array($pending) || ! is_array($claimed)) {
+            return [$state, 0];
+        }
+
+        $paid = array_filter($pending, fn ($id) => in_array($id, $claimed, true), ARRAY_FILTER_USE_KEY);
+        if (! $paid) {
+            return [$state, 0];
+        }
+
+        $state['goals_pending'] = array_diff_key($pending, $paid);
+        // An empty map would be stored as `[]`.
+        if (! $state['goals_pending']) {
+            unset($state['goals_pending']);
+        }
+
+        return [$state, (int) array_sum($paid)];
+    }
+
+    /**
      * What the client shows: the first open goal of each chain, and the rewards
      * waiting. Both in config order, which a JSON column does not preserve.
      */

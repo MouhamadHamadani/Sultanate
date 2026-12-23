@@ -9,6 +9,7 @@ use App\Support\TownState;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -263,6 +264,156 @@ class GoalsTest extends TestCase
 
         $this->save($town, $this->houses(10))->assertOk()->assertJsonPath('goals.pending', []);
 
+        $this->assertSame(['newer' => 1], $town->fresh()->state);
+        $this->assertSame(TownState::VERSION + 1, $town->fresh()->state_version);
+    }
+
+    /**
+     * A town that has just reached homes_10: 100 coins pending, none paid. The
+     * save posts high with no days passed, so the treasury stored is exactly the
+     * ceiling and any later rise can only come from a claim.
+     */
+    private function rewarded(?string $mode = null): Town
+    {
+        $town = $this->newTown($mode);
+        $this->save($town, $this->houses(10), ['treasury' => 999999])->assertOk();
+
+        return $town->refresh();
+    }
+
+    public function test_a_claim_pays_the_reward_once(): void
+    {
+        $town = $this->rewarded();
+        $before = $town->treasury;
+
+        $this->save($town, $this->houses(10), ['treasury' => $before + 100, 'claimed' => ['homes_10']])
+            ->assertOk()
+            ->assertJsonPath('goals.pending', []);
+
+        $this->assertSame($before + 100, $town->fresh()->treasury);
+        $this->assertSame(['goals_done' => ['homes_10']], $town->fresh()->state);
+
+        // Claimed again: nothing is pending, so nothing raises the ceiling.
+        $this->save($town, $this->houses(10), ['treasury' => $before + 200, 'claimed' => ['homes_10']])->assertOk();
+
+        $this->assertSame($before + 100, $town->fresh()->treasury);
+    }
+
+    public function test_a_claim_is_retired_when_the_client_also_sends_its_state(): void
+    {
+        $town = $this->rewarded();
+        $before = $town->treasury;
+
+        $this->save($town, $this->houses(10), [
+            'treasury' => $before + 100, 'claimed' => ['homes_10'],
+            'state' => ['goals_pending' => ['homes_10' => 100]],
+        ])->assertOk();
+
+        $this->assertSame(['goals_done' => ['homes_10']], $town->fresh()->state);
+        $this->assertSame($before + 100, $town->fresh()->treasury);
+    }
+
+    public function test_a_claim_of_nothing_pending_is_ignored(): void
+    {
+        $town = $this->rewarded();
+        $before = $town->treasury;
+
+        foreach (['homes_10', 7, true, null, [], ['people_1000', 'gone'], [1, false, null, ['homes_10']], ['a' => ['b' => 1]]] as $claimed) {
+            $this->save($town, $this->houses(10), ['treasury' => $before + 100, 'claimed' => $claimed])->assertOk();
+
+            $this->assertSame($before, $town->fresh()->treasury, json_encode($claimed));
+            $this->assertSame(['homes_10' => 100], $town->fresh()->state['goals_pending']);
+        }
+    }
+
+    public function test_a_forged_claim_does_not_raise_the_ceiling(): void
+    {
+        $town = $this->rewarded();
+        $before = $town->treasury;
+
+        $this->save($town, $this->houses(10), [
+            'treasury' => $before + 99999, 'claimed' => ['people_1000', 'homes_10', 'homes_10'],
+        ])->assertOk();
+
+        $this->assertSame($before + 100, $town->fresh()->treasury);
+    }
+
+    public function test_a_refused_claim_leaves_the_reward_pending(): void
+    {
+        $town = $this->rewarded();
+        $before = $town->treasury;
+        $claim = ['treasury' => $before + 100, 'claimed' => ['homes_10']];
+
+        $this->save($town, $this->houses(10), $claim + ['save_version' => $town->save_version - 1])->assertStatus(409);
+
+        $this->assertSame($before, $town->fresh()->treasury);
+        $this->assertSame(['homes_10' => 100], $town->fresh()->state['goals_pending']);
+
+        // The same request at the right version, then retried: paid once.
+        $this->save($town, $this->houses(10), $claim + ['save_version' => $town->save_version])->assertOk();
+        $this->save($town, $this->houses(10), $claim + ['save_version' => $town->save_version])->assertStatus(409);
+
+        $this->assertSame($before + 100, $town->fresh()->treasury);
+    }
+
+    public function test_a_claim_and_a_purchase_in_one_save_are_not_clamped(): void
+    {
+        $town = $this->rewarded();
+        // The eleventh house costs 60.
+        $after = $town->treasury + 100 - 60;
+        Log::spy();
+
+        $this->save($town, $this->houses(11), ['treasury' => $after, 'claimed' => ['homes_10']])->assertOk();
+
+        $this->assertSame($after, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_the_save_that_fells_a_town_retires_what_it_had_already_taken(): void
+    {
+        $town = $this->rewarded('survival');
+        $before = $town->treasury;
+        $town->update(['peak_population' => 20]);
+
+        // Taken while the town stood, and first reported by the save that fells it.
+        $this->save($town, $this->houses(10), ['treasury' => $before + 100, 'claimed' => ['homes_10'], 'fallen' => true])
+            ->assertOk();
+
+        $this->assertNotNull($town->fresh()->fallen_at);
+        $this->assertSame($before + 100, $town->fresh()->treasury);
+        $this->assertSame(['goals_done' => ['homes_10']], $town->fresh()->state);
+    }
+
+    public function test_a_fallen_town_is_never_paid(): void
+    {
+        $town = $this->rewarded('survival');
+        $before = $town->treasury;
+        $town->update(['peak_population' => 20]);
+        $this->save($town, $this->houses(10), ['treasury' => $before, 'fallen' => true])->assertOk();
+
+        $claim = ['treasury' => $before + 100, 'claimed' => ['homes_10']];
+        $this->save($town->refresh(), $this->houses(10), $claim + ['fallen' => true])->assertOk();
+        $this->save($town, $this->houses(10), $claim)->assertStatus(423);
+
+        $this->assertSame($before, $town->fresh()->treasury);
+        $this->assertSame(['homes_10' => 100], $town->fresh()->state['goals_pending']);
+    }
+
+    public function test_a_claim_on_a_newer_state_is_still_retired(): void
+    {
+        // Rolled back under an open tab: left pending, it would pay on every load.
+        $town = $this->newTown();
+        $town->forceFill([
+            'state' => ['newer' => 1, 'goals_pending' => ['homes_10' => 100]],
+            'state_version' => TownState::VERSION + 1,
+        ])->save();
+        $before = $town->treasury;
+
+        $this->save($town, [], ['treasury' => $before + 100, 'claimed' => ['homes_10']])
+            ->assertOk()
+            ->assertJsonPath('goals.pending', []);
+
+        $this->assertSame($before + 100, $town->fresh()->treasury);
         $this->assertSame(['newer' => 1], $town->fresh()->state);
         $this->assertSame(TownState::VERSION + 1, $town->fresh()->state_version);
     }

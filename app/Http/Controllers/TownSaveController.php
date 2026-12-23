@@ -98,11 +98,14 @@ class TownSaveController extends Controller
         // a 422, which is fatal to the client. TownState drops what it does not
         // allow, and anything that is not an array leaves the stored one alone.
         $state = $request->input('state');
+        // Ids of the goal rewards already in the posted treasury. Unvalidated
+        // for the same reason; Goals::claim ignores what is not pending.
+        $claimed = $request->input('claimed');
 
         $conflict = null;
         $fallenMeanwhile = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, &$conflict, &$fallenMeanwhile) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, &$conflict, &$fallenMeanwhile) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
@@ -142,8 +145,18 @@ class TownSaveController extends Controller
             // Keyed like the posted tiles, so enforcement can put one back.
             $storedTiles = $current->layout();
 
+            // Built on the locked row, so server-owned keys are current. A state
+            // from a newer version (the code was rolled back) is not upgraded.
+            $newer = $current->state_version > TownState::VERSION;
+            $before = $newer ? $current->state : TownState::upgrade($current->state, $current->state_version);
+
+            // Claimed here, before the ceiling, so the reward raises it. Pending
+            // and treasury are written together below, so a reward is in the
+            // stored treasury exactly when it is no longer pending.
+            [$kept, $bonus] = Goals::claim($before, $claimed);
+
             // Ceilings for a given layout: the stats, then the posted peak.
-            $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed) {
+            $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed, $bonus) {
                 $old = $storedTiles->values()->all();
                 $new = $layout->values()->all();
                 $added = SaveSpend::added($old, $new);
@@ -151,7 +164,7 @@ class TownSaveController extends Controller
                 $safe = SaveCeilings::clamp(
                     ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
                     $stored, $old, $new, $elapsed,
-                    SaveSpend::spend($old, $new), $added,
+                    SaveSpend::spend($old, $new) - $bonus, $added,
                 );
 
                 // The posted peak gets the population ceiling too: run it
@@ -227,25 +240,23 @@ class TownSaveController extends Controller
                 && $safe['population'] === 0
                 && $storedPeak >= config('sultanate.fall.min_peak');
 
-            // Built on the locked row, so server-owned keys are current. A state
-            // from a newer version (the code was rolled back) has keys this code
-            // would drop, so it is neither judged nor rewritten.
-            $stateUpdate = [];
-            if ($current->state_version <= TownState::VERSION) {
-                $kept = TownState::upgrade($current->state, $current->state_version);
-                // Goals are judged on what is about to be stored. The save that
-                // fells the town awards nothing: nobody is left to claim it.
-                $judged = $falls ? $kept : Goals::award($kept, $tiles->all(), $storedPeak);
+            // Goals are judged on what is about to be stored. The save that fells
+            // the town awards nothing: nobody is left to claim it. A newer state
+            // has keys this code would drop, so it is neither judged nor merged;
+            // only its claim is written, or the reward would pay again on every
+            // load.
+            $judged = $newer || $falls ? $kept : Goals::award($kept, $tiles->all(), $storedPeak);
+            $merge = ! $newer && is_array($state);
 
-                // A save without a state still has goal progress to keep. It
-                // must not go through merge(), which would read it as the client
-                // dropping every key it owns.
-                if (is_array($state) || $judged !== $kept) {
-                    $stateUpdate = [
-                        // The object cast keeps an empty state stored as `{}`, not `[]`.
-                        'state' => (object) (is_array($state) ? TownState::merge($judged, $state) : $judged),
-                        'state_version' => TownState::VERSION,
-                    ];
+            // A save without a state still has goal progress to keep. It must
+            // not go through merge(), which would read it as the client dropping
+            // every key it owns.
+            $stateUpdate = [];
+            if ($merge || $judged !== $before) {
+                // The object cast keeps an empty state stored as `{}`, not `[]`.
+                $stateUpdate['state'] = (object) ($merge ? TownState::merge($judged, $state) : $judged);
+                if (! $newer) {
+                    $stateUpdate['state_version'] = TownState::VERSION;
                 }
             }
 
