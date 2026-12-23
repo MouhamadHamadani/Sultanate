@@ -99,7 +99,9 @@ is merged by Mouhamad.
    fourth good. Settled with Mouhamad on 2026-12-23: a souk with no supplies
    collects half tax, one producer feeds three souks, "connected" means an unbroken
    road. Old towns get a grace period (my call).
-   *Prompt: `BATCH-4-PROMPT.md`.*
+   *Prompt: `BATCH-4-PROMPT.md`.* Built; not yet checked in a browser. Old towns
+   get 100 days. Pacing is unchanged, and producers take only 2 to 3% of a late
+   town's surplus, so the late money still needs a sink.
 5. **Civic life.** City hall (tax lever, census), residents' demands panel, more
    services (clinic or hospital, police, school, library). Split from batch 4.
 6. **Atmosphere and depth.** Day/night visual clock, research tree, events.

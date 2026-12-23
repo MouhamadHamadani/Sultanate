@@ -138,12 +138,13 @@ return [
 
     /*
      * Enough to lay a real opening rather than a fragment of one: a well (350),
-     * one souk (220), a dozen road and channel tiles (~250) and six houses
-     * (360) comes to ~1,180, and the town still has room to make a mistake and
-     * dig again before tax arrives. At 1,500 the first well plus a couple of
-     * houses left nothing, and the opening minutes were spent waiting rather
-     * than building. EconomyTest::test_a_new_town_can_afford_to_start pins the
-     * shape of that opening so this cannot quietly drift back under it.
+     * one date souk (220), the date grove that supplies it (250), a dozen road
+     * and channel tiles (~250) and six houses (360) comes to ~1,430, and the
+     * town still has room to make a mistake and dig again before tax arrives.
+     * At 1,500 the first well plus a couple of houses left nothing, and the
+     * opening minutes were spent waiting rather than building.
+     * EconomyTest::test_a_new_town_can_afford_to_start pins the shape of that
+     * opening so this cannot quietly drift back under it.
      *
      * Re-checked when every tier grew a real footprint: that opening is priced
      * at the *default* tier, and the default tier is the 1.0 anchor whose price
