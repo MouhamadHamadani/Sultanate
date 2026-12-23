@@ -477,7 +477,10 @@ return [
             'desc' => 'Order across eleven cells',
         ],
         // Civic buildings keep no order: the school answers a demand and the
-        // city hall is the town's seat.
+        // city hall is the town's seat. School upkeep was 18 in the design:
+        // at Village a town of some 23 houses can need three schools beside the
+        // hall, and from 14 a day up `scripts/pacing.mjs`'s player goes into
+        // debt. 12 leaves a coin of margin.
         'school' => [
             'label' => 'School',
             'tile' => 'service',
@@ -489,7 +492,7 @@ return [
             'rank' => 'village',
             'faces' => true,
             'cost' => 400,
-            'upkeep' => 18,
+            'upkeep' => 12,
             'sizes' => true,
             'glyph' => '✎',
             'desc' => 'Learning across seven cells',
@@ -744,7 +747,8 @@ return [
          * measures days 30, 122, 296 and 585 on maps 1, 2 and 3. The rate falls
          * from 2.9 people a day to 1.2 so each rank is a longer climb than the
          * last. Keep every band at 10 or more: under one a day, some days bring
-         * nobody.
+         * nobody. Unmet demands and High tax do scale a band below that (at
+         * the floor 12 becomes 6), and the empty days are the slowing itself.
          */
         'arrivals' => [[0, 29], [100, 19], [300, 15], [600, 12]],
 
