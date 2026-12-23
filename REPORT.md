@@ -159,8 +159,8 @@ would have meant giving every house one just to record how big it is.
 function of which sides have roads, so it is recomputed on load with everything
 else derived and never crosses the wire. `connected_to_road` *is* stored, mirroring
 `connected_to_water` — both are likewise re-derived on boot rather than trusted.
-No timestamps: autosave rewrites the whole grid, and 480 rows per town is
-enough write volume without two more datetime columns.
+No timestamps: autosave rewrites the whole grid, and 2,500 rows per town (a new
+50×50 map) is enough write volume without two more datetime columns.
 
 ### `buildings`
 ```
@@ -648,7 +648,7 @@ there is no generator in JS.
 - The river runs the length of the map, parallel to one side, 2 cells wide. Its
   bank moves by at most one cell, at most once every `river_run` (4) cells. It
   runs through or along the starting square and never cuts it.
-- 12 round hills are tried. One that would touch the river is left out; so, on a
+- 12 round hills are tried. One that would cover the river is left out; so, on a
   new town, is one that would leave less than 80% of the starting square
   buildable, split that square's buildable cells or cut them off from the river,
   or leave a block with nothing to build on.
@@ -999,13 +999,13 @@ the illustration of it.
 | Founding gives a map and offers no size; mode picker, default and validation, mode badge, a fallen town's record and View link | `TownDashboardTest.php` | 10 |
 | Terrain guarantees over 200 seeds, determinism, kept land, founding, the boot `world` | `WorldTest.php` | 8 |
 | Buying land: price, adjacency, paid once, junk ignored, builds on unowned land, river and hill | `LandTest.php` | 15 |
-| Moving old towns onto maps, rollback, a moved town's `origin` | `WorldMigrationTest.php` | 9 |
+| Moving old towns onto maps, rollback, a moved town's `origin` | `WorldMigrationTest.php` | 11 |
 | Placement on a map, river water and its reach, buying in the grid, the purchase client, a moved town's looks and decay | `tests/js/land.test.mjs` | assertion script |
 | Starter town viability, every watered house is roaded, categories demonstrated | `SeededTownTest.php` | 7 |
 | Mode defaults and `ranked` scope; hamlet can afford the core loop; every placeable names a rank on the ladder | `ModeTest.php` | 5 |
 | Boot JSON carries `modeRules`, ranks, fall and `fallen`; unknown stored mode falls back; the page carries the HUD hooks `main.js` binds to (rank strip, banner, fall card); no speed button faster than `save_limits.max_speed`; day length in the boot constants | `PlayBootTest.php` | 8 |
 | `SaveCeilings` maths: tick, treasury, population, growth per tick, capacity, size scaling, a maximum-speed play-through passing untouched | `SaveCeilingsTest.php` | 11 |
-| Water routing, road requirement, rotation (housing *and* services), autotile masks, preview, sizes, multi-cell placement/anchor resolution/footprint adjacency and coverage at 2×2 **and** 3×3, the nine-offset 3×3 rejection sweep, blocks on the smallest legal town, legacy-save overlap, tick arithmetic, decay (including the relaxed ceiling: stalls at `ruined_at - 1`, never collapses, water still mends it), diagnose, category coverage, resident count, demolish | `tests/js/grid-tick.test.mjs` | assertion script |
+| Water routing, road requirement, rotation (housing *and* services), autotile masks, preview, sizes, multi-cell placement/anchor resolution/footprint adjacency and coverage at 2×2 **and** 3×3, the nine-offset 3×3 rejection sweep, blocks on a small 12×12 open grid, legacy-save overlap, tick arithmetic, decay (including the relaxed ceiling: stalls at `ruined_at - 1`, never collapses, water still mends it), diagnose, category coverage, resident count, demolish | `tests/js/grid-tick.test.mjs` | assertion script |
 | Structure geometry, cell bounds across every mask and wear level, determinism, ghost sizing and the proportional set-back inside every tier's block, souk awnings | `tests/js/buildings.test.mjs` | assertion script |
 | Build-panel thumbnail fallback with no renderer available | `tests/js/thumbnails.test.mjs` | assertion script |
 | Rank from peak, progress bar, locks and their reason text, unlock lists, the fall counter (grace days, peak condition, reset by any resident), which empty towns open paused, days left before a fall | `tests/js/progression.test.mjs` | assertion script |
@@ -1077,12 +1077,30 @@ seven scripts; `node scripts/pacing.mjs` matching §7. The sim on a full 50×50 
 | 527 buildings | 1,017 | 0.57 ms | 0.30 ms | 0.02 ms | 136 KiB |
 | every open cell built (1,156 buildings) | 2,246 | 1.15 ms | 0.45 ms | 0.03 ms | 301 KiB |
 
-`advanceDecay()` is about 0.01 ms in both. Frame rate and server save time are
-not in these figures.
+`advanceDecay()` is about 0.01 ms in both.
 
-What these cover is the rules and the endpoint. What they do not cover is
+Frame rate and save time, measured on 2026-12-23 with `php artisan serve` on
+MySQL 8.0.42 (Xdebug 3.3.2 in develop mode), the Vite dev server and the app's
+built-in browser at 1280×600. "Buildings" here does not count road and channel:
+
+| town | road / channel | frame rate and frame time | save round trip | save body, characters |
+|---|---|---|---|---|
+| migrated town, 184 tiles | | 60 fps, median 16.7 ms | 0.64 s | 25,053 |
+| full map, all blocks owned, about 520 buildings (426 houses, 98 wells and souks) | 267 / 182 | 60 fps, median 16.7 ms, 95th percentile 16.8, worst 33 | 2.4 s | 133,949 |
+| same map packed, about 1,200 buildings (975 houses, 231 wells and souks) | 577 / 441 | about 30 fps, median 33 ms, 95th percentile 50, worst 67 | 5.0 s | 306,464 |
+
+Server time alone with Xdebug off: 1.5 s for the packed town (2,224 tiles), of
+which the database is 0.14 s and request validation about 0.57 s; 0.19 s for 184
+tiles. A save body passes the 64 KiB `keepalive` limit at roughly 480 tiles, so
+closing the tab (not reloading) on a bigger town can lose the play since the last
+autosave (§11 4q).
+
+After the final review's two fixes: `php artisan test` **242 passed, 11,882
+assertions**; `npm test` all seven scripts; `npm run build` clean.
+
+What the automated tests cover is the rules and the endpoint. What they do not cover is
 anything that needs a DOM or a GPU — those were checked by hand, under "NOT
-verified", item 5.
+verified", items 5 and 6.
 
 ### Verified by hand in a browser
 - Livewire runtime loads and round-trips (`POST /livewire/update → 200`)
@@ -1184,8 +1202,10 @@ verified", item 5.
    client's 409 handling. The panel itself was seen from a real second tab on
    2026-12-23.
 
-3. **No load testing.** The autosave rewrites the whole grid every 15s. Fine at
-   480 tiles and one player; unmeasured beyond that.
+3. **No load testing.** The autosave rewrites the whole grid every 15s, up to
+   2,500 tiles on a new town. One player on a full map has been measured (above,
+   batch 3: a 5.0 s save round trip on the packed town); several players at once
+   have not.
 
 4. **Scene rebuild is wholesale.** Every placement rebuilds all meshes (~1,600 for
    a full town). Flagged in-code with the upgrade path (merge per-cell geometry
@@ -1227,6 +1247,26 @@ verified", item 5.
 
    Not checked: touch input, any browser other than Chrome and the app's built-in
    Chromium, and widths under 1000 px.
+
+6. **Batch 3 in the browser: checked on 2026-12-23.**
+
+   - [x] **A new town** shows river, hills and shaded unowned land; all three
+         refuse building, with no charge.
+   - [x] **River water.** A channel on the bank waters a house with no well.
+   - [x] **Buying land.** Offers on exactly the 12 blocks beside the land, a
+         corner block refused. The price is taken once, the next price is higher,
+         and the block survives a reload and takes a building.
+   - [x] **Forged purchases** from the console granted and took nothing, and
+         logged `save land ignored`.
+   - [x] **Ordinary play** with a purchase at 1x and 8x wrote no `save clamped`
+         or `save invalid` line.
+   - [x] **The new controls fit** at 1280×600 and at 1100 px wide.
+   - [x] **The migrated dev town** kept its buildings, people, treasury and goals
+         through migrate, `rollback --step=1` and migrate (row-by-row compare),
+         and a copy of it played normally.
+
+   Not checked: the built bundle in a browser; closing a tab on a town whose save
+   is over 64 KiB.
 
 ---
 
@@ -1443,8 +1483,8 @@ drops, which leaves the treasury negative.
    server-owned and tested over HTTP.
 
 4r. **Money has nothing to buy late in the climb** (batch 2, §7). The scripted
-   player holds hundreds of thousands of coins at 1,000 people, the goal rewards
-   are under 1.2% of its tax, and large plots no longer fill more slowly than
+   player holds 0.9 to 1.0 million coins at 1,000 people, the goal rewards are
+   about 0.3% of its tax, and large plots no longer fill more slowly than
    small ones. Batch 3 added one sink, land (272,000 in all), which takes only part
 of it; research or upkeep that grows are still open, owner's call.
 
@@ -1486,7 +1526,8 @@ Closing the tab for good on such a town still loses up to 15 s (see 4p).
 4xx or a conflict no reply ever answers the purchase, so the coins stay off the
 shown treasury until a reload. Buy pressed after saving has already stopped does
 the same. Separately, a purchase reply can write over the "town has fallen"
-status line.
+status line, and the hover ghost is not redrawn when a purchase is granted (the
+next pointer move fixes it).
 
 4w. **A very large old town gets no river or hills.** A town 32 cells or more
 both ways touches all 25 blocks, so it owns the whole map. (31×31 owns 16.)
