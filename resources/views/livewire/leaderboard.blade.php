@@ -22,7 +22,7 @@
 
                             <span class="flex-1 truncate text-sm {{ $mine ? 'text-gold' : 'text-parchment' }}">
                                 {{ $town->name }}
-                                @if ($stat === 'peak_population' && $town->population === 0)
+                                @if ($town->fallen_at)
                                     <span class="ml-1 font-mono text-[9px] tracking-[.12em] text-rust">FALLEN</span>
                                 @endif
                             </span>

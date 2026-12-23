@@ -11,7 +11,7 @@ Generated 2026-08-12 against the working tree and the live dev database.
 ## 1. Verify it yourself
 
 ```bash
-php artisan test        # 128 passing, 652 assertions (2026-12-23); see §9
+php artisan test        # 129 passing, 654 assertions (2026-12-23); see §9
 npm test                # 4 self-checks (grid/tick, geometry, thumbnails, progression)
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
@@ -704,7 +704,7 @@ the illustration of it.
 | Autosave, ownership, validation, concurrency, decay/road/size persistence; phase one: the clamps on `tick_count`, treasury, population and posted `peak_population`, `save clamped` logging, the fall (valid, refused for relaxed / non-empty / peak under 12), the 423 lock and the idempotent repeat `200` | `TownSaveTest.php` | 41 |
 | Auth, rate limiting, town founding, multi-town, hero pages | `AuthTest.php` | 14 |
 | Economy invariants, size-tier invariants, souk-category invariants, per-tier footprint balance | `EconomyTest.php` | 14 |
-| Leaderboard metrics and exploits; relaxed towns on neither board | `LeaderboardTest.php` | 8 |
+| Leaderboard metrics and exploits; relaxed towns on neither board | `LeaderboardTest.php` | 9 |
 | Town founding sizes, presets, bounds; mode picker, default and validation, mode badge, a fallen town's record and View link | `TownDashboardTest.php` | 18 |
 | Starter town viability, every watered house is roaded, categories demonstrated | `SeededTownTest.php` | 7 |
 | Mode defaults and `ranked` scope; hamlet can afford the core loop; every placeable names a rank on the ladder | `ModeTest.php` | 5 |
@@ -721,6 +721,7 @@ in-memory SQLite), and the same 128 / 652 against a throwaway MySQL 8.0.42
 database; `npm test` all four scripts "self-check passed"; `npm run build` clean.
 The `mode` / `fallen_at` migration was run, rolled back and run again on the dev
 MySQL database; all five existing towns came out `survival` / `NULL`.
+The leaderboard label fix made after that added one test: **129 / 654** on SQLite.
 
 What these cover is the rules and the endpoint. What they do not cover is
 anything that needs a DOM or a GPU — those were checked by hand, under "NOT
@@ -1049,11 +1050,6 @@ verified", item 5.
 
 4l. **Recommended follow-up:** commit a stub-DOM run of `main.js` + `save.js`
    (fall flush, saver stop, relaxed never falls). So far these were one-off runs.
-4m. **The leaderboard says FALLEN for any town with population 0**, including
-   ones with `fallen_at = NULL` that never fell. The label predates phase one and
-   `LeaderboardTest::test_a_fallen_town_is_marked_as_such` pins it. Phase one
-   made "fallen" a real state, so whether the label should follow `fallen_at` is
-   the owner's call.
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
 
 ---

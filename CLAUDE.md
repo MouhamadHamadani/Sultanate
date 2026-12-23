@@ -327,4 +327,6 @@ the §10 decisions log; the numbers themselves are all in `config/sultanate.php`
   the whole `REPORT.md` §9 item 5 checklist driven in a browser. Two layout bugs
   found and fixed: the rank strip pushed the Ledger button off screen under
   ~1095 px (it now shrinks under 1100 px), and the fall card covered the ledger.
-  Still open for the owner: `REPORT.md` §11 items 4j and 4m.
+  The leaderboard
+  now stamps FALLEN from `fallen_at`, not from population 0 (129 tests / 654).
+  Still open for the owner: `REPORT.md` §11 item 4j.

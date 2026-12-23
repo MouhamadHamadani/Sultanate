@@ -34,11 +34,20 @@ class LeaderboardTest extends TestCase
 
     public function test_a_fallen_town_is_marked_as_such(): void
     {
-        $this->town('Fallen Glory', ['population' => 0, 'peak_population' => 900]);
+        $this->town('Fallen Glory', ['population' => 0, 'peak_population' => 900, 'fallen_at' => now()]);
 
         Livewire::test(Leaderboard::class)
             ->assertSee('Fallen Glory')
             ->assertSee('FALLEN');
+    }
+
+    public function test_an_empty_town_that_never_fell_is_not_marked_fallen(): void
+    {
+        $this->town('Fresh Camp', ['population' => 0, 'peak_population' => 0]);
+
+        Livewire::test(Leaderboard::class)
+            ->assertSee('Fresh Camp')
+            ->assertDontSee('FALLEN');
     }
 
     public function test_survival_excludes_towns_with_nobody_left(): void
