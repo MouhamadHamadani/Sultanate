@@ -30,6 +30,8 @@ the two can't drift. Never hardcode a game number in JS; add it here.
 - `grid.js` — pure sim state (no Three.js, no DOM). Runs under plain node,
   which is why `tests/js/grid-tick.test.mjs` can self-check it headlessly.
 - `tick.js` — the daily tick formulas (income, order, population, decay).
+- `progression.js` — rank ladder, build locks and the fall counter as pure
+  functions (added 2026-12-23, see "Phase one" below). Node-testable.
 - `buildings.js` — structure geometry as plain data (box/cyl/dome
   descriptors), no Three.js import. Also node-testable.
 - `scene.js` — turns `buildings.js` descriptors into Three.js meshes, owns
@@ -49,6 +51,14 @@ runs fine here. `php artisan test` needs the WAMP MySQL setup and there's no
 not executed — confirm locally before trusting them. `npm run build` also
 fails in-sandbox on a missing native rolldown binding unrelated to source
 changes; not a signal either way, just re-check locally.
+
+*Update 2026-12-23:* the phase-one batch below was built in a sandbox that **did**
+have `php`, running the suite on in-memory SQLite, so its PHP tests were executed,
+not reviewed by eye — but a different sandbox may not, so check `php -v` before
+assuming either way. `npm run build` did **not** run for that batch (no
+`node_modules` at all, `vite: not found`) and no browser was driven, so nothing
+that needs a DOM or the bundle is verified; `REPORT.md` §9 item 5 is the hand
+checklist, since done on the real machine (see the end of "Phase one").
 
 ## Recent changes (2026-08-13)
 
@@ -236,3 +246,87 @@ puts on screen was already being computed somewhere the player could not see it.
   assertions), `npm run build` clean, and the ledger opened against a real
   166-day save — 18 served / 11 taxed / 7 outside souk reach, upkeep column 96 =
   footer 96, footer Net +14/day = the top bar's delta.
+
+## Phase one: modes, ranks, the fall (2026-12-23)
+
+Adds a per-town mode, a rank ladder, an ending for one of the modes, and honest
+autosaves. Design and reasoning: `docs/superpowers/specs/2026-12-22-phase-one-modes-fall-ranks-design.md`;
+the rules and every figure are in `REPORT.md` §6 "Modes, ranks and the fall" and
+the §10 decisions log; the numbers themselves are all in `config/sultanate.php`.
+
+- **A mode is a rule switch on one engine, not a second game.** `towns.mode`
+  (`relaxed` | `survival`, default survival, so every existing town is survival)
+  is fixed at founding. `config('sultanate.modes')` gives each three flags —
+  `ruin`, `can_fall`, `ranked` — and nothing reads a mode *name*: `Town::scopeRanked`
+  reads `ranked`, the client reads `ruin`/`can_fall`. Relaxed is survival with the
+  pressure off, so there is one set of numbers to tune. **Read `boot.modeRules`,
+  not `boot.mode`**: `mode` is the raw stored string, and `modeRules` already falls
+  back to the default mode's rules for a string config no longer knows.
+- **Relaxed never ruins.** `advanceDecay(grid, K, { ruin })` caps decay at
+  `ruined_at - 1` instead of `ruined_at`, so a neglected house bottoms out at
+  *Failing* (the inspector label — not *Cracking*) and never reaches rubble, and
+  water still mends it. A stalled house is dry, so it pays no tax and houses
+  nobody; it still bills upkeep and still counts against order if unpatrolled.
+  Relaxed towns are on neither leaderboard.
+- **Ranks come from peak population, never current.** Hamlet 0 / Village 100 /
+  Town 300 / City 600. Each placeable names its `rank`; `progression.js` is the
+  pure rank/lock/fall logic and is node-tested (`tests/js/progression.test.mjs`).
+  Callers must pass `max(peak, population)` and catalog *entries* (objects with
+  `.rank`), not tool-name strings. Ranks gate **new placement only** and never
+  remove a standing building. **The large size tier unlocks on peak too** — it
+  used to compare live population, so a town that dipped below 600 lost it.
+  Both gates are client-side; the server does not check rank (see `REPORT.md` §11
+  item 4b).
+- **The fall is final, and the server holds the lock.** In a mode with
+  `can_fall`, the client counts empty days; at `fall.grace_days` (5) empty days
+  with a peak of at least `fall.min_peak` (12) it posts `fallen: true`. The server
+  re-validates (mode allows it, *clamped* population 0, peak at least 12) and
+  silently ignores the flag otherwise — a 4xx would be fatal to the client. Once
+  `towns.fallen_at` is set, every later save returns **423**, except a repeated
+  `fallen: true`, which returns **200** and writes nothing (checked before the
+  version check, so a lost reply on the fall save never surfaces as an error or a
+  409). The client's saver stops only after the save carrying the fall
+  *succeeds*, not right after `flush()`, which no-ops while an autosave is in
+  flight. The empty-day counter is **not persisted**: reloading during the grace
+  days postpones the fall. A town that is **already empty when opened** and could
+  fall boots paused with a warning (`emptyAtBoot` in `progression.js`): at 1x the
+  grace days last about ten seconds.
+- **`SaveCeilings` clamps; it never rejects — and that is the rule for any new
+  save limit.** `save.js` treats every 4xx as fatal and stops autosaving, so a
+  rejection on a bad estimate (a throttled tab, a clock skew, a top-speed
+  fast-forward) would silently end an honest player's saves for the session.
+  `App\Support\SaveCeilings` is pure maths (no DB, request or clock) and bounds
+  `tick_count`, `treasury`, `population` and `peak_population` by what an honest
+  client could have produced since the last save; the controller stores
+  `min(posted, ceiling)` and logs `save clamped`. Only increases are limited. The
+  ceilings are deliberately upper bounds; nothing here is a replay of the sim.
+- **Peak is posted, and clamped.** The client sends its in-memory
+  `peak_population` with every autosave (otherwise a peak reached and lost inside
+  one 15 s window is never recorded, and rank and the large tier can re-lock
+  after a reload). The server examines it only when it is *above* the stored peak,
+  because an honest client re-posts its peak after the town shrinks and clamping
+  those would flood the log. "Cannot be inflated" is true only in the sense of the
+  ceilings — a rate and a size bound, not proof.
+- **Day length lives in config**: `tick.ms_per_day` (2000). `main.js` reads it from
+  the boot payload; the server needs the same number for the tick ceiling.
+- **Files to know:** `resources/js/game/progression.js` (new, pure),
+  `app/Support/SaveCeilings.php` (new, pure), the migration
+  `2026_12_22_120000_add_mode_and_fallen_at_to_towns_table`, and the new tests
+  `ModeTest`, `PlayBootTest`, `SaveCeilingsTest` and `progression.test.mjs`.
+  `PlayBootTest` pins the HUD hooks `main.js` binds to (rank strip, banner, fall
+  card) — a missing one throws in the frame loop at the first rank-up.
+- **Known gaps** (full list: `REPORT.md` §11 items 4b–4l; 4j, demolishing every house to
+  dodge the fall, is an **owner decision**): a doctored payload can
+  place above its rank; a second tab after a fall sees a generic "rejected
+  (423)"; the rank-up banner names only the new rung's unlocks; an honest peak
+  that the ceiling clamps can re-log `save clamped` on later saves.
+- **Verified on the real machine (2026-12-23).** `php artisan test` **128 passed
+  / 652 assertions** (`phpunit.xml` uses in-memory SQLite, so it needs no WAMP
+  MySQL; the same numbers against a throwaway MySQL database), `npm test` all four
+  scripts, `npm run build` clean, the migration run/rolled back/run on MySQL, and
+  the whole `REPORT.md` §9 item 5 checklist driven in a browser. Two layout bugs
+  found and fixed: the rank strip pushed the Ledger button off screen under
+  ~1095 px (it now shrinks under 1100 px), and the fall card covered the ledger.
+  The leaderboard
+  now stamps FALLEN from `fallen_at`, not from population 0 (129 tests / 654).
+  Still open for the owner: `REPORT.md` §11 item 4j.

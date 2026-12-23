@@ -39,6 +39,90 @@ return [
     'town_size_bounds' => ['min' => 12, 'max' => 60],
 
     /*
+     * Game mode, chosen once at founding (Town::startFor) and stored on the
+     * town. It decides whether a town can be lost and whether it counts.
+     *
+     * `survival` is the game as it has always been: ruin is real and a town
+     * whose people are gone has fallen. `relaxed` is the same sim with the
+     * stakes taken out — nothing ruins, nothing falls — and because a record
+     * set with no risk is not comparable to one set with it, a relaxed town is
+     * kept off the leaderboards entirely (`ranked` => false; Town::scopeRanked
+     * reads this flag rather than naming a mode, so a third mode needs config
+     * and nothing else).
+     *
+     *   ruin     - whether neglected houses can fall to rubble
+     *   can_fall - whether the town as a whole can be lost (see 'fall' below)
+     *   ranked   - whether the town is eligible for the leaderboards
+     */
+    'default_mode' => 'survival',
+
+    'modes' => [
+        'survival' => [
+            'label' => 'Survival',
+            'desc' => 'Neglect has a price. Houses fall to rubble, and a town that empties out is lost for good.',
+            'ruin' => true, 'can_fall' => true, 'ranked' => true,
+        ],
+        'relaxed' => [
+            'label' => 'Relaxed',
+            'desc' => 'Build at your own pace. Nothing falls, nothing is lost — and nothing is ranked.',
+            'ruin' => false, 'can_fall' => false, 'ranked' => false,
+        ],
+    ],
+
+    /*
+     * When a survival town counts as fallen.
+     *
+     *   grace_days - how many days a town may sit with nobody in it before it
+     *                falls. Long enough that one bad stretch, or a dug-out
+     *                street waiting on its well, is a scare and not an ending;
+     *                short enough that an abandoned town does not linger.
+     *   min_peak   - the population a town must once have reached before it can
+     *                fall at all. A brand-new town has no people yet, and an
+     *                empty grid on day one must never read as a lost town. 12 is
+     *                one household at the catalog's `residents_per_home`.
+     */
+    'fall' => ['grace_days' => 5, 'min_peak' => 12],
+
+    /*
+     * The rank ladder. A town's rank is the highest entry whose `min_pop` its
+     * peak population has reached, and each placeable's `rank` (above) names the
+     * rank at which it unlocks.
+     *
+     * The first rung is hamlet at 0, so every town has a rank from the first
+     * tick, and the hamlet placeables must cover the whole core loop — water,
+     * tax and order — or a new town could not be played at all. ModeTest pins
+     * both. `city` is 600 on purpose: it is the same population that already
+     * unlocks the `large` size tier, so the top rank and the biggest plots
+     * arrive together.
+     */
+    'ranks' => [
+        ['id' => 'hamlet', 'label' => 'Hamlet', 'min_pop' => 0],
+        ['id' => 'village', 'label' => 'Village', 'min_pop' => 100],
+        ['id' => 'town', 'label' => 'Town', 'min_pop' => 300],
+        ['id' => 'city', 'label' => 'City', 'min_pop' => 600],
+    ],
+
+    /*
+     * Bounds on what an autosave may claim. TownSaveController enforces them
+     * through App\Support\SaveCeilings. The client sim is trusted to run the
+     * economy, so these are plausibility limits, not a second simulation: an
+     * autosave that claims more than an honest client could have produced since
+     * the stored save is CLAMPED to its ceiling and logged ("save clamped"),
+     * never rejected. save.js treats every 4xx as fatal and stops autosaving, so
+     * a refusal would cost an honest player (a throttled tab, a clock skew) the
+     * rest of their session.
+     *
+     *   max_speed       - the fastest game-speed multiplier the client offers;
+     *                     ticks claimed since the last save are clamped to what
+     *                     that speed allows in the elapsed wall time
+     *   slack_ticks     - a flat allowance on top of that, for timer jitter and
+     *                     a tab that wakes up and catches up
+     *   treasury_slack  - how far over its best-case figure the treasury may
+     *                     land before it is clamped back (1.25 = 25%)
+     */
+    'save_limits' => ['max_speed' => 8, 'slack_ticks' => 10, 'treasury_slack' => 1.25],
+
+    /*
      * Enough to lay a real opening rather than a fragment of one: a well (350),
      * one souk (220), a dozen road and channel tiles (~250) and six houses
      * (360) comes to ~1,180, and the town still has room to make a mistake and
@@ -72,6 +156,10 @@ return [
      *   faces    - true when the structure has a front in its geometry that
      *              should turn to face an adjacent road, the way housing
      *              already does. See `Grid#recompute`.
+     *   rank     - the settlement rank (an `id` in 'ranks' below) a town must
+     *              have reached before this is offered. Absent means hamlet.
+     *              Client-side gate, like `min_pop` on the large tier: an
+     *              affordance that paces the opening, not a lock.
      *
      * ── how these numbers were chosen ────────────────────────────────────
      *
@@ -99,6 +187,7 @@ return [
             'radius' => null,
             'role' => null,
             'group' => 'infrastructure',
+            'rank' => 'hamlet',
             'cost' => 10,
             'upkeep' => 0,
             'glyph' => '═',
@@ -111,6 +200,7 @@ return [
             'radius' => null,
             'role' => null,
             'group' => 'housing',
+            'rank' => 'hamlet',
             'faces' => true,
             'cost' => 60,
             'upkeep' => 2,
@@ -125,6 +215,7 @@ return [
             'radius' => null,
             'role' => null,
             'group' => 'infrastructure',
+            'rank' => 'hamlet',
             'cost' => 25,
             'upkeep' => 1,
             'glyph' => '≈',
@@ -137,6 +228,7 @@ return [
             'radius' => 9,
             'role' => 'water',
             'group' => 'infrastructure',
+            'rank' => 'hamlet',
             // No entrance and no front: a well head is the same from every side,
             // so there is nothing for a rotation to put on the road.
             'cost' => 350,
@@ -166,6 +258,7 @@ return [
             'role' => 'tax',
             'category' => 'meat',
             'group' => 'trade',
+            'rank' => 'village',
             'faces' => true,
             'cost' => 220,
             'upkeep' => 5,
@@ -181,6 +274,7 @@ return [
             'role' => 'tax',
             'category' => 'wool',
             'group' => 'trade',
+            'rank' => 'village',
             'faces' => true,
             'cost' => 220,
             'upkeep' => 5,
@@ -196,6 +290,7 @@ return [
             'role' => 'tax',
             'category' => 'dates',
             'group' => 'trade',
+            'rank' => 'hamlet',
             'faces' => true,
             'cost' => 220,
             'upkeep' => 5,
@@ -210,6 +305,7 @@ return [
             'radius' => 8,
             'role' => 'order',
             'group' => 'services',
+            'rank' => 'hamlet',
             // The shaft is a cylinder and reads the same from every angle, but
             // the door at its foot does not — and because everything above the
             // door is radially symmetric, turning the tower moves the door and
@@ -230,6 +326,7 @@ return [
             'radius' => 6,
             'role' => 'order',
             'group' => 'services',
+            'rank' => 'town',
             'faces' => true,
             'cost' => 300,
             'upkeep' => 16,
@@ -244,6 +341,7 @@ return [
             'radius' => 11,
             'role' => 'order',
             'group' => 'services',
+            'rank' => 'city',
             'faces' => true,
             'cost' => 850,
             'upkeep' => 38,
@@ -262,6 +360,7 @@ return [
             'radius' => 2,
             'role' => 'order',
             'group' => 'services',
+            'rank' => 'town',
             // Palms and herb beds scattered inside a low wall — no entrance,
             // nothing to point at a road.
             'cost' => 45,
@@ -391,6 +490,15 @@ return [
      * an autosave payload rather than trust whatever the client posts.
      */
     'tick' => [
+        /*
+         * Wall-clock length of one game day at 1x speed. main.js has carried
+         * this as its own MS_PER_TICK literal; the save limits above need the
+         * same number, so it moves here and the client reads it from the boot
+         * payload — one value, so the loop and the server's idea of "how many
+         * days can have passed" cannot disagree.
+         */
+        'ms_per_day' => 2000,
+
         'tax_per_watered_home' => 10,
         'residents_per_home' => 12,
         'order_penalty_per_uncovered' => 2,

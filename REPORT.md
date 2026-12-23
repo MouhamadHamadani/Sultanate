@@ -11,8 +11,8 @@ Generated 2026-08-12 against the working tree and the live dev database.
 ## 1. Verify it yourself
 
 ```bash
-php artisan test        # 57 passing, 318 assertions
-npm test                # 2 self-checks (grid/tick, geometry)
+php artisan test        # 129 passing, 654 assertions (2026-12-23); see §9
+npm test                # 4 self-checks (grid/tick, geometry, thumbnails, progression)
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
 ```
@@ -83,6 +83,15 @@ The save endpoint lives in `web.php` under session auth + CSRF rather than
 behind Sanctum: the client is a same-origin, session-authenticated page, so
 adding a token layer would be ceremony with no security gain.
 
+What the save endpoint answers, since the client's behaviour hangs on it: `200`
+with the new `save_version`; `409` when another session holds the town (the
+client stops saving and shows the takeover card); `422` for a malformed payload;
+and, since phase one, `423` for any save to a **fallen** town (§6, "Modes, ranks
+and the fall"). A repeated `fallen: true` on an already-fallen town is the one
+exception: it answers `200` and writes nothing. `save.js` treats every other 4xx
+as fatal and stops autosaving, which is why the endpoint clamps implausible
+numbers instead of refusing them.
+
 ---
 
 ## 5. Data model
@@ -95,17 +104,26 @@ id              bigint unsigned  PRI
 user_id         bigint unsigned  MUL   → users (cascade)
 name            varchar(255)
 era             varchar(255)           default 'medieval_me'
+mode            varchar(16)            default 'survival'   fixed at founding
 grid_w          smallint unsigned      default 24
 grid_h          smallint unsigned      default 20
 treasury        int
 population      int unsigned     MUL
-peak_population int unsigned     MUL   high-water mark, server-owned
+peak_population int unsigned     MUL   high-water mark, server-owned, ceiling-clamped
 order_level     tinyint unsigned
 tick_count      int unsigned     MUL
 save_version    int unsigned           optimistic concurrency
 last_saved_at   timestamp NULL
+fallen_at       timestamp NULL         set once when a survival town falls; final
 created_at / updated_at
 ```
+
+`mode` and `fallen_at` come from migration `2026_12_22_120000_add_mode_and_fallen_at_to_towns_table`;
+unlike the rest of this block they were taken from the migration and the passing
+test suite, not read back from a live MySQL. Existing towns take `mode =
+'survival'` from the column default, because they were all founded under the
+rules that name now. `peak_population` is described under "Modes, ranks and the
+fall" in §6, including exactly what is and is not guaranteed about it.
 
 ### `tiles`
 ```
@@ -378,6 +396,126 @@ immediately — that is the alarm — but past half decay the render starts fall
 off the walls in patches and the parapet loses teeth, so a quarter in trouble
 looks wrong from across the map before any number moves.
 
+### Modes, ranks and the fall
+
+Phase one (2026-12-22/23) gives a town a mode, a ladder to climb and, in one
+mode, an ending. `config/sultanate.php` is the source of truth for every number
+below; this section says what the rules are and why, not the figures' last digit.
+
+**Modes are a rule switch on one engine.** A town's `mode` is chosen at founding
+and never changes. `config('sultanate.modes')` holds, per mode, three flags and
+nothing else — there is no second set of economy numbers:
+
+| Mode | `ruin` | `can_fall` | `ranked` |
+|---|---|---|---|
+| `survival` (default; every existing town) | true | true | true |
+| `relaxed` | false | false | false |
+
+- **`ruin: false` caps decay one day short of ruin.** `advanceDecay` takes the
+  ceiling `ruined_at - 1` in relaxed mode, so a neglected house gets as bad as
+  it can — it reads **Failing** in the inspector, not Cracking — and never
+  collapses to rubble. Water still mends it, because it never reaches the rubble
+  state that the decay pass treats as final.
+- **`ranked: false` keeps a town off both leaderboards.** `Town::scopeRanked`
+  reads the flag from config rather than naming a mode. A relaxed town is still
+  listed on its owner's dashboard and fully playable.
+- A stored mode string that config no longer knows plays by the default mode's
+  rules (`boot.modeRules`), rather than crashing the page.
+
+**The fall (survival only).** The client counts consecutive days at population 0
+and, once the town has ever reached `fall.min_peak` (12, one household) and has
+sat empty for `fall.grace_days` (5), declares the fall and posts `fallen: true`.
+The peak condition is what keeps a brand-new, still-empty town from reading as a
+lost one. The server does not take the client's word: it sets `towns.fallen_at`
+only when the mode's `can_fall` is true, the *clamped* population is 0 and the
+server-side peak is at least `min_peak`. Otherwise the flag is ignored and the
+save is an ordinary one — a 4xx here would be fatal to the client.
+
+- **An empty town opens paused.** A survival town that is already empty, and has
+  peaked high enough to fall, would be lost within about ten seconds of being
+  opened at 1×. It opens with the clock stopped and a status line saying so;
+  building works while paused, and the player starts the clock. In play, the
+  status line gives the days left when a town first empties.
+- **A fall is final.** Any later save to a fallen town returns `423`. The one
+  exception is a repeated `fallen: true`, which returns `200` and writes nothing,
+  so a lost reply on the fall save cannot leave the client showing an error. Both
+  checks run before validation and again under the row lock, so a stale
+  `save_version` cannot turn the repeat into a `409`.
+- **The client stands down.** After the fall save succeeds the saver stops. The
+  build panel is hidden, the speed buttons are disabled, nothing can be placed or
+  demolished, and a card (no scrim) shows days survived and peak population. The
+  map stays pannable and the inspector and ledger stay open: a fallen town can
+  still be looked round.
+- **The dashboard keeps the record.** A fallen town's card carries a "Fallen"
+  badge, "Stood N days · Peak pop N" in place of the live figures, and a **View**
+  link in place of Enter. It can still be deleted.
+
+**Ranks derive from peak population.** `config('sultanate.ranks')`:
+
+| Rank | Peak population | Unlocks (`rank` on the placeable) |
+|---|---|---|
+| Hamlet | 0 | road, housing plot, water channel, well, date souk, watchtower |
+| Village | 100 | meat souk, wool souk |
+| Town | 300 | hakim's house, palm garden |
+| City | 600 | friday mosque, and the `large` size tier |
+
+- **Peak, never current.** The rank is read from `max(stored peak, live
+  population)`, so it cannot flicker down when a town shrinks. Dropping below 600
+  after reaching City keeps the mosque and the large tier open.
+- **Ranks never take anything away.** They gate *new placement* only; buildings
+  already standing stay standing whatever the peak says.
+- **The large tier unlocks on peak too.** `sizes.large.min_pop` (600) used to be
+  compared with live population; it is now compared with peak, for the same
+  reason, and so that "City" and "the biggest plots" arrive together.
+- **The hamlet set covers the whole core loop** — water, tax and order — so a
+  first-time player is never locked out of the opening. Both modes see the same
+  ladder.
+- The HUD shows the rank, a bar to the next rung and what it unlocks (a 208 px
+  strip, `w-52`, in the top bar). Crossing a rung during play shows a banner that
+  hides after 6 s; loading an already-ranked town shows none. Locked build
+  buttons are disabled and say "Unlocks at {rank} ({n} population)".
+- **The gate is client-side.** The server does not check a placeable's rank
+  (§11 item 3b already said the same of the large tier). See §11 item 4b.
+
+**Save ceilings: clamp, never reject.** `App\Support\SaveCeilings` (pure maths, no
+database, request or clock) bounds what an autosave may claim by what an honest
+client could have produced since the stored save, using `save_limits` and the
+tick constants. `TownSaveController` stores `min(posted, ceiling)` and logs
+`save clamped` with the town id and the fields touched.
+
+| Field | Ceiling |
+|---|---|
+| `tick_count` | stored + elapsed seconds × (1000 / `tick.ms_per_day`) × `max_speed` + `slack_ticks`; elapsed runs from `last_saved_at`, or `created_at` before the first save |
+| `treasury` | stored + ticks gained × the larger daily-tax maximum of the stored and posted layouts × `treasury_slack` |
+| `population` | the lower of stored + ticks gained × growth per tick (every home at full category bonus) and the capacity of the more generous layout; never below the stored figure |
+| `peak_population` | the same population ceiling; examined only when the posted peak is above the stored one |
+
+Only *increases* are limited — a figure that went down is always accepted — and
+the server counts the whole catalog's categories and every home as earning, so
+the ceiling is an upper bound that honest play does not reach.
+
+*Why clamp and not reject:* `save.js` treats every 4xx as fatal and stops
+autosaving for the session, so a refusal on a bad estimate (a throttled tab, a
+clock skew, a fast-forward) would silently end an honest player's saves. A
+clamped save carries on, a cheater loses their gains on reload, and an honest
+player at worst loses a sliver. Replaying the tick in PHP would have been the
+alternative and was rejected as a second copy of the sim to keep in step.
+
+**What `peak_population` is, precisely.** The client now posts its in-memory peak
+with every autosave (it used to post only the live population, so a peak reached
+and lost inside one 15 s window was never seen). The server stores
+`max(stored peak, clamped posted peak, clamped population)` and never lowers it.
+What that guarantees: a doctored request cannot raise the stored peak by more
+than the ceilings allow, which bounds the *rate* — real elapsed time at top speed
+— and the *size* — the homes in the posted layout. What it does **not** guarantee:
+the layout, the tick and the economy are still the client's, nothing checks a
+posted layout against its treasury or its rank, and the server does not replay
+the sim. "Tamper-resistant" here means "bounded by the ceilings", not "proved".
+Offline time counts toward the ceilings, so the bound is elapsed time plus the
+posted layout: the boards are bounded, not cheat-proof.
+Day length is `config('sultanate.tick.ms_per_day')` (2000) because the server now
+needs the same number the loop uses.
+
 ---
 
 ## 7. Economy
@@ -563,17 +701,31 @@ the illustration of it.
 
 | Area | File | Tests |
 |---|---|---|
-| Autosave, ownership, validation, concurrency, decay/road/size persistence | `TownSaveTest.php` | 20 |
-| Auth, rate limiting, town founding, multi-town, hero pages | `AuthTest.php` | 13 |
+| Autosave, ownership, validation, concurrency, decay/road/size persistence; phase one: the clamps on `tick_count`, treasury, population and posted `peak_population`, `save clamped` logging, the fall (valid, refused for relaxed / non-empty / peak under 12), the 423 lock and the idempotent repeat `200` | `TownSaveTest.php` | 41 |
+| Auth, rate limiting, town founding, multi-town, hero pages | `AuthTest.php` | 14 |
 | Economy invariants, size-tier invariants, souk-category invariants, per-tier footprint balance | `EconomyTest.php` | 14 |
-| Leaderboard metrics and exploits | `LeaderboardTest.php` | 7 |
-| Town founding sizes, presets, bounds | `TownDashboardTest.php` | 5 |
+| Leaderboard metrics and exploits; relaxed towns on neither board | `LeaderboardTest.php` | 9 |
+| Town founding sizes, presets, bounds; mode picker, default and validation, mode badge, a fallen town's record and View link | `TownDashboardTest.php` | 18 |
 | Starter town viability, every watered house is roaded, categories demonstrated | `SeededTownTest.php` | 7 |
-| Water routing, road requirement, rotation (housing *and* services), autotile masks, preview, sizes, multi-cell placement/anchor resolution/footprint adjacency and coverage at 2×2 **and** 3×3, the nine-offset 3×3 rejection sweep, blocks on the smallest legal town, legacy-save overlap, tick arithmetic, decay, diagnose, category coverage, resident count, demolish | `tests/js/grid-tick.test.mjs` | assertion script |
+| Mode defaults and `ranked` scope; hamlet can afford the core loop; every placeable names a rank on the ladder | `ModeTest.php` | 5 |
+| Boot JSON carries `modeRules`, ranks, fall and `fallen`; unknown stored mode falls back; the page carries the HUD hooks `main.js` binds to (rank strip, banner, fall card); no speed button faster than `save_limits.max_speed`; day length in the boot constants | `PlayBootTest.php` | 8 |
+| `SaveCeilings` maths: tick, treasury, population, growth per tick, capacity, size scaling, a maximum-speed play-through passing untouched | `SaveCeilingsTest.php` | 11 |
+| Water routing, road requirement, rotation (housing *and* services), autotile masks, preview, sizes, multi-cell placement/anchor resolution/footprint adjacency and coverage at 2×2 **and** 3×3, the nine-offset 3×3 rejection sweep, blocks on the smallest legal town, legacy-save overlap, tick arithmetic, decay (including the relaxed ceiling: stalls at `ruined_at - 1`, never collapses, water still mends it), diagnose, category coverage, resident count, demolish | `tests/js/grid-tick.test.mjs` | assertion script |
 | Structure geometry, cell bounds across every mask and wear level, determinism, ghost sizing and the proportional set-back inside every tier's block, souk awnings | `tests/js/buildings.test.mjs` | assertion script |
 | Build-panel thumbnail fallback with no renderer available | `tests/js/thumbnails.test.mjs` | assertion script |
+| Rank from peak, progress bar, locks and their reason text, unlock lists, the fall counter (grace days, peak condition, reset by any resident), which empty towns open paused, days left before a fall | `tests/js/progression.test.mjs` | assertion script |
 
-75 PHP tests / 460 assertions, plus the three JS scripts.
+Measured on 2026-12-23 against branch `phase-one-modes-fall-ranks` on the real
+machine: `php artisan test` **128 passed, 652 assertions** (`phpunit.xml` uses
+in-memory SQLite), and the same 128 / 652 against a throwaway MySQL 8.0.42
+database; `npm test` all four scripts "self-check passed"; `npm run build` clean.
+The `mode` / `fallen_at` migration was run, rolled back and run again on the dev
+MySQL database; all five existing towns came out `survival` / `NULL`.
+The leaderboard label fix made after that added one test: **129 / 654** on SQLite.
+
+What these cover is the rules and the endpoint. What they do not cover is
+anything that needs a DOM or a GPU — those were checked by hand, under "NOT
+verified", item 5.
 
 ### Verified by hand in a browser
 - Livewire runtime loads and round-trips (`POST /livewire/update → 200`)
@@ -682,6 +834,43 @@ the illustration of it.
    a full town). Flagged in-code with the upgrade path (merge per-cell geometry
    or `InstancedMesh`) but not needed yet.
 
+5. **Phase one in the browser: checked on 2026-12-23** against the built
+   bundle (`php artisan serve`), in Chrome at 1536 px and in an emulated
+   1000–1280 px viewport. Population and peak states were set with `tinker` on
+   throwaway towns, then played.
+
+   - [x] `npm run build` completes with no errors.
+   - [x] `npm test` and `php artisan test` are green (128 tests, 652 assertions).
+   - [x] **Rank strip fits.** 208 px at 1100 and 1280 px, no overflow, goal text
+         unclipped. Needed a fix: the fixed-width strip pushed the Ledger button
+         off screen below about 1095 px, and the Town goal line was clipped by
+         7 px. Below 1100 px the strip now shrinks and the goal is truncated
+         (the tooltip has all of it). A two-word town name wraps at 1100 px.
+   - [x] **Rank-up banner.** Shown at 100 / 300 / 600 during play, gone after
+         6.0 s each time; no banner when loading a City save.
+   - [x] **Locks.** Disabled with "Unlocks at {rank} ({n} population)" on a fresh
+         town; enabled live.
+   - [x] **Peak, not current.** At City, population down to 0: mosque and large
+         tier stayed open, placed buildings stayed.
+   - [x] **Relaxed.** Dry house read **Failing**, nothing collapsed by day 199,
+         re-digging the channel mended it.
+   - [x] **Old empty town.** Opens paused with the full status line (checked at
+         1100 px); play starts the countdown; building a house during it showed
+         "people are back" and saved. The days-left figure is said once, when the
+         countdown starts, and does not tick down (by design, see `main.js`).
+   - [x] **Fall card.** Top left, days survived and peak. At 1000 px it covered
+         the ledger's left edge; fixed, the ledger now sits above it.
+   - [x] **After a fall.** Build panel gone, speed buttons disabled, map orbits
+         and pans, ledger and inspector open, no demolish button, Shift-click
+         does nothing.
+   - [x] **Reload a fallen town.** Card at once, day unchanged, no save request.
+   - [x] **Two tabs.** The stale tab's save showed "rejected (423)".
+   - [x] **Dashboard.** "Fallen" badge, "Stood 26 days · Peak pop 100", View
+         link; the mode picker selects and describes both modes.
+
+   Not checked: touch input, any browser other than Chrome and the app's built-in
+   Chromium, and widths under 1000 px.
+
 ---
 
 ## 10. Decisions log
@@ -693,7 +882,7 @@ the illustration of it.
 | **9 placeables** (design's 5 + channel, hakim, mosque, garden) | Read from a multi-select answer as additive; the garden is the addendum's item 6. Never explicitly confirmed — see §11. |
 | **Store stats on `towns`** | Client-side tick + leaderboard sorting. See §5. |
 | **Ruins count as blight for order** | Otherwise collapse improves your order score and neglect becomes a strategy. |
-| **Peak population for the leaderboard** | Ranking on the live figure erased a town's record as it declined. |
+| **Peak population for the leaderboard** | Ranking on the live figure erased a town's record as it declined. Since phase one the figure is also posted by the client and ceiling-clamped by the server, and ranks and the large tier read it too — see the rows below and §6. |
 | **Dead towns drop off the survival board** | `tick_count` with no liveness check made abandonment the winning move on a board called "longest surviving". |
 | **`sometimes` validation for `decay` / `save_version`** | Deliberate transitional looseness so a browser tab open across a deploy keeps saving instead of losing its session. Both marked to become `required`. |
 | **Balance numbers chosen, not asked** | Delegated explicitly. Reasoning recorded beside the constants. |
@@ -731,6 +920,13 @@ the illustration of it.
 | **Rust means a fault, not a cost** | The inspector already coloured "Not connected" rust. "Outside souk reach" and "Not served" join it — those are houses earning nothing. An upkeep figure does not: it is the bill working as designed, and colouring it as an alarm would teach players to read every well as broken. |
 | **The seeder writes `size` explicitly** | It used to lean on the tiles column default of `'medium'`, which was fine while medium meant a 1×1 at ×1.0. The moment medium became a 2×2 at ×5, every building in the starter town silently became a block with five times the upkeep, and `SeededTownTest` caught it as a −613/day starter town. The seeder now writes `config('sultanate.default_size')`, and `TownSaveController` reads the same value when a payload omits the field — "no tier named" has to mean the base unit, not whichever tier is currently called medium. |
 | **No confirmation dialog on demolish** | The cost of a mistake is one building, and a modal on every tile would make clearing a quarter unbearable — which is the case the sticky mode exists for. The "no refund" rule is stated in three places instead: the panel row, the inspector button, and the status line after every clear. |
+| **Modes are a rule switch on one engine** | A `mode` is three flags in `config('sultanate.modes')` (`ruin`, `can_fall`, `ranked`), read by the same sim — not a second config with its own economy. Relaxed is survival with the pressure removed: `advanceDecay` takes a ceiling, `ruined_at - 1` instead of `ruined_at`, and that is the whole difference in the simulation. One set of numbers to tune and to test; a third mode is config and nothing else (`Town::scopeRanked` reads the flag, it does not name a mode). Chosen at founding and never changed. Existing towns become survival, because they already decayed. The client reads `boot.modeRules`, not `boot.mode`: the raw stored string can name a mode config no longer has, and `modeRules` already carries the fallback. |
+| **Save limits clamp, never reject** | `SaveCeilings` stores `min(posted, ceiling)` and logs `save clamped`; it never answers 4xx. `save.js` treats every 4xx as fatal and stops autosaving, so a refusal on a bad estimate — a throttled tab, a clock skew, a fast-forward at top speed — would silently end an honest player's saves for the session. Clamped, the save carries on and a cheater loses their gains on reload. The alternative of porting the tick to PHP and replaying it was rejected as a second copy of the sim that would drift from the first. The ceiling is deliberately an upper bound (every home earning, the whole catalog's categories) so honest play does not reach it; a tuning mistake costs a sliver of progress, never the session. |
+| **The fall is final** | A fallen town answers 423 to every later save, and the client stands down. This is a product call (spec "Calls I made" 1), not a technical need: a fall that can be undone by re-saving is a pause, and the fall is the only thing in the game with a cost. Reversing it later means dropping the 423 and the build lock, nothing structural. The one non-423 is a repeated `fallen: true`, answered `200` with nothing written and checked before the version check, so a lost reply to the fall save cannot leave the client showing an error or a 409. The server also re-validates the claim (mode allows it, clamped population 0, peak at least `fall.min_peak`) and ignores it silently otherwise, since a 4xx would be fatal to the client. |
+| **Ranks derive from peak population** | Rank is the highest rung whose `min_pop` the peak has reached. Computing it from live population would make it flicker — a town that shrank would lose rungs, and a ranking system that takes away what it gave punishes exactly the player who just had a bad week. Ranks gate *new placement* only and never remove what stands. It reuses the `min_pop` pattern the size tiers already had; an achievements or quests system would have been a content system for the same effect. The ladder is a placeholder to be tuned against the economy tests. |
+| **Relaxed towns are excluded from both leaderboards** | A record set with no risk is not comparable to one set with it, and a relaxed town can hold its peak forever. Rather than a separate relaxed board (a second thing to maintain, and two boards that would each have to explain themselves), relaxed towns are simply not ranked: `ranked: false`. Still listed on the owner's dashboard, still playable. |
+| **The client posts `peak_population` and the server clamps it** | Originally the peak was `max(stored, posted population)`, so a peak reached and lost inside one 15 s autosave window was never seen, and after a reload the rank and the large tier could re-lock. The client now posts its in-memory peak, and the server runs it through the same population ceiling, but only when it is above the stored peak: an honest client re-posts its peak on every save, including after the town has shrunk below it, and clamping and logging those would drown the `save clamped` signal. Stored peak = `max(stored, clamped posted peak, clamped population)`. It also makes the fall check consistent: a town that really peaked at 40 and then emptied inside one window is not refused for a server-side peak under 12. See §6 for what this does and does not guarantee. |
+| **The large tier unlocks on peak, not current population** | The spec puts the large tier inside "City", and ranks come from peak. Gating the tier on live population would leave a town that dipped below 600 holding the mosque but not the plots, and would make a rank-based unlock list lie. `sizes.large.min_pop` is now compared with `peak` in `main.js`; the number is unchanged. |
 
 ---
 
@@ -755,7 +951,7 @@ the illustration of it.
    but it is the first thing the dev login opens onto. See §8.
 
 3b. **The large tier's population gate is client-side only.** `min_pop` is
-   checked in `main.js`; the server accepts any known size. Everything else in
+   checked in `main.js` (against peak population since phase one); the server accepts any known size. Everything else in
    this economy is already client-authoritative (the tick runs in the browser),
    so this adds no new trust, but it is not a lock.
 
@@ -794,9 +990,66 @@ the illustration of it.
    against the current table to mean anything, and the dev database has been
    played since they were taken.
 
-4. **No end state.** A town can reach 0 population and simply sit there. The
-   leaderboard handles it, but the game itself has no "your town has fallen"
-   moment.
+4. **No end state.** *Resolved by phase one (2026-12-23).* A town could reach 0
+   population and simply sit there; the leaderboard handled it, but the game had
+   no "your town has fallen" moment. Survival towns now fall after 5 empty days
+   once they have peaked at 12 or more, the fall is stored in `towns.fallen_at`
+   and is final, and the dashboard keeps the record (§6, "Modes, ranks and the
+   fall"). Relaxed towns deliberately have no end state.
+
+   Known gaps left by that work, all accepted for phase one:
+
+4b. **Ranks are enforced in the browser only.** A doctored payload can still place
+   buildings above its rank (and above the large tier's gate). The server
+   ceilings bound the *numbers* (ticks, treasury, population, peak), not which
+   placeables a layout contains — same posture as 3b and 3d.
+
+4c. **The empty-day counter is not persisted.** It lives in memory, so reloading
+   during the 5 grace days restarts the count and postpones the fall. The rule is
+   client-side and trivially gameable anyway; the stored state it produces
+   (`fallen_at`) is what the server holds to.
+
+4d. **A peak reached and lost inside one autosave window is recorded only up to
+   the ceiling.** And an honest peak that the ceiling clamps (the homes that held
+   it have since been demolished) is stored at the clamped value, while the
+   client keeps re-posting the higher one — each later save can re-log `save
+   clamped` for `peak_population`. Log noise only; no data is lost beyond the
+   clamped sliver.
+
+4e. **The client treats any `200` on the fall save as success.** If the server's
+   own peak check ever dropped an honest fall (it would need a peak of 12 or more
+   *and* every house lost inside one 15 s window *and* the peak clamp cutting it —
+   practically impossible), the client would stop saving and show the fall card,
+   and the town would reopen alive on reload. Returning `fallen: bool` in the
+   response body would close it.
+
+4f. **A second tab saving after a fall sees a generic "rejected (423)"**, not a
+   "this town has fallen" message.
+
+4g. **The rank-up banner names only the new rung's unlocks**, and the rank strip
+   says nothing about the large tier arriving at City.
+
+4h. **A relaxed house stalled at `ruined_at - 1` is not a gap.** It is dry, so it
+   pays no tax and houses nobody; it still bills upkeep, and still counts against
+   order if unpatrolled. Neglect in relaxed mode has a cost, it just never ends in
+   rubble.
+
+4i. **Saved tile sizes shift when tier footprints change** — already item 3c, and
+   unchanged by phase one; not repeated here.
+
+4j. **OWNER DECISION: demolishing every house freezes the population.** In
+   `tick.js`, `shrinking = all.length - growing`, so with no housing at all
+   nothing shrinks. A dying town that still has people can clear its houses,
+   never reach 0, avoid the fall, pay almost no upkeep and keep climbing the
+   "longest surviving" board. The sim rule predates phase one and was left
+   unchanged; whether homeless people should leave is the owner's call.
+
+4k. **An honest save can clamp at 8×.** Latency jitter between two autosaves can
+   use up `slack_ticks` (10); it self-heals within a save and leaves a false
+   `save clamped` log line. Raise `slack_ticks` if the logs show it.
+
+4l. **Recommended follow-up:** commit a stub-DOM run of `main.js` + `save.js`
+   (fall flush, saver stop, relaxed never falls). So far these were one-off runs.
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
 
 ---
@@ -805,32 +1058,44 @@ the illustration of it.
 
 ```
 app/Models/Building.php               18
+migrations/2026_12_22_mode_fallen_at  31
 app/Models/Tile.php                   32
-app/Livewire/Leaderboard.php          34
+app/Livewire/Leaderboard.php          36
 app/Models/User.php                   39
 app/Livewire/Auth/Register.php        45
 app/Livewire/Auth/Login.php           53
-routes/web.php                        71
-app/Livewire/TownDashboard.php        78
+routes/web.php                        80
 resources/js/game/hero.js             81
-app/Models/Town.php                   82
 resources/js/game/save.js             83
+app/Livewire/TownDashboard.php        88
+resources/js/game/progression.js     103
+app/Models/Town.php                  104
 resources/js/game/thumbnails.js      113
-database/seeders/DatabaseSeeder.php  162
-app/Http/Controllers/TownSaveCtrl    171
-resources/js/game/tick.js            238
+app/Support/SaveCeilings.php         159
+database/seeders/DatabaseSeeder.php  167
+resources/js/game/tick.js            243
+app/Http/Controllers/TownSaveCtrl    293
 resources/js/game/buildings.js       398
-config/sultanate.php                 443
+config/sultanate.php                 551
 resources/js/game/grid.js            664
 resources/js/game/scene.js           669
-resources/js/game/main.js            694
-                             total  4,179 lines
+resources/js/game/main.js            832
+                             total  4,882 lines
 
-tests/                              2,981 lines
+tests/                              3,949 lines
 ```
 
-Roughly 0.71 lines of test per line of source, concentrated on the things that
+Roughly 0.81 lines of test per line of source (re-counted 2026-12-23), concentrated on the things that
 are hard to check by eye: the water/tick arithmetic, the geometry, and the save
 endpoint. The upkeep-visibility addendum added ~265 lines of source and ~135 of
 test, and computed nothing new — every figure it puts on screen was already
 being calculated somewhere the player could not see it.
+
+Phase one (modes, ranks, the fall, save ceilings) added `app/Support/SaveCeilings.php`,
+`resources/js/game/progression.js`, the migration
+`database/migrations/2026_12_22_120000_add_mode_and_fallen_at_to_towns_table.php`
+(shown abbreviated above), and the tests `ModeTest`, `PlayBootTest`,
+`SaveCeilingsTest` and `tests/js/progression.test.mjs`. It also grew
+`TownSaveController`, `Town`, `TownDashboard`, `Leaderboard`, `routes/web.php`,
+`config/sultanate.php`, `tick.js`, `main.js` and `game.blade.php`. The line counts
+above are re-measured, so they also pick up growth that predates phase one.

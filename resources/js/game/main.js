@@ -7,14 +7,15 @@
  */
 import { Grid } from './grid.js';
 import { tick, diagnose, advanceDecay, residentsOf, taxOf } from './tick.js';
+import { emptyAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt } from './progression.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
 import { createSaver } from './save.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
-const { placeables, sizes, defaultSize, tick: K } = boot;
+const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
 
-const MS_PER_TICK = 2000; // at speed 1; the ▶▶ buttons multiply this
+const MS_PER_TICK = K.ms_per_day; // at speed 1; the ▶▶ buttons multiply this
 
 /*
  * Demolish rides the same `tool` slot as the placeables rather than a parallel
@@ -45,6 +46,27 @@ const stats = {
     order_level: boot.town.order_level,
     tick_count: boot.town.tick_count,
 };
+
+/*
+ * The most people this town has ever held. Rank and every unlock read this and
+ * never `stats.population`, so a bad week cannot take back what was earned. It
+ * only ever rises. It is posted with every save; the server clamps it and keeps
+ * the higher of that and its own copy.
+ */
+let peak = Math.max(boot.town.peak_population ?? 0, stats.population);
+
+// Consecutive empty days, and whether they have ended the town. A fall is final,
+// so `fallen` never goes back to false. Every edit below refuses once it is set.
+let zeroDays = 0;
+let fallen = boot.fallen;
+// Whether the latest save request carried the fall. Only then may saving stop.
+let fallSent = false;
+
+// The last rung the player has been told about. Starting it at the boot value
+// is what keeps the rank-up banner quiet on load.
+let announcedRank = rankIndex(peak, ranks);
+let rankupTimer = null;
+const RANKUP_MS = 6000;
 
 // Seed the HUD's derived figures without advancing anything — only the
 // water/capacity/income fields are read from this first call.
@@ -80,8 +102,17 @@ try {
 const saver = createSaver({
     url: boot.saveUrl,
     version: boot.town.save_version ?? 0,
-    payload: () => ({ ...stats, tiles: grid.serialize() }),
+    payload: () => {
+        fallSent = fallen;
+        // `peak` is the in-memory high-water mark; the server clamps it like population.
+        return { ...stats, peak_population: peak, tiles: grid.serialize(), ...(fallen && { fallen: true }) };
+    },
     onStatus: ({ ok, at, error }) => {
+        // The fall is stored, so this session is done saving: the server refuses
+        // any later write to a fallen town. Stopping here, not right after
+        // flush(), is what lets a save that failed, or an ordinary one that was
+        // still in flight when the town fell, be followed by one that counts.
+        if (ok && fallSent) saver.stop();
         hud('save').textContent = ok
             ? `SAVED ${new Date(at).toLocaleTimeString()}`
             : `SAVE FAILED — ${error}`;
@@ -135,6 +166,37 @@ function paint() {
     delta('population', deltas.population);
 }
 
+/** The rank strip: where the town stands, how far to the next rung, and why bother. */
+function paintRank() {
+    const { rank, next, pct } = rankProgress(peak, ranks);
+    const news = unlocksAt(next, Object.values(placeables)).join(', ');
+    const goal = next ? `${next.label} at ${next.min_pop}${news ? `: ${news}` : ''}` : '';
+
+    hud('rank').textContent = rank?.label ?? '—';
+    bar('rank', pct);
+    // Truncated to the strip's width, so the tooltip carries the whole of it.
+    hud('rank-next').textContent = goal;
+    hud('rank-next').title = goal;
+}
+
+/** Announce a rung the first time the peak reaches it; hides itself. */
+function announceRankUp() {
+    const reached = rankIndex(peak, ranks);
+    if (reached <= announcedRank) return;
+    announcedRank = reached;
+
+    const news = unlocksAt(ranks[reached], Object.values(placeables)).join(', ');
+    const box = hud('rankup');
+    box.querySelector('[data-part="rank"]').textContent = ranks[reached].label;
+    box.querySelector('[data-part="unlocks"]').textContent = news ? `Now available: ${news}` : '';
+    box.classList.remove('hidden');
+
+    // A second rank-up inside the window restarts the clock rather than being
+    // cut short by the first one's timer.
+    clearTimeout(rankupTimer);
+    rankupTimer = setTimeout(() => box.classList.add('hidden'), RANKUP_MS);
+}
+
 /**
  * Another tab has taken this town over. Say so plainly and offer the only
  * useful action — reloading — rather than leaving the player building into a
@@ -147,6 +209,32 @@ function showTakeover(message) {
     // simply dropping `hidden` would leave it display:block and off-centre.
     box.classList.remove('hidden');
     box.classList.add('flex');
+}
+
+/** Close the town to play and show its record. The map stays open to look at. */
+function showFallen() {
+    selectTool(null); // drops the held tool and its ghost
+    setSpeed(0);
+    hud('speeds').querySelectorAll('[data-speed]').forEach((btn) => {
+        btn.disabled = true;
+        btn.classList.add('opacity-35');
+    });
+    hud('build-panel').classList.add('hidden');
+    paintInspector(); // its demolish button goes too
+
+    const box = hud('fallen');
+    box.querySelector('[data-part="days"]').textContent = stats.tick_count.toLocaleString();
+    box.querySelector('[data-part="peak"]').textContent = peak.toLocaleString();
+    box.classList.remove('hidden');
+    status('the town has fallen');
+}
+
+/** The day the town is lost: once, from the loop. The saver stops itself after. */
+function declareFall() {
+    fallen = true;
+    showFallen();
+    saver.touch();
+    saver.flush();
 }
 
 /** The design's decline card: names the quarter that is failing, or hides. */
@@ -266,11 +354,11 @@ function paintInspector() {
                 <div class="text-[13px] ${FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
             </div>`).join('')}
         </div>
-        <button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
+        ${fallen ? '' : `<button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
             Demolish — no refund
-        </button>`;
+        </button>`}`;
 
-    hud('demolish').addEventListener('click', () => demolish(x, y));
+    hud('demolish')?.addEventListener('click', () => demolish(x, y));
     scene.showCoverage(x, y, reach ?? 0, span);
 }
 
@@ -387,8 +475,24 @@ const ledgerOpen = () => !hud('ledger').classList.contains('hidden');
 
 /* ── actions ──────────────────────────────────────────────────────────── */
 
-/** A tier is available once the town is big enough to justify it. */
-const unlocked = (id) => stats.population >= (sizes[id]?.min_pop ?? 0);
+/**
+ * A tier is available once the town has been big enough to justify it. Peak,
+ * like the ranks: the large tier arrives with City and must not leave without it.
+ */
+const unlocked = (id) => peak >= (sizes[id]?.min_pop ?? 0);
+
+/**
+ * Grey out what the town has not earned yet. This gates new placement only:
+ * nothing already standing is touched, whatever rank it belongs to.
+ */
+function paintLocks() {
+    document.querySelectorAll('[data-tool]').forEach((btn) => {
+        const reason = lockReason(placeables[btn.dataset.tool], peak, ranks);
+        btn.disabled = reason !== null;
+        btn.title = reason ?? '';
+        btn.classList.toggle('opacity-35', reason !== null);
+    });
+}
 
 function paintSizes() {
     const sizable = Boolean(tool && placeables[tool]?.sizes);
@@ -439,6 +543,15 @@ const HINTS = {
 };
 
 function selectTool(id) {
+    // Dropping a tool is always allowed; picking one up is not.
+    if (fallen && id) return;
+
+    const locked = lockReason(placeables[id], peak, ranks);
+    if (locked) {
+        status(`${placeables[id].label} ${locked}`);
+        return;
+    }
+
     tool = tool === id ? null : id;
 
     document.querySelectorAll('[data-tool]').forEach((btn) => {
@@ -499,6 +612,8 @@ function refreshAfterEdit() {
 }
 
 function place(x, y) {
+    if (fallen) return;
+
     const p = placeables[tool];
     const cost = grid.costOf(tool, size);
 
@@ -524,7 +639,7 @@ function place(x, y) {
  * mode, the inspector's button and shift-click — so they cannot drift.
  */
 function demolish(x, y) {
-    if (!grid.clear(x, y)) return;
+    if (fallen || !grid.clear(x, y)) return;
     selected = null;
     refreshAfterEdit();
     paintInspector();
@@ -562,6 +677,18 @@ scene.onHover = (cell) => {
         grid.wet,
     );
 };
+
+function setSpeed(rate) {
+    speed = rate;
+    hud('speeds').querySelectorAll('[data-speed]').forEach((b) => {
+        const on = Number(b.dataset.speed) === speed;
+        b.classList.toggle('border-gold', on);
+        b.classList.toggle('text-gold', on);
+        b.classList.toggle('border-edge', !on);
+        b.classList.toggle('text-dim', !on);
+    });
+    status(speed ? `speed ${speed}x` : 'paused');
+}
 
 /* ── wiring ───────────────────────────────────────────────────────────── */
 
@@ -621,17 +748,7 @@ hud('sizes').querySelectorAll('[data-size]').forEach((btn) => {
 });
 
 hud('speeds').querySelectorAll('[data-speed]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-        speed = Number(btn.dataset.speed);
-        hud('speeds').querySelectorAll('[data-speed]').forEach((b) => {
-            const on = Number(b.dataset.speed) === speed;
-            b.classList.toggle('border-gold', on);
-            b.classList.toggle('text-gold', on);
-            b.classList.toggle('border-edge', !on);
-            b.classList.toggle('text-dim', !on);
-        });
-        status(speed ? `speed ${speed}x` : 'paused');
-    });
+    btn.addEventListener('click', () => setSpeed(Number(btn.dataset.speed)));
 });
 
 /* ── loop ─────────────────────────────────────────────────────────────── */
@@ -647,20 +764,22 @@ function frame(now) {
 
     if (speed > 0) {
         accumulator += dt * speed;
-        while (accumulator >= MS_PER_TICK) {
+        // `speed` again: a fall part-way through a batch of days ends it there.
+        while (speed > 0 && accumulator >= MS_PER_TICK) {
             accumulator -= MS_PER_TICK;
 
             const before = { water: derived.water_pct, order: stats.order_level, pop: stats.population };
 
             // Houses rot before the day is counted, so a collapse shows up in
             // the same tick that caused it.
-            const { collapsed } = advanceDecay(grid, K);
+            const { collapsed } = advanceDecay(grid, K, { ruin: boot.modeRules.ruin });
 
             derived = tick(grid, stats, K);
             stats.treasury = derived.treasury;
             stats.population = derived.population;
             stats.order_level = derived.order_level;
             stats.tick_count = derived.tick_count;
+            peak = Math.max(peak, stats.population);
 
             deltas = {
                 water: derived.water_pct - before.water,
@@ -670,14 +789,34 @@ function frame(now) {
 
             saver.touch();
             paint();
+            paintRank();
             paintAlert();
             paintSizes();
+            paintLocks();
+            announceRankUp();
 
             // Only redraw the town when a house actually falls — a full mesh
             // rebuild every tick would be wasted work on a stable town.
             if (collapsed) {
                 scene.rebuild();
                 status(`${collapsed} house${collapsed > 1 ? 's' : ''} collapsed`);
+            }
+
+            // Last, so the card and its status line have the final word on the
+            // day. Asked only of a mode that can fall: `fallen` also locks
+            // building, which must never happen to a relaxed town.
+            if (boot.modeRules.can_fall) {
+                const day = fallStep(zeroDays, stats.population, peak, boot.fall);
+                const was = zeroDays;
+                zeroDays = day.zeroDays;
+
+                // Said as the count starts and as it ends, not daily, so it does
+                // not talk over what the player is doing to stop it.
+                if (day.fallen) declareFall();
+                else if (zeroDays && !was) {
+                    const left = fallDaysLeft(zeroDays, boot.fall);
+                    status(`the town is empty — it falls in ${left} day${left === 1 ? '' : 's'} without people`);
+                } else if (was && !zeroDays) status('people are back');
             }
         }
     }
@@ -687,8 +826,21 @@ function frame(now) {
 
 selectTool(null);
 paintSizes();
-hud('speeds').querySelector('[data-speed="1"]').click();
+paintLocks();
+if (fallen) {
+    // Already lost before this visit: nothing runs and nothing is ever saved.
+    saver.stop();
+    showFallen();
+} else if (emptyAtBoot(stats.population, peak, boot.modeRules.can_fall, fallen, boot.fall)) {
+    // Running would lose this town within seconds of opening it. Building works
+    // while paused, so hold the clock until the player starts it.
+    setSpeed(0);
+    status(`This town is empty. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
+} else {
+    setSpeed(1);
+}
 paint();
+paintRank();
 paintInspector();
 paintAlert();
 requestAnimationFrame(frame);

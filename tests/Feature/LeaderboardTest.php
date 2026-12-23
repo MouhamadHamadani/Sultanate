@@ -34,11 +34,20 @@ class LeaderboardTest extends TestCase
 
     public function test_a_fallen_town_is_marked_as_such(): void
     {
-        $this->town('Fallen Glory', ['population' => 0, 'peak_population' => 900]);
+        $this->town('Fallen Glory', ['population' => 0, 'peak_population' => 900, 'fallen_at' => now()]);
 
         Livewire::test(Leaderboard::class)
             ->assertSee('Fallen Glory')
             ->assertSee('FALLEN');
+    }
+
+    public function test_an_empty_town_that_never_fell_is_not_marked_fallen(): void
+    {
+        $this->town('Fresh Camp', ['population' => 0, 'peak_population' => 0]);
+
+        Livewire::test(Leaderboard::class)
+            ->assertSee('Fresh Camp')
+            ->assertDontSee('FALLEN');
     }
 
     public function test_survival_excludes_towns_with_nobody_left(): void
@@ -54,6 +63,22 @@ class LeaderboardTest extends TestCase
 
         $this->assertStringContainsString('Still Standing', $survival);
         $this->assertStringNotContainsString('Ghost Town', $survival, 'a dead town must not rank for survival');
+    }
+
+    public function test_relaxed_towns_are_on_neither_board(): void
+    {
+        // A relaxed town cannot fall, so it would top both boards on sheer
+        // size and age. Ranking is for survival towns only.
+        $this->town('Relaxed Metropolis', [
+            'mode' => 'relaxed', 'population' => 100, 'peak_population' => 5000, 'tick_count' => 900,
+        ]);
+        $this->town('Survival Hamlet', [
+            'mode' => 'survival', 'population' => 40, 'peak_population' => 40, 'tick_count' => 12,
+        ]);
+
+        Livewire::test(Leaderboard::class)
+            ->assertDontSee('Relaxed Metropolis')
+            ->assertSee('Survival Hamlet');
     }
 
     public function test_it_says_so_when_no_town_is_left_standing(): void

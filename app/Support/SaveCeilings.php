@@ -1,0 +1,159 @@
+<?php
+
+namespace App\Support;
+
+/**
+ * Plausibility ceilings for an autosave payload, as pure maths.
+ *
+ * No database, no request, no clock: the caller supplies the stored and posted
+ * figures, both tile layouts and the whole seconds elapsed. Every number comes
+ * from config/sultanate.php (`tick`, `sizes`, `default_size`, `save_limits`).
+ *
+ * A tile is `['type' => string, 'size' => ?string]`; a null size means
+ * `config('sultanate.default_size')`.
+ */
+class SaveCeilings
+{
+    /** Best-case tax per day from watered, souk-covered homes: every home earning. */
+    public static function maxDailyTax(array $tiles): int
+    {
+        $perHome = config('sultanate.tick.tax_per_watered_home');
+
+        $total = 0;
+        foreach (self::homes($tiles) as $size) {
+            $total += (int) round($perHome * self::households($size));
+        }
+
+        return $total;
+    }
+
+    /** Most population the growth pool can add per tick: every home at the full category bonus. */
+    public static function growthPerTick(array $tiles): int
+    {
+        $homes = count(self::homes($tiles));
+        $bonus = 1 + config('sultanate.tick.growth_bonus_per_category') * self::categoryCount();
+
+        return (int) ceil($homes * $bonus) * config('sultanate.tick.growth_per_tick');
+    }
+
+    /** Residents the homes can hold in total. */
+    public static function capacity(array $tiles): int
+    {
+        $perHome = config('sultanate.tick.residents_per_home');
+
+        $total = 0;
+        foreach (self::homes($tiles) as $size) {
+            $total += (int) round($perHome * self::households($size));
+        }
+
+        return $total;
+    }
+
+    /**
+     * Pull a posted autosave back inside what an honest client could have
+     * produced since the stored save.
+     *
+     * This never rejects. save.js treats any 4xx as fatal and stops saving, so
+     * a refusal would cost an honest player (a throttled tab, a clock skew) the
+     * rest of their session; instead each over-limit field is clamped to its
+     * ceiling and reported in `clamped`, and the save carries on.
+     *
+     * `$posted` and `$stored` hold `treasury`, `population` and `tick_count`.
+     * Ticks are clamped first and the other two are bounded using the clamped
+     * count. Only increases are limited: a tick count, treasury or population
+     * that went down is always accepted. For each metric the ceiling uses
+     * whichever of the stored and posted layouts is more generous, since the
+     * player may have built or demolished between the two saves.
+     *
+     * @return array{treasury:int, population:int, tick_count:int, clamped:list<string>}
+     */
+    public static function clamp(array $posted, array $stored, array $storedTiles, array $postedTiles, int $elapsedSeconds): array
+    {
+        $limits = config('sultanate.save_limits');
+        $clamped = [];
+
+        $storedTicks = (int) $stored['tick_count'];
+        $ticksPerSecond = 1000 / config('sultanate.tick.ms_per_day');
+        $tickCeiling = $storedTicks
+            + (int) ceil(max(0, $elapsedSeconds) * $ticksPerSecond * $limits['max_speed'])
+            + $limits['slack_ticks'];
+
+        $ticks = (int) $posted['tick_count'];
+        if ($ticks > $tickCeiling) {
+            $ticks = $tickCeiling;
+            $clamped[] = 'tick_count';
+        }
+
+        $dTicks = max(0, $ticks - $storedTicks);
+
+        $taxLayout = self::maxDailyTax($postedTiles) > self::maxDailyTax($storedTiles) ? $postedTiles : $storedTiles;
+        $treasuryCeiling = (int) $stored['treasury']
+            + (int) floor($dTicks * self::maxDailyTax($taxLayout) * $limits['treasury_slack']);
+
+        $treasury = (int) $posted['treasury'];
+        if ($treasury > $treasuryCeiling) {
+            $treasury = $treasuryCeiling;
+            $clamped[] = 'treasury';
+        }
+
+        $storedPop = (int) $stored['population'];
+        $growthLayout = self::growthPerTick($postedTiles) > self::growthPerTick($storedTiles) ? $postedTiles : $storedTiles;
+        $capacityLayout = self::capacity($postedTiles) > self::capacity($storedTiles) ? $postedTiles : $storedTiles;
+        $popCeiling = min(
+            $storedPop + $dTicks * self::growthPerTick($growthLayout),
+            max($storedPop, self::capacity($capacityLayout)),
+        );
+
+        $population = (int) $posted['population'];
+        if ($population > $popCeiling) {
+            $population = $popCeiling;
+            $clamped[] = 'population';
+        }
+
+        return [
+            'treasury' => $treasury,
+            'population' => $population,
+            'tick_count' => $ticks,
+            'clamped' => $clamped,
+        ];
+    }
+
+    /**
+     * How many trade goods a home can be served by: the distinct non-null
+     * `category` values among the tax-role placeables. This is the same set
+     * Grid#coverageByCategory() builds on the client (tax-role sources with a
+     * category), taken over the whole catalog rather than one town, so it is
+     * the best case a town could reach.
+     */
+    private static function categoryCount(): int
+    {
+        $categories = [];
+        foreach (config('sultanate.placeables') as $placeable) {
+            if (($placeable['role'] ?? null) === 'tax' && ($placeable['category'] ?? null) !== null) {
+                $categories[$placeable['category']] = true;
+            }
+        }
+
+        return count($categories);
+    }
+
+    /** Sizes (never null) of every residential tile. */
+    private static function homes(array $tiles): array
+    {
+        $default = config('sultanate.default_size');
+
+        $sizes = [];
+        foreach ($tiles as $tile) {
+            if (($tile['type'] ?? null) === 'residential') {
+                $sizes[] = $tile['size'] ?? $default;
+            }
+        }
+
+        return $sizes;
+    }
+
+    private static function households(string $size): float
+    {
+        return config("sultanate.sizes.$size.households", config('sultanate.sizes.' . config('sultanate.default_size') . '.households'));
+    }
+}
