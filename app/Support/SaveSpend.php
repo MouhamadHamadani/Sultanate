@@ -61,7 +61,7 @@ class SaveSpend
     }
 
     /**
-     * Every tile that can have stood since the stored save, given what was
+     * The stored tiles plus what was bought since, given what was
      * `$added` to it: a level raised in place replaces its stored tile, anything
      * else bought stands beside what was there, demolished since or not.
      */

@@ -72,7 +72,7 @@ class SaveCeilings
      * The treasury ceiling also takes off `$spend`, the price of what was built
      * since the stored save, so it applies even to a treasury that fell: paying
      * less than the price is caught. Tax, growth and capacity are bounded over
-     * every building that can have stood between the two saves
+     * the buildings standing in either save plus those bought between them
      * (SaveSpend::stood, given `$added` = SaveSpend::added): homes built before
      * the old ones are demolished pay tax and hold people alongside them, which
      * neither end layout shows.

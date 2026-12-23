@@ -188,7 +188,8 @@ export function tick(grid, stats, K) {
 
     // Growth stops at what the fed houses hold. That ceiling applies only on a
     // day with net growth, and then a town above it drops to it at once. On any
-    // other day it is not applied, and the town thins at the decline rate.
+    // other day it is not applied: the town moves by growth minus decline (and
+    // the homeless share below can take more).
     let population = stats.population + K.growth_per_tick * growth - K.decline_per_tick * shrinking;
     if (population > stats.population) population = Math.min(population, capacity);
 

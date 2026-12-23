@@ -212,7 +212,7 @@
 
         {{-- ── inspector, with the decline alert pinned below it ──────── --}}
         <div class="pointer-events-none absolute right-3.5 top-[70px] bottom-12 flex w-72 flex-col gap-3">
-            <div class="pointer-events-auto border border-edge bg-panel/95 backdrop-blur" data-hud="inspector">
+            <div class="pointer-events-auto min-h-0 overflow-y-auto border border-edge bg-panel/95 backdrop-blur" data-hud="inspector">
                 <div class="p-4">
                     <div class="label-mono mb-2">Nothing selected</div>
                     <p class="text-xs leading-relaxed text-muted">
