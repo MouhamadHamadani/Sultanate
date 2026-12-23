@@ -39,6 +39,34 @@ return [
     'town_size_bounds' => ['min' => 12, 'max' => 60],
 
     /*
+     * The map a town is founded on when no size is given: a river and hills
+     * (App\Support\Terrain) and land bought block by block (App\Support\Land).
+     * The terrain is generated once and stored on the town, so changing the
+     * generator numbers here leaves standing towns as they are.
+     *
+     *   map           - cells across and down
+     *   block         - cells across one block of land
+     *   start         - blocks across the square a new town owns, in the middle
+     *   price_step    - the n-th block bought costs n times this
+     *   river_width   - cells across the river
+     *   river_reach   - how far a channel on the bank carries water, as a well's
+     *                   radius does
+     *   hills         - how many round hills are tried (one that would break a
+     *                   guarantee is left out) and their radius in cells
+     *   min_buildable - least share of the starting square left buildable
+     */
+    'world' => [
+        'map' => 50,
+        'block' => 10,
+        'start' => 3,
+        'price_step' => 2000,
+        'river_width' => 2,
+        'river_reach' => 9,
+        'hills' => ['count' => 12, 'min_radius' => 1, 'max_radius' => 3],
+        'min_buildable' => 0.8,
+    ],
+
+    /*
      * Game mode, chosen once at founding (Town::startFor) and stored on the
      * town. It decides whether a town can be lost and whether it counts.
      *
