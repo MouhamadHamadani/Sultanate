@@ -5,8 +5,8 @@ use App\Livewire\Auth\Login;
 use App\Livewire\Auth\Register;
 use App\Livewire\Leaderboard;
 use App\Livewire\TownDashboard;
-use App\Models\Tile;
 use App\Models\Town;
+use App\Support\Goals;
 use App\Support\TownState;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -27,10 +27,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/play/{town}', function (Town $town) {
         abort_unless($town->user_id === Auth::id(), 403);
 
-        $tiles = $town->tiles()
-            ->where('type', '!=', 'empty')
-            ->with('building:id,tile_id,building_type')
-            ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level']);
+        $tiles = $town->layout()->values();
+        $state = TownState::sanitize(TownState::upgrade($town->state, $town->state_version));
 
         return view('game', [
             'town' => $town,
@@ -47,22 +45,13 @@ Route::middleware('auth')->group(function () {
                     ?? config('sultanate.modes.'.config('sultanate.default_mode')),
                 'fallen' => $town->fallen_at !== null,
                 // Cast so that an empty state reaches the client as `{}`, not `[]`.
-                'state' => (object) TownState::sanitize(TownState::upgrade($town->state, $town->state_version)),
+                'state' => (object) $state,
+                'goals' => Goals::view($state, $tiles->all(), $town->peak_population),
                 'ranks' => config('sultanate.ranks'),
                 'fall' => config('sultanate.fall'),
-                'tiles' => $tiles->map(fn (Tile $t) => [
-                    'x' => $t->x,
-                    'y' => $t->y,
-                    'type' => $t->type,
-                    // Sent for completeness; the client recomputes both from the
-                    // grid on boot rather than trusting stored connectivity.
-                    'connected_to_water' => $t->connected_to_water,
-                    'connected_to_road' => $t->connected_to_road,
-                    'building' => $t->building?->building_type,
-                    'decay' => $t->decay,
-                    'size' => $t->size,
-                    'level' => $t->level,
-                ]),
+                // `connected_to_*` are sent for completeness; the client recomputes
+                // both from the grid on boot rather than trusting stored ones.
+                'tiles' => $tiles,
                 'placeables' => config('sultanate.placeables'),
                 'sizes' => config('sultanate.sizes'),
                 'defaultSize' => config('sultanate.default_size'),

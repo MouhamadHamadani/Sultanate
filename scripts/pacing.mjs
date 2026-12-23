@@ -1,7 +1,8 @@
 /**
  * Pacing audit: how long a reasonable (not optimal) player takes to reach each
  * population milestone, per town size. Fails when a milestone is more than 25%
- * off its target day; `tick.arrivals` in config is what to tune.
+ * off its target day; `tick.arrivals` in config is what to tune. Also fails when
+ * the goal rewards add up to 15% or more of the tax taken on the way to 1,000.
  *
  *     node scripts/pacing.mjs
  *
@@ -112,12 +113,14 @@ function play({ w, h }) {
     }
 
     const reached = {};
+    let taxed = 0; // up to the last milestone, where the loop stops
     while (stats.tick_count < MAX_DAYS && stats.population < MILESTONES.at(-1)) {
         while (buildNext());
 
         const before = stats.population;
         advanceDecay(grid, K);
         const day = tick(grid, stats, K);
+        taxed += day.income;
         stats = {
             treasury: day.treasury,
             population: day.population,
@@ -140,12 +143,14 @@ function play({ w, h }) {
         if (!plots.length && stats.population === before) break;
     }
 
-    return { grid, stats, reached };
+    return { grid, stats, reached, taxed };
 }
+
+const rewards = config.goals.reduce((sum, goal) => sum + goal.reward.coins, 0);
 
 const misses = [];
 for (const size of Object.values(config.town_sizes)) {
-    const { grid, stats, reached } = play(size);
+    const { grid, stats, reached, taxed } = play(size);
 
     console.log(`\n### ${size.label} (${size.w}×${size.h})\n`);
     console.log('| Population | Day | Minutes at 1x | Minutes at 8x | Treasury |');
@@ -161,6 +166,8 @@ for (const size of Object.values(config.town_sizes)) {
     }
     console.log(`\nStopped on day ${stats.tick_count}, population ${stats.population}: `
         + `${grid.ledger().map((r) => `${r.count} × ${r.label}`).join(', ')}.`);
+    console.log(`Goal rewards ${rewards} of ${taxed} tax: ${(100 * rewards / taxed).toFixed(1)}%.`);
+    assert(rewards < 0.15 * taxed, `${size.label}: goal rewards ${rewards} are 15% or more of ${taxed} tax`);
 
     for (const m of MILESTONES) {
         const day = reached[m]?.day;

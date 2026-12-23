@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Building;
 use App\Models\Tile;
 use App\Models\Town;
+use App\Support\Goals;
 use App\Support\SaveCeilings;
 use App\Support\SaveSpend;
 use App\Support\TownState;
@@ -139,12 +140,7 @@ class TownSaveController extends Controller
                 'tick_count' => $current->tick_count,
             ];
             // Keyed like the posted tiles, so enforcement can put one back.
-            $storedTiles = $current->tiles()->where('type', '!=', 'empty')
-                ->with('building:id,tile_id,building_type')
-                ->get(['id', 'x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'])
-                ->mapWithKeys(fn ($t) => [$t->x.':'.$t->y => $t->only(
-                    ['x', 'y', 'type', 'connected_to_water', 'connected_to_road', 'decay', 'size', 'level'],
-                ) + ['building' => $t->building?->building_type]]);
+            $storedTiles = $current->layout();
 
             // Ceilings for a given layout: the stats, then the posted peak.
             $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed) {
@@ -231,14 +227,27 @@ class TownSaveController extends Controller
                 && $safe['population'] === 0
                 && $storedPeak >= config('sultanate.fall.min_peak');
 
-            // Merged against the locked row, so server-owned keys are current.
-            // The object cast keeps an empty state stored as `{}`, not `[]`.
-            // A state from a newer version (the code was rolled back) has keys
-            // this code would drop, so it is not rewritten at all.
-            $stateUpdate = is_array($state) && $current->state_version <= TownState::VERSION ? [
-                'state' => (object) TownState::merge(TownState::upgrade($current->state, $current->state_version), $state),
-                'state_version' => TownState::VERSION,
-            ] : [];
+            // Built on the locked row, so server-owned keys are current. A state
+            // from a newer version (the code was rolled back) has keys this code
+            // would drop, so it is neither judged nor rewritten.
+            $stateUpdate = [];
+            if ($current->state_version <= TownState::VERSION) {
+                $kept = TownState::upgrade($current->state, $current->state_version);
+                // Goals are judged on what is about to be stored. The save that
+                // fells the town awards nothing: nobody is left to claim it.
+                $judged = $falls ? $kept : Goals::award($kept, $tiles->all(), $storedPeak);
+
+                // A save without a state still has goal progress to keep. It
+                // must not go through merge(), which would read it as the client
+                // dropping every key it owns.
+                if (is_array($state) || $judged !== $kept) {
+                    $stateUpdate = [
+                        // The object cast keeps an empty state stored as `{}`, not `[]`.
+                        'state' => (object) (is_array($state) ? TownState::merge($judged, $state) : $judged),
+                        'state_version' => TownState::VERSION,
+                    ];
+                }
+            }
 
             $town->update($stateUpdate + [
                 'save_version' => $current->save_version + 1,
@@ -342,6 +351,11 @@ class TownSaveController extends Controller
         return response()->json([
             'saved_at' => $town->last_saved_at?->toIso8601String(),
             'save_version' => $town->save_version,
+            'goals' => Goals::view(
+                TownState::sanitize(TownState::upgrade($town->state, $town->state_version)),
+                $town->layout()->all(),
+                $town->peak_population,
+            ),
         ]);
     }
 

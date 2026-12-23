@@ -13,7 +13,7 @@ class TownStateTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** The real schema is empty until a later batch, so the rules are tested against this one. */
+    /** The rules are tested against a schema of their own, one key of each type. */
     private const SCHEMA = [
         'count' => ['type' => 'int', 'owner' => 'client', 'min' => 0, 'max' => 10],
         'done' => ['type' => 'bool', 'owner' => 'client'],
@@ -23,10 +23,13 @@ class TownStateTest extends TestCase
         'spent' => ['type' => 'int', 'owner' => 'server'],
     ];
 
-    public function test_nothing_is_defined_yet(): void
+    public function test_the_schema_holds_only_the_server_owned_goal_keys(): void
     {
         $this->assertSame(1, TownState::VERSION);
-        $this->assertSame([], TownState::schema());
+        $this->assertSame([
+            'goals_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
+            'goals_pending' => ['type' => 'map', 'owner' => 'server', 'max_items' => 100],
+        ], TownState::schema());
         $this->assertSame([], TownState::defaults());
         $this->assertSame([], TownState::steps());
     }

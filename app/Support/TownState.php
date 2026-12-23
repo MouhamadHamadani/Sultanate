@@ -7,11 +7,11 @@ namespace App\Support;
  * per-town data that does not earn a column of its own. Pure, like SaveCeilings:
  * no database, request or clock.
  *
- * Nothing is defined yet. Batch 2 adds `goals`: a key in schema(), its default
- * in defaults(), and, only if an already stored shape has to change, a step in
- * steps() plus a VERSION bump.
+ * A new key goes in schema(), its default in defaults() if it needs one, and,
+ * only if an already stored shape has to change, a step in steps() plus a
+ * VERSION bump. Goals (App\Support\Goals) own the two keys there are.
  *
- * Three things a new key has to live with, none of which bite an empty schema:
+ * Three things a key has to live with:
  *   - the save payload passes through Laravel's TrimStrings and
  *     ConvertEmptyStringsToNull, so strings inside `state` arrive trimmed and ""
  *     arrives as null (which drops a string key, or a list/map entry);
@@ -32,7 +32,10 @@ class TownState
      */
     public static function schema(): array
     {
-        return [];
+        return [
+            'goals_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
+            'goals_pending' => ['type' => 'map', 'owner' => 'server', 'max_items' => 100],
+        ];
     }
 
     public static function defaults(): array

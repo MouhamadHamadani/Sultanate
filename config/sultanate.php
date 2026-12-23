@@ -532,6 +532,36 @@ return [
     ],
 
     /*
+     * Goals, judged by App\Support\Goals on every save. Each is reached once and
+     * its reward waits to be claimed. The client shows the first open goal of
+     * each `chain`, in the order listed here.
+     *
+     *   kind   - peak: highest population reached
+     *            homes: houses standing (rubble does not count)
+     *            souk_goods: different trade goods with a souk standing
+     *            level: houses and souks at `level` or higher
+     *   target - the count that meets it
+     *
+     * `node scripts/pacing.mjs` fails if all the rewards together reach 15% of
+     * the tax taken on the way to 1,000 people.
+     */
+    'goals' => [
+        ['id' => 'people_50', 'chain' => 'people', 'title' => 'Reach 50 people', 'kind' => 'peak', 'target' => 50, 'reward' => ['coins' => 100]],
+        ['id' => 'people_100', 'chain' => 'people', 'title' => 'Reach 100 people', 'kind' => 'peak', 'target' => 100, 'reward' => ['coins' => 150]],
+        ['id' => 'people_300', 'chain' => 'people', 'title' => 'Reach 300 people', 'kind' => 'peak', 'target' => 300, 'reward' => ['coins' => 300]],
+        ['id' => 'people_600', 'chain' => 'people', 'title' => 'Reach 600 people', 'kind' => 'peak', 'target' => 600, 'reward' => ['coins' => 600]],
+        ['id' => 'people_1000', 'chain' => 'people', 'title' => 'Reach 1,000 people', 'kind' => 'peak', 'target' => 1000, 'reward' => ['coins' => 1200]],
+        ['id' => 'homes_10', 'chain' => 'building', 'title' => 'Have 10 houses standing', 'kind' => 'homes', 'target' => 10, 'reward' => ['coins' => 100]],
+        ['id' => 'homes_25', 'chain' => 'building', 'title' => 'Have 25 houses standing', 'kind' => 'homes', 'target' => 25, 'reward' => ['coins' => 200]],
+        ['id' => 'souks_3', 'chain' => 'building', 'title' => 'Open a meat, a wool and a date souk', 'kind' => 'souk_goods', 'target' => 3, 'reward' => ['coins' => 300]],
+        ['id' => 'homes_50', 'chain' => 'building', 'title' => 'Have 50 houses standing', 'kind' => 'homes', 'target' => 50, 'reward' => ['coins' => 400]],
+        ['id' => 'level2_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 2', 'kind' => 'level', 'level' => 2, 'target' => 1, 'reward' => ['coins' => 200]],
+        ['id' => 'level2_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 2 or higher', 'kind' => 'level', 'level' => 2, 'target' => 5, 'reward' => ['coins' => 400]],
+        ['id' => 'level3_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 3', 'kind' => 'level', 'level' => 3, 'target' => 1, 'reward' => ['coins' => 500]],
+        ['id' => 'level3_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 3', 'kind' => 'level', 'level' => 3, 'target' => 5, 'reward' => ['coins' => 900]],
+    ],
+
+    /*
      * Flat per-tile tick constants. Mirrored in resources/js/game/tick.js —
      * that file is the one that runs; these exist so the server can sanity-check
      * an autosave payload rather than trust whatever the client posts.

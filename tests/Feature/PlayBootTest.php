@@ -130,6 +130,18 @@ class PlayBootTest extends TestCase
         $this->assertSame(2000, $boot['tick']['ms_per_day']);
     }
 
+    public function test_boot_carries_the_goals(): void
+    {
+        $boot = $this->boot(null, [
+            'peak_population' => 70,
+            'state' => ['goals_done' => ['people_50'], 'goals_pending' => ['people_50' => 100]],
+        ]);
+
+        $this->assertSame(['people_100', 'homes_10', 'level2_1'], array_column($boot['goals']['show'], 'id'));
+        $this->assertSame(70, $boot['goals']['show'][0]['progress']);
+        $this->assertSame([['id' => 'people_50', 'title' => config('sultanate.goals.0.title'), 'reward' => 100]], $boot['goals']['pending']);
+    }
+
     public function test_boot_carries_the_building_levels(): void
     {
         $boot = $this->boot();
