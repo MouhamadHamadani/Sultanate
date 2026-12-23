@@ -8,10 +8,11 @@
 import { Grid } from './grid.js';
 import {
     tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare, taxSetting,
-    graceLeft, supplyRow, supplyNotice, trimRows, FAULT,
+    graceLeft, supplyRow, supplyNotice, trimRows, FAULT, demandLine, demandNotice, slowedText, taxText,
 } from './tick.js';
 import {
-    emptyAtBoot, newRuleAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt, upgradeBlocker,
+    activeNeeds, emptyAtBoot, newRuleAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt,
+    upgradeBlocker,
 } from './progression.js';
 import { Scene } from './scene.js';
 import { thumbnails } from './thumbnails.js';
@@ -67,9 +68,19 @@ const stats = {
     tick_count: boot.town.tick_count,
 };
 
-// What tick.js prices a day with. `supplyFrom` is the server's and is kept out
-// of `stats`, which is posted with every save.
-const today = () => ({ ...stats, supplyFrom: boot.state.supply_from });
+// The tax setting chosen. Posted with every save, or the stored one is dropped.
+let taxLevel = boot.state.tax_level ?? 'normal';
+
+// The demands the town's size has brought, and the days until they count: an
+// older town gets a grace (`state.demands_from`).
+const asked = () => activeNeeds(placeables, Math.max(peak, stats.population), ranks);
+const demandGrace = () => Math.max(0, (boot.state.demands_from ?? 0) - stats.tick_count);
+
+// What tick.js prices a day with. None of what is added here goes into `stats`,
+// which is posted with every save.
+const today = () => ({
+    ...stats, supplyFrom: boot.state.supply_from, taxLevel, needs: demandGrace() ? [] : asked(),
+});
 // Whether an unfed souk is collecting short yet, which is when it looks it.
 const starves = () => supplyShare(K, today()) < 1;
 
@@ -145,6 +156,7 @@ const saver = createSaver({
             ...stats,
             peak_population: peak,
             tiles: grid.serialize(),
+            state: { tax_level: taxLevel },
             ...purchase.fields(stats),
             ...(claimed.length && { claimed }),
             ...(fallen && { fallen: true }),
@@ -216,14 +228,77 @@ function paint() {
     paintOffers();
     paintLandCard();
     paintGrace();
+    paintDemands();
+    paintHall();
 }
 
-/** An older town's countdown to the supply rule; hidden for every other town. */
+/** An older town's countdowns to the supply rule and to demands; hidden for every other town. */
 function paintGrace() {
-    const box = hud('supply-grace');
-    const text = fallen ? '' : supplyNotice(graceLeft(today()), K.unsupplied_tax_share);
-    box.textContent = text;
-    box.classList.toggle('hidden', !text);
+    const notice = (name, text) => {
+        const box = hud(name);
+        box.textContent = fallen ? '' : text;
+        box.classList.toggle('hidden', !box.textContent);
+    };
+
+    notice('supply-grace', supplyNotice(graceLeft(today()), K.unsupplied_tax_share));
+    notice('demand-grace', demandNotice(demandGrace(), grid.demands(asked()).map((d) => d.label)));
+}
+
+/** What residents ask for and how far it reaches; listed through the grace too. */
+function paintDemands() {
+    const box = hud('demands');
+    const demands = grid.demands(asked(), K.ruined_at);
+    const line = (text, colour) => {
+        const row = document.createElement('div');
+        row.className = `border-b border-[#1a150e] px-3.5 py-2 text-[12px] leading-snug last:border-b-0 ${colour}`;
+        row.textContent = text;
+
+        return row;
+    };
+    // The factor tick() applied, so it is absent through the grace.
+    const slowed = slowedText(derived.demandFactor);
+
+    box.classList.toggle('hidden', fallen || !demands.length);
+    box.querySelector('[data-part="list"]').replaceChildren(
+        ...demands.map((d) => line(demandLine(d), 'text-parchment')),
+        ...(slowed ? [line(slowed, 'text-rust')] : []),
+    );
+}
+
+/** The inspector's cells, from rows of `[label, value, classes]`. */
+const cellsHtml = (rows) => rows.map(([k, v, wide = '']) => `<div class="bg-panel px-3.5 py-2.5 ${wide}">
+    <div class="label-mono mb-1">${k}</div>
+    <div class="text-[13px] ${k === 'Missing' || FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
+</div>`).join('');
+
+/**
+ * The city hall's census and which tax button is marked, repainted as the days
+ * pass without rebuilding the buttons. Nothing unless a city hall is inspected.
+ */
+function paintHall() {
+    const census = hud('census');
+    if (!census) return;
+
+    const homes = grid.homes(K.ruined_at).filter((h) => !h.ruined);
+    const room = homes.reduce((n, h) => n + residentsOf(grid, grid.at(h.x, h.y), K), 0);
+    census.innerHTML = cellsHtml(trimRows([
+        ['People', stats.population.toLocaleString()],
+        ['Room', room.toLocaleString()],
+        ['Free places', Math.max(0, room - stats.population).toLocaleString()],
+        ['Houses', homes.length.toLocaleString()],
+        // Short enough not to wrap, so Demolish below does not move by the day.
+        ...grid.demands(asked(), K.ruined_at).map((d) => [d.label, `${d.reached} of ${d.homes} houses`]),
+    ]));
+
+    const chosen = taxSetting(grid, K, taxLevel).id;
+    document.querySelectorAll('[data-tax]').forEach((btn) => {
+        const on = btn.dataset.tax === chosen;
+        btn.setAttribute('aria-pressed', on);
+        btn.classList.toggle('border-gold', on);
+        btn.classList.toggle('text-gold', on);
+        btn.classList.toggle('border-edge', !on);
+        btn.classList.toggle('text-dim', !on);
+    });
 }
 
 /** The rank strip: where the town stands, how far to the next rung, and why bother. */
@@ -282,6 +357,7 @@ function showFallen() {
     hud('build-panel').classList.add('hidden');
     hud('goals').classList.add('hidden');
     paintGrace();
+    paintDemands();
     paintInspector(); // its demolish button goes too
 
     const box = hud('fallen');
@@ -459,18 +535,32 @@ function paintInspector() {
     // Only souks and producers have one; theirs also drop the rows with nothing to say.
     const supply = supplyRow(grid, x, y, graceLeft(today()));
     if (supply) rows = trimRows([[...supply, 'col-span-2'], ...rows]);
+    // Most of the city hall's rows would be empty, and its census follows.
+    if (p?.hall) rows = trimRows(rows);
+
+    // Which demands miss this house; none are counted through the grace. It
+    // takes the place of the empty Goods cell, so the buttons below do not move.
+    const missing = home && !ruined ? grid.unmet(x, y, today().needs) : [];
+    if (missing.length) rows = [...rows.filter(([k]) => k !== 'Goods'), ['Missing', missing.join(', '), 'col-span-2']];
+
+    const taxButtons = () => Object.entries(K.tax_levels).map(([id, level]) => `
+        <button data-tax="${id}" class="flex justify-between gap-2 border px-2.5 py-1.5 text-left text-[11px] hover:border-gold">
+            <span>${level.label}</span><span class="text-muted">${taxText(level)}</span>
+        </button>`).join('');
+    // The buttons come first, so that nothing repainted by the day can move them.
+    const seat = !p?.hall ? '' : `${fallen ? '' : `<div class="border-b border-hairline px-4 py-3">
+            <div class="label-mono mb-2">Tax</div>
+            <div class="flex flex-col gap-1.5">${taxButtons()}</div>
+        </div>`}
+        <div data-hud="census" class="grid grid-cols-2 gap-px border-b border-hairline bg-hairline"></div>`;
 
     box.innerHTML = `
         <div class="border-b border-hairline px-4 py-3">
             <div class="label-mono mb-1">${ruined ? 'ruin' : cell.type}</div>
             <div class="font-display text-xl text-parchment">${label}</div>
         </div>
-        <div class="grid grid-cols-2 gap-px bg-hairline">
-            ${rows.map(([k, v, wide = '']) => `<div class="bg-panel px-3.5 py-2.5 ${wide}">
-                <div class="label-mono mb-1">${k}</div>
-                <div class="text-[13px] ${FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
-            </div>`).join('')}
-        </div>
+        ${seat}
+        <div class="grid grid-cols-2 gap-px bg-hairline">${cellsHtml(rows)}</div>
         ${!fallen && built?.levels ? `<button data-hud="upgrade" class="h-20 w-full overflow-hidden border-t border-hairline px-4 text-xs text-parchment enabled:hover:text-gold disabled:cursor-default disabled:text-dim"></button>` : ''}
         ${fallen ? '' : `<button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
             Demolish — no refund
@@ -480,8 +570,12 @@ function paintInspector() {
     // would buy another level with no refund.
     hud('upgrade')?.addEventListener('click', (e) => { if (e.detail < 2) upgrade(x, y); });
     hud('demolish')?.addEventListener('click', () => demolish(x, y));
+    box.querySelectorAll('[data-tax]').forEach((btn) => {
+        btn.addEventListener('click', () => setTax(btn.dataset.tax));
+    });
     scene.showCoverage(x, y, reach ?? 0, span);
     paintUpgrade();
+    paintHall();
 }
 
 /** Everything upgradeBlocker needs that changes as the days pass. */
@@ -779,6 +873,7 @@ const REFUSALS = {
     river: 'that is river', hill: 'that is a hill', 'not your land': 'not your land',
     'not on the river': 'that must touch the river',
     'river not yours': 'that river is not yours — buy its land first',
+    'one only': 'one city hall is enough',
 };
 
 function place(x, y) {
@@ -823,6 +918,15 @@ function upgrade(x, y) {
     refreshAfterEdit();
     paintInspector(); // new figures, and the coverage ring at the new reach
     status(`${grid.placeableAt(cell).label} upgraded to level ${grid.levelOf(cell)}`);
+}
+
+/** The city hall's buttons. Refigured like an edit, which also saves the setting. */
+function setTax(id) {
+    if (fallen) return;
+
+    taxLevel = id;
+    refreshAfterEdit();
+    status(`tax set to ${K.tax_levels[id].label.toLowerCase()}`);
 }
 
 /**
@@ -1025,6 +1129,7 @@ function collapses(button, body, what) {
 
 collapses(hud('collapse-panel'), hud('build-body'), 'the build panel');
 collapses(hud('collapse-goals'), hud('goals').querySelector('[data-part="list"]'), 'the goals');
+collapses(hud('collapse-demands'), hud('demands').querySelector('[data-part="list"]'), 'the demands');
 
 hud('ledger-toggle').addEventListener('click', () => toggleLedger());
 
@@ -1088,6 +1193,13 @@ function frame(now) {
                 paintInspector(); // else it still promises a day of full tax
             }
             peak = Math.max(peak, stats.population);
+            // The grace has ended or a rank has brought a new demand: the panel
+            // and the inspector must say what the next day will do with it.
+            if (today().needs.length !== derived.demands.length) {
+                const { demands, demandFactor } = tick(grid, today(), K);
+                Object.assign(derived, { demands, demandFactor });
+                paintInspector();
+            }
 
             deltas = {
                 water: derived.water_pct - before.water,

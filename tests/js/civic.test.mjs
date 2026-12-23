@@ -5,7 +5,9 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { tick, arrivalsOn, taxSetting, previewUpgrade } from '../../resources/js/game/tick.js';
+import {
+    tick, arrivalsOn, taxSetting, previewUpgrade, demandLine, demandNotice, slowedText, taxText,
+} from '../../resources/js/game/tick.js';
 import { activeNeeds } from '../../resources/js/game/progression.js';
 import { describe } from '../../resources/js/game/buildings.js';
 
@@ -72,9 +74,9 @@ const factor = (g, needs) => tick(g, stats({ needs }), K).demandFactor;
     assert.deepEqual(activeNeeds(P, 0, RANKS), []);
     assert.deepEqual(activeNeeds(P, 99, RANKS), []);
     assert.deepEqual(activeNeeds(P, 100, RANKS), ['learning']);
-    // Catalog order, not the order they unlock in.
-    assert.deepEqual(activeNeeds(P, 300, RANKS), ['health', 'learning']);
-    assert.deepEqual(activeNeeds(P, 600, RANKS), ['health', 'faith', 'learning']);
+    // The order they are asked for, not catalog order.
+    assert.deepEqual(activeNeeds(P, 300, RANKS), ['learning', 'health']);
+    assert.deepEqual(activeNeeds(P, 600, RANKS), ['learning', 'health', 'faith']);
 }
 
 /* ── reach is counted in served houses ────────────────────────────────── */
@@ -265,6 +267,39 @@ const factor = (g, needs) => tick(g, stats({ needs }), K).demandFactor;
     const full = tick(taxed(), stats({ taxLevel: 'high', population: 24, peak: 24 }), { ...T, arrivals: [[0, 10]] });
     assert.equal(full.population, 24);
     assert.equal(full.income, 12);
+}
+
+/* ── which demands miss one house ─────────────────────────────────────── */
+{
+    const g = town();
+    put(g, 'school', 4, 3);
+    assert.deepEqual(g.unmet(2, 1, []), []);
+    assert.deepEqual(g.unmet(2, 1, ['learning']), []);
+    assert.deepEqual(g.unmet(18, 1, ['learning']), ['School']);
+    assert.deepEqual(g.unmet(2, 1, ['learning', 'health', 'faith']), ["Hakim's house", 'Friday mosque']);
+}
+
+/* ── what the player is told ──────────────────────────────────────────── */
+{
+    assert.equal(demandLine({ label: 'School', homes: 80, reached: 46 }), 'School: 34 of 80 houses not reached');
+    assert.equal(demandLine({ label: 'School', homes: 80, reached: 80 }), 'School: every house reached');
+
+    assert.equal(slowedText(1), '');
+    assert.equal(slowedText(0.5), 'New arrivals slowed by 50%');
+    assert.equal(slowedText(0.625), 'New arrivals slowed by 38%');
+    assert.equal(slowedText(0.999), '', 'never "by 0%"');
+
+    assert.equal(demandNotice(37, ['School']), 'Residents will count a missing school in 37 days.');
+    assert.equal(demandNotice(1, ['School', "Hakim's house"]),
+        "Residents will count a missing school or hakim's house in 1 day.");
+    assert.equal(demandNotice(2, ['School', "Hakim's house", 'Friday mosque']),
+        "Residents will count a missing school, hakim's house or Friday mosque in 2 days.");
+    assert.equal(demandNotice(0, ['School']), '');
+    assert.equal(demandNotice(37, []), '', 'nothing asked yet');
+
+    assert.equal(taxText({ tax: 0.8, arrivals: 1.25 }), '−20% tax, +25% arrivals');
+    assert.equal(taxText({ tax: 1.2, arrivals: 0.75 }), '+20% tax, −25% arrivals');
+    assert.equal(taxText({ tax: 1, arrivals: 1 }), 'no change');
 }
 
 /* ── the two new shapes keep to their cell, door to the south ─────────── */

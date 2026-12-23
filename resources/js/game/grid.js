@@ -792,16 +792,31 @@ export class Grid {
         const homes = this.homes(ruinedAt).filter((h) => h.served && !h.ruined);
 
         return needs.map((need) => {
-            const mask = new Uint8Array(this.w * this.h);
-            for (const s of this._sources((p) => p.meets === need)) this._stamp(mask, s);
+            const mask = this._demandMask(need);
 
             return {
                 need,
-                label: Object.values(this.placeables).find((p) => p.meets === need)?.label,
+                label: this._needLabel(need),
                 homes: homes.length,
                 reached: homes.filter((h) => mask[this.idx(h.x, h.y)]).length,
             };
         });
+    }
+
+    /** The labels of the buildings `needs` asks for that do not reach (x, y). */
+    unmet(x, y, needs) {
+        return needs.filter((need) => !this._demandMask(need)[this.idx(x, y)]).map((need) => this._needLabel(need));
+    }
+
+    _demandMask(need) {
+        const mask = new Uint8Array(this.w * this.h);
+        for (const s of this._sources((p) => p.meets === need)) this._stamp(mask, s);
+
+        return mask;
+    }
+
+    _needLabel(need) {
+        return Object.values(this.placeables).find((p) => p.meets === need)?.label;
     }
 
     /** Does the town's seat stand. */

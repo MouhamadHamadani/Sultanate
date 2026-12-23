@@ -129,11 +129,14 @@ class PlayBootTest extends TestCase
         $html = $this->actingAs($user)->get(route('play', $town))->assertOk()->getContent();
 
         $this->assertSame(1, preg_match('/<div[^>]*data-hud="goals"[^>]*>/', $html, $m), 'goals panel not found');
-        foreach (['absolute', 'bottom-12', 'left-[260px]', 'w-60', 'hidden'] as $class) {
-            $this->assertStringContainsString($class, $m[0]);
+        $this->assertStringContainsString('hidden', $m[0]);
+        // It stands in a column beside the build panel, on the status bar.
+        $this->assertSame(1, preg_match('/<div[^>]*left-\[260px\][^>]*>/', $html, $column), 'goals column not found');
+        foreach (['absolute', 'bottom-12', 'w-60', 'flex-col'] as $class) {
+            $this->assertStringContainsString($class, $column[0]);
         }
         // No z-index: the ledger and the takeover card have to cover it.
-        $this->assertDoesNotMatchRegularExpression('/[" ]z-/', $m[0]);
+        $this->assertDoesNotMatchRegularExpression('/[" ]z-/', $column[0].$m[0]);
         $this->assertMatchesRegularExpression('/data-hud="goals".*?data-hud="collapse-goals".*?data-part="list"/s', $html);
 
         // The banner and the notice share one top-centre column, so they stack.
@@ -209,6 +212,29 @@ class PlayBootTest extends TestCase
         $this->assertSame(1, preg_match('/<div[^>]*data-hud="supply-grace"[^>]*>/', $html, $m), 'supply notice not found');
         $this->assertStringContainsString('hidden', $m[0]);
         // It never takes a click from the map.
+        $this->assertStringNotContainsString('pointer-events-auto', $m[0]);
+    }
+
+    public function test_the_page_carries_the_demand_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()->getContent();
+
+        // Above the goals in the same column, so the two cannot overlap.
+        $this->assertMatchesRegularExpression(
+            '/left-\[260px\].*?data-hud="demands".*?data-hud="collapse-demands".*?data-part="list".*?data-hud="goals"/s',
+            $html,
+        );
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="demands"[^>]*>/', $html, $m), 'demands panel not found');
+        $this->assertStringContainsString('hidden', $m[0]);
+        $this->assertDoesNotMatchRegularExpression('/[" ]z-/', $m[0]);
+
+        // The grace notice sits under the supply one and takes no click.
+        $this->assertMatchesRegularExpression('/data-hud="supply-grace".*?data-hud="demand-grace".*?data-hud="rankup"/s', $html);
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="demand-grace"[^>]*>/', $html, $m), 'demand notice not found');
+        $this->assertStringContainsString('hidden', $m[0]);
         $this->assertStringNotContainsString('pointer-events-auto', $m[0]);
     }
 

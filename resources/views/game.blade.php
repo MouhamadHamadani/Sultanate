@@ -225,18 +225,32 @@
             </div>
         </div>
 
-        {{-- ── goals ──────────────────────────────────────────────────── --}}
-        {{-- Beside the build panel, standing on the status bar. No z-index, so
-             the ledger and the takeover card cover it. Filled by main.js from
-             the server's view of the goals; hidden while there is none. --}}
-        <div class="absolute bottom-12 left-[260px] hidden w-60 border border-edge bg-panel/95 backdrop-blur"
-             data-hud="goals">
-            <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
-                <span class="label-mono">Goals</span>
-                <button data-hud="collapse-goals" title="Hide the goals"
-                        class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
+        {{-- ── demands and goals ──────────────────────────────────────── --}}
+        {{-- Beside the build panel, standing on the status bar, in one column so
+             the two cannot overlap. No z-index, so the ledger and the takeover
+             card cover them. --}}
+        <div class="pointer-events-none absolute bottom-12 left-[260px] flex w-60 flex-col gap-3">
+            {{-- Filled by main.js from Grid#demands(); hidden while residents ask
+                 for nothing. --}}
+            <div class="pointer-events-auto hidden border border-edge bg-panel/95 backdrop-blur" data-hud="demands">
+                <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
+                    <span class="label-mono">Demands</span>
+                    <button data-hud="collapse-demands" title="Hide the demands"
+                            class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
+                </div>
+                <div data-part="list"></div>
             </div>
-            <div data-part="list"></div>
+
+            {{-- Filled by main.js from the server's view of the goals; hidden
+                 while there is none. --}}
+            <div class="pointer-events-auto hidden border border-edge bg-panel/95 backdrop-blur" data-hud="goals">
+                <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
+                    <span class="label-mono">Goals</span>
+                    <button data-hud="collapse-goals" title="Hide the goals"
+                            class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
+                </div>
+                <div data-part="list"></div>
+            </div>
         </div>
 
         {{-- ── inspector, with the decline alert pinned below it ──────── --}}
@@ -282,6 +296,9 @@
                  Small, as it stays up for the whole grace. --}}
             <div class="hidden border border-edge border-l-2 border-l-gold bg-panel px-4 py-2.5 text-xs leading-relaxed text-parchment"
                  data-hud="supply-grace"></div>
+            {{-- The same for residents' demands. --}}
+            <div class="hidden border border-edge border-l-2 border-l-gold bg-panel px-4 py-2.5 text-xs leading-relaxed text-parchment"
+                 data-hud="demand-grace"></div>
             <div class="hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
                  role="status" data-hud="rankup">
                 <div class="label-mono mb-3 text-gold">New rank</div>

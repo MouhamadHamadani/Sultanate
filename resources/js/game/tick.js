@@ -166,6 +166,44 @@ export function supplyNotice(left, share) {
     return `Souks with no producer joined by road will collect ${short} tax in ${daysText(left)}.`;
 }
 
+/** The demands panel's line for one row of Grid#demands(). */
+export function demandLine({ label, homes, reached }) {
+    const missed = homes - reached;
+
+    return `${label}: ${missed ? `${missed} of ${homes} houses not reached` : 'every house reached'}`;
+}
+
+/** The demands panel's last line, or '' when unmet demands slow nothing. */
+export function slowedText(factor) {
+    const pct = Math.round((1 - factor) * 100);
+
+    return pct > 0 ? `New arrivals slowed by ${pct}%` : '';
+}
+
+/**
+ * The notice an old town carries until demands count, or ''. `labels` name the
+ * buildings that meet the demands asked so far.
+ */
+export function demandNotice(left, labels) {
+    if (!left || !labels.length) return '';
+    // Mid-sentence, so no capital, except on a day's name (Friday mosque).
+    const names = labels.map((label) => label.replace(/^(?!Friday )./, (c) => c.toLowerCase()));
+    const list = [names.slice(0, -1).join(', '), names.at(-1)].filter(Boolean).join(' or ');
+
+    return `Residents will count a missing ${list} in ${daysText(left)}.`;
+}
+
+/** What a row of `tax_levels` does, as its button says it. */
+export function taxText({ tax, arrivals }) {
+    const change = (rate, what) => {
+        const pct = Math.round((rate - 1) * 100);
+
+        return pct ? `${pct > 0 ? '+' : '−'}${Math.abs(pct)}% ${what}` : '';
+    };
+
+    return [change(tax, 'tax'), change(arrivals, 'arrivals')].filter(Boolean).join(', ') || 'no change';
+}
+
 /**
  * The most people who may arrive in town on `day`, from config's `tick.arrivals`
  * bands of `[from_population, newcomers_per_10_days]`. Days differ by one so

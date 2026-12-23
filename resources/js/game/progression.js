@@ -64,10 +64,16 @@ export function isUnlocked(placeable, peak, ranks) {
 
 /**
  * The demands residents have at this peak: the `meets` id of every building
- * open by then, in catalog order. `placeables` is the catalog object.
+ * open by then, in the order their ranks ask for them. `placeables` is the
+ * catalog object.
  */
 export function activeNeeds(placeables, peak, ranks) {
-    return Object.values(placeables).filter((p) => p.meets && isUnlocked(p, peak, ranks)).map((p) => p.meets);
+    const rung = (p) => ranks?.findIndex((r) => r.id === p.rank) ?? 0;
+
+    return Object.values(placeables)
+        .filter((p) => p.meets && isUnlocked(p, peak, ranks))
+        .sort((a, b) => rung(a) - rung(b))
+        .map((p) => p.meets);
 }
 
 /**
