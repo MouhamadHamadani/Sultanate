@@ -109,6 +109,15 @@ class GoalsTest extends TestCase
         $this->assertCount(13, $progress);
     }
 
+    public function test_the_fish_souk_is_a_good_like_any_other_and_a_producer_is_none(): void
+    {
+        $grove = ['x' => 5, 'y' => 4, 'type' => 'service', 'building' => 'date_grove'];
+        $tiles = [$this->souk('fish', 0), $this->souk('meat', 1), $grove];
+
+        $this->assertSame(2, Goals::progress($tiles, 0)['souks_3']);
+        $this->assertSame(3, Goals::progress([...$tiles, $this->souk('dates', 2)], 0)['souks_3']);
+    }
+
     public function test_progress_reads_a_row_without_level_or_decay_as_new(): void
     {
         $progress = Goals::progress([['x' => 0, 'y' => 0, 'type' => 'residential']], 0);

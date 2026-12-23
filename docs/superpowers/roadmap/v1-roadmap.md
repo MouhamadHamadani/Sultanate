@@ -55,9 +55,9 @@ My calls (flagged, he can overturn any of them):
   server-authoritative simulation only if real money or prizes ever appear.
 - **Terrain is flat.** Tiles are buildable, water, or blocked (hill/mountain).
   No building on varying heights.
-- **Supplies:** three goods matching the three souk categories (meat, wool, dates
-  plus fish if added as a fourth). One road-connected producer feeds souks in
-  range; a starved souk earns less. Visible carts are v2 decoration.
+- **Supplies:** four goods matching the four souk categories (meat, wool, dates
+  and fish). A producer feeds the souks joined to it by road; a starved souk earns
+  less. Visible carts are v2 decoration.
 - **Research:** a small tree (about 10-15 nodes). Ranks (population) unlock
   buildings; research unlocks upgrades and some special buildings. Keep the two
   distinct.
@@ -95,11 +95,17 @@ is merged by Mouhamad.
    *Prompt: `BATCH-3-PROMPT.md`.* Built: river and hills only (no mountains on
    the map, only the ring outside it); existing towns were moved onto maps. All
    the land costs 272,000, which takes only part of the late surplus.
-4. **Economy depth.** Producer buildings and supply connections for the souks,
-   city hall (tax lever, census), residents' demands panel, more services (clinic
-   or hospital, police, school, library).
-5. **Atmosphere and depth.** Day/night visual clock, research tree, events.
-6. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
+4. **Supply chains.** Producer buildings feed the souks along the road; fish is the
+   fourth good. Settled with Mouhamad on 2026-12-23: a souk with no supplies
+   collects half tax, one producer feeds three souks, "connected" means an unbroken
+   road. Old towns get a grace period (my call).
+   *Prompt: `BATCH-4-PROMPT.md`.* Built, and checked in a browser on
+   2026-12-23 (`REPORT.md` §9 item 7 marks what was not). Old towns get 100 days. Pacing is unchanged, and producers take only 2 to 3% of a late
+   town's surplus, so the late money still needs a sink.
+5. **Civic life.** City hall (tax lever, census), residents' demands panel, more
+   services (clinic or hospital, police, school, library). Split from batch 4.
+6. **Atmosphere and depth.** Day/night visual clock, research tree, events.
+7. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
    engine; bilingual text if decided; launch checklist (hosting, accounts, error
    reporting, touch input check).
 
@@ -125,7 +131,6 @@ is merged by Mouhamad.
 
 ## Open questions
 
-- Fourth souk good (fish)? Producers for each good: names and footprints.
 - City hall: any job beyond tax and census? Remove if not needed.
 - Bilingual (Arabic/English) text: when? Cheapest before more batches add strings.
 - Is a second, specialised city in v2, and does it share the supply system?

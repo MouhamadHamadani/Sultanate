@@ -95,8 +95,10 @@ class SaveSpend
      * @param int $peak the highest population the town has reached
      * @param (\Closure(int, int): bool)|null $open whether a cell can be built
      *        on (Land::open); null when the whole grid can
+     * @param (\Closure(int, int): bool)|null $river whether a cell on the grid
+     *        is river on the town's own land; null when there is none anywhere
      */
-    public static function illegal(array $stored, array $posted, int $w, int $h, int $peak, ?\Closure $open = null): array
+    public static function illegal(array $stored, array $posted, int $w, int $h, int $peak, ?\Closure $open = null, ?\Closure $river = null): array
     {
         $tiles = self::diff($stored, $posted);
         usort($tiles, fn ($a, $b) => [$a['change'] === 'new', $a['y'], $a['x']] <=> [$b['change'] === 'new', $b['y'], $b['x']]);
@@ -141,6 +143,14 @@ class SaveSpend
                 }
                 if ($sized && config("sultanate.sizes.{$t['size']}.min_pop", 0) > $peak) {
                     $kinds[] = 'size';
+                }
+                // One cell (no placeable that needs the river has tiers), and
+                // one of its sides must be on the water, as Grid#refusalReason.
+                if (($p['needs_river'] ?? false) && ! ($river && array_filter(
+                    [[$t['x'] - 1, $t['y']], [$t['x'] + 1, $t['y']], [$t['x'], $t['y'] - 1], [$t['x'], $t['y'] + 1]],
+                    fn ($c) => $c[0] >= 0 && $c[1] >= 0 && $c[0] < $w && $c[1] < $h && $river(...$c),
+                ))) {
+                    $kinds[] = 'river';
                 }
             }
 

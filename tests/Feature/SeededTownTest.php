@@ -146,7 +146,8 @@ class SeededTownTest extends TestCase
         $tileKinds = $this->town->tiles()->where('type', '!=', 'empty')->distinct()->pluck('type')->sort()->values()->all();
 
         $this->assertSame(
-            ['garden', 'hakim', 'mosque', 'souk_dates', 'souk_meat', 'souk_wool', 'watchtower', 'well'],
+            ['camel_yard', 'date_grove', 'garden', 'hakim', 'livestock_farm', 'mosque',
+                'souk_dates', 'souk_meat', 'souk_wool', 'watchtower', 'well'],
             $placed,
         );
         $this->assertSame(['residential', 'road', 'service', 'water'], $tileKinds);
@@ -171,6 +172,57 @@ class SeededTownTest extends TestCase
 
         $this->assertSame(3, $reach->max(fn ($g) => $g->count()), 'somewhere in town should have all three goods');
         $this->assertGreaterThan(0, $reach->filter(fn ($g) => $g->count() === 1)->count(), 'and somewhere should have only one');
+    }
+
+    /** A new town has no grace: an unfed souk would open it on half its tax. */
+    public function test_every_souk_is_supplied_by_road(): void
+    {
+        $tiles = $this->town->tiles()->where('type', '!=', 'empty')->with('building')->get();
+        $roads = $this->lookup($tiles, fn (Tile $t) => $t->type === 'road');
+        $sides = fn (Tile $t) => collect([[1, 0], [-1, 0], [0, 1], [0, -1]])
+            ->map(fn ($d) => ($t->x + $d[0]).':'.($t->y + $d[1]))
+            ->filter(fn ($k) => $roads->has($k));
+        // The road cells that can be walked to from a building.
+        $reach = function (Tile $from) use ($sides, $roads) {
+            $seen = $sides($from)->flip()->all();
+            $queue = array_keys($seen);
+            while ($queue) {
+                [$x, $y] = explode(':', array_pop($queue));
+                foreach ([($x + 1).':'.$y, ($x - 1).':'.$y, $x.':'.($y + 1), $x.':'.($y - 1)] as $k) {
+                    if ($roads->has($k) && ! isset($seen[$k])) {
+                        $seen[$k] = true;
+                        $queue[] = $k;
+                    }
+                }
+            }
+
+            return $seen;
+        };
+
+        $catalog = collect(config('sultanate.placeables'));
+        $of = fn (Tile $t) => $catalog->firstWhere('building', $t->building?->building_type);
+        $built = $tiles->filter(fn (Tile $t) => $t->building);
+        $souks = $built->filter(fn (Tile $t) => isset($of($t)['category']))->groupBy(fn (Tile $t) => $of($t)['category']);
+        $this->assertNotEmpty($souks);
+
+        foreach ($souks as $good => $stalls) {
+            $producers = $built->filter(fn (Tile $t) => ($of($t)['supplies'] ?? null) === $good);
+            $this->assertNotEmpty($producers, "no producer of $good");
+            $this->assertLessThanOrEqual(
+                $producers->sum(fn (Tile $t) => $of($t)['feeds']),
+                $stalls->count(),
+                "not enough producers of $good",
+            );
+
+            // ponytail: any producer reaching every stall is enough for one
+            // street plan; Grid#_supply does the real pairing.
+            foreach ($stalls as $stall) {
+                $this->assertTrue(
+                    $producers->contains(fn (Tile $p) => $sides($stall)->contains(fn ($k) => isset($reach($p)[$k]))),
+                    "the $good souk at {$stall->x},{$stall->y} is not joined to a producer",
+                );
+            }
+        }
     }
 
     public function test_the_north_east_quarter_is_left_dry_on_purpose(): void

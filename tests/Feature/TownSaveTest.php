@@ -107,6 +107,29 @@ class TownSaveTest extends TestCase
         }
     }
 
+    /** The day the supply rule starts is the server's: a save can neither set, move nor remove it. */
+    public function test_a_save_cannot_set_or_remove_the_supply_grace(): void
+    {
+        $town = $this->townSavedAgo(15);
+        $houses = array_map(fn ($x) => ['x' => $x] + $this->house(), range(0, 9));
+        $save = fn (array $extra) => $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($houses, $extra))
+            ->assertOk();
+
+        $save(['state' => ['supply_from' => 999999]]);
+        $this->assertArrayNotHasKey('supply_from', $town->refresh()->state);
+
+        // Judging the goals rewrites `state`, so start again with none met.
+        $town->forceFill(['state' => ['supply_from' => 141]])->save();
+
+        foreach ([[], ['state' => ['supply_from' => 999999]], ['state' => ['supply_from' => null]], ['state' => []]] as $extra) {
+            $save($extra);
+            $this->assertSame(141, $town->refresh()->state['supply_from']);
+        }
+
+        $this->assertContains('homes_10', $town->state['goals_done']);
+    }
+
     /** After a code rollback the stored state has keys this code cannot know: leave it be. */
     public function test_a_state_from_a_newer_version_is_not_overwritten(): void
     {
@@ -1122,6 +1145,96 @@ class TownSaveTest extends TestCase
 
         $this->assertSame(0, $town->fresh()->population);
         $this->assertSame(0, $town->fresh()->peak_population);
+    }
+
+    /** A 24x20 town on a map it owns 20x20 of, with a river down its west edge. */
+    private function riverTown(): Town
+    {
+        $town = $this->townSavedAgo(15, ['peak_population' => 100]);
+        $town->update(['map' => [
+            'seed' => 0, 'terrain' => str_repeat('r'.str_repeat('.', 23), 20),
+            'block' => 10, 'owned' => [0, 1, 2, 3], 'bought' => 0,
+        ]]);
+
+        return $town;
+    }
+
+    public function test_a_dock_beside_the_river_is_not_logged(): void
+    {
+        Log::spy();
+        $town = $this->riverTown();
+
+        $this->paused($town, 3870, [$this->built('fishing_dock', 1, 5)]);
+
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_a_dock_away_from_the_river_is_logged_and_still_stored(): void
+    {
+        foreach (['on a map' => $this->riverTown(), 'on an open grid' => $this->townSavedAgo(15, ['peak_population' => 100])] as $case => $town) {
+            Log::spy();
+
+            $this->paused($town, 3870, [$this->built('fishing_dock', 3, 5)]);
+
+            $this->assertSame('service', $this->tileAt($town, 3, 5)->type, $case);
+            Log::shouldHaveReceived('warning')
+                ->withArgs(fn ($message, $context = []) => $message === 'save invalid'
+                    && $context['town'] === $town->id
+                    && $context['tiles'] === [['kind' => 'river', 'x' => 3, 'y' => 5]])
+                ->once();
+        }
+    }
+
+    public function test_a_dock_needs_the_river_on_the_towns_own_land(): void
+    {
+        // The river is the first column of blocks 1 and 3; the dock stands beside it.
+        $dockOn = function (array $owned): Town {
+            $town = $this->townSavedAgo(15, ['peak_population' => 100]);
+            $town->update(['map' => [
+                'seed' => 0, 'terrain' => str_repeat(str_repeat('.', 10).'r'.str_repeat('.', 13), 20),
+                'block' => 10, 'owned' => $owned, 'bought' => 0,
+            ]]);
+            $this->paused($town, 3870, [$this->built('fishing_dock', 9, 5)]);
+            $this->assertSame('service', $this->tileAt($town, 9, 5)->type);
+
+            return $town;
+        };
+        Log::spy();
+
+        $dockOn([0, 1, 2, 3]);
+        Log::shouldNotHaveReceived('warning');
+
+        $town = $dockOn([0, 2]);
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => $message === 'save invalid'
+                && $context['town'] === $town->id
+                && $context['tiles'] === [['kind' => 'river', 'x' => 9, 'y' => 5]])
+            ->once();
+    }
+
+    public function test_a_producer_is_paid_for_and_stores_no_coverage_radius(): void
+    {
+        $this->assertPausedClamp($this->townHolding([]), 4120, [$this->built('date_grove', 2, 2)], 3870);
+
+        $this->assertNull(Building::where('building_type', 'date_grove')->sole()->coverage_radius);
+    }
+
+    /** A souk with no producer collects less, so its full tax is still under the ceiling. */
+    public function test_an_unfed_town_posting_full_tax_is_not_clamped(): void
+    {
+        $tiles = [$this->smallHouse(2), $this->built('souk_dates', 3, 2)];
+        $town = $this->townHolding($tiles, 1000);
+        Log::spy();
+
+        // 30 ticks of 10 tax, as if the souk were fed.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($tiles, [
+                'treasury' => 1300, 'population' => 0, 'tick_count' => 71,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(1300, $town->fresh()->treasury);
+        Log::shouldNotHaveReceived('warning');
     }
 
     public function test_the_peak_reached_in_this_window_unlocks_the_build(): void

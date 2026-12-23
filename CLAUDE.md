@@ -400,3 +400,25 @@ Branch `v1-batch-3-world`. Rules and figures are in `REPORT.md` §6 ("The map",
 - Roll back the move migration with `--step=1` only (§11 4z).
 - `scripts/pacing.mjs` plays terrain seeds 1–3 (it needs `php` for the maps).
   `town_sizes`, `town_size_bounds` and `grid` are gone from config.
+
+## Batch 4: supply (2026-12-23)
+
+Branch `v1-batch-4-supply`. Rules and figures are in `REPORT.md` §6 ("Supply"),
+§7 and §10; open items in §11 (4aa–4ae). Checked in a browser on 2026-12-23 on
+throwaway towns; the one box left open is in §9 item 7.
+
+- **A souk with no producer of its good joined by road collects half tax**
+  (`tick.unsupplied_tax_share`). Four goods: dates, meat, wool, fish (new souk).
+  Producers are `role => 'supply'` placeables; one feeds `feeds` (3) souks. The
+  fishing dock `needs_river`: a river cell **the town owns** beside it
+  (`Grid#refusalReason` and `Land::river`, keep them in step). Never pigs.
+- **Derived in `Grid#recompute`** (`fed`, `feeding`, `isFed`), never stored or
+  saved. Ask `Grid#canPlace` / `refusalReason`, not only `isFree`, before placing.
+- **Old towns have a grace day**, `state.supply_from` (server-owned, set by
+  migration). Pass it as `stats.supplyFrom` to `tick` and `previewUpgrade`
+  (`today()` in `main.js`); it is deliberately not on `stats`.
+- **The server does not check which souks are fed**; its ceilings assume full tax.
+- Growth counts at most `tick.max_growth_goods` (3) goods, in `tick.js` and
+  `SaveCeilings`.
+- `scripts/pacing.mjs` buys date groves and fails on an unfed souk or a debt.
+  Producers take 2–3% of a late town's net, so the late surplus still has no sink.

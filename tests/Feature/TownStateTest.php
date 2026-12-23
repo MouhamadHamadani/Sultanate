@@ -23,12 +23,13 @@ class TownStateTest extends TestCase
         'spent' => ['type' => 'int', 'owner' => 'server'],
     ];
 
-    public function test_the_schema_holds_only_the_server_owned_goal_keys(): void
+    public function test_the_schema_holds_only_server_owned_keys(): void
     {
         $this->assertSame(1, TownState::VERSION);
         $this->assertSame([
             'goals_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
             'goals_pending' => ['type' => 'map', 'owner' => 'server', 'max_items' => 100],
+            'supply_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
         ], TownState::schema());
         $this->assertSame([], TownState::defaults());
         $this->assertSame([], TownState::steps());

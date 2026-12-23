@@ -35,7 +35,7 @@ class SaveCeilings
         return $total;
     }
 
-    /** Most population the growth pool can add per tick: every home at the full category bonus. */
+    /** Most population the growth pool can add per tick: every home at the largest category bonus. */
     public static function growthPerTick(array $tiles): int
     {
         $homes = count(self::homes($tiles));
@@ -134,8 +134,9 @@ class SaveCeilings
     }
 
     /**
-     * How many trade goods a home can be served by: the distinct non-null
-     * `category` values among the tax-role placeables. This is the same set
+     * How many trade goods can speed a home's growth: the distinct non-null
+     * `category` values among the tax-role placeables, up to
+     * `tick.max_growth_goods` as tick.js counts them. This is the same set
      * Grid#coverageByCategory() builds on the client (tax-role sources with a
      * category), taken over the whole catalog rather than one town, so it is
      * the best case a town could reach.
@@ -149,7 +150,7 @@ class SaveCeilings
             }
         }
 
-        return count($categories);
+        return min(count($categories), config('sultanate.tick.max_growth_goods'));
     }
 
     /** `[size (never null), level multipliers]` of every residential tile. */

@@ -68,8 +68,8 @@ class EconomyTest extends TestCase
         $p = $this->placeables();
 
         // The whole opening, not a fragment of it: a well, the channel to carry
-        // it somewhere, a souk to collect from, a short street, and enough
-        // houses to be worth collecting from. At 1,500 this bought the well and
+        // it somewhere, a souk to collect from and the grove that supplies it, a
+        // short street, and enough houses to be worth collecting from. At 1,500 this bought the well and
         // two houses, and the opening minutes were spent waiting for tax rather
         // than building — which is the bug this figure now stands for.
         //
@@ -83,13 +83,14 @@ class EconomyTest extends TestCase
         $opening = $at($p['well'])
             + $at($p['channel'], 4)
             + $at($p['souk_dates'])
+            + $at($p['date_grove'])
             + $at($p['road'], 8)
             + $at($p['housing'], 6);
 
         $this->assertGreaterThanOrEqual(
             $opening,
             config('sultanate.starting_treasury'),
-            'a new town must afford a well, a channel, a souk, a street and a few houses, or it cannot begin',
+            'a new town must afford a well, a channel, a supplied souk, a street and a few houses, or it cannot begin',
         );
 
         // And not so much that it never has to earn. Treasury is the pressure
@@ -290,7 +291,8 @@ class EconomyTest extends TestCase
         $this->assertSame(
             [
                 'road', 'housing', 'channel', 'well',
-                'souk_meat', 'souk_wool', 'souk_dates',
+                'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish',
+                'date_grove', 'livestock_farm', 'camel_yard', 'fishing_dock',
                 'watchtower', 'hakim', 'mosque', 'garden',
             ],
             $ids,
@@ -300,13 +302,13 @@ class EconomyTest extends TestCase
             $this->assertArrayHasKey('tile', $p, "[{$id}] needs a tile type");
             $this->assertArrayHasKey('role', $p, "[{$id}] needs a role");
             $this->assertContains($p['tile'], ['road', 'residential', 'water', 'service']);
-            $this->assertContains($p['role'], ['water', 'tax', 'order', null]);
+            $this->assertContains($p['role'], ['water', 'tax', 'order', 'supply', null]);
 
             // game.blade.php groups the BUILD panel straight off this key, so a
             // placeable without one renders under a blank heading.
             $this->assertContains(
                 $p['group'] ?? null,
-                ['infrastructure', 'housing', 'trade', 'services'],
+                ['infrastructure', 'housing', 'trade', 'supply', 'services'],
                 "[{$id}] needs a BUILD panel group",
             );
         }
@@ -315,22 +317,22 @@ class EconomyTest extends TestCase
         // carries. Two different things that would collide on one key, which is
         // why the second name exists — see the note in config/sultanate.php.
         $this->assertSame(
-            ['meat', 'wool', 'dates'],
+            ['meat', 'wool', 'dates', 'fish'],
             array_values(array_filter(array_column($this->placeables(), 'category'))),
         );
     }
 
-    /** The three souks, keyed by category. */
+    /** The four souks, keyed by category. */
     private function souks(): array
     {
         return array_filter($this->placeables(), fn ($p) => ($p['category'] ?? null) !== null);
     }
 
-    public function test_the_three_souks_are_one_building_in_three_flavours(): void
+    public function test_the_four_souks_are_one_building_in_four_flavours(): void
     {
         $souks = $this->souks();
 
-        $this->assertSame(['meat', 'wool', 'dates'], array_column($souks, 'category'));
+        $this->assertSame(['meat', 'wool', 'dates', 'fish'], array_column($souks, 'category'));
 
         // Every economic figure identical, deliberately. The moment one
         // category is cheaper or reaches further, the choice stops being "which
@@ -348,6 +350,14 @@ class EconomyTest extends TestCase
         // whichever the catalog listed last, losing the category outright.
         $types = array_column($souks, 'building');
         $this->assertSame($types, array_unique($types), 'each souk variant needs a distinct building type');
+
+        // With no producer a souk sits at half tax for good; with two, the
+        // inspector names only the first.
+        $producers = array_count_values(array_filter(array_column($this->placeables(), 'supplies')));
+
+        foreach ($souks as $id => $souk) {
+            $this->assertSame(1, $producers[$souk['category']] ?? 0, "[{$id}] needs exactly one producer of its good");
+        }
     }
 
     public function test_a_second_souk_category_cannot_pay_for_itself(): void
@@ -414,7 +424,7 @@ class EconomyTest extends TestCase
     {
         $leveled = array_keys(array_filter($this->placeables(), fn ($p) => $p['levels'] ?? false));
 
-        $this->assertSame(['housing', 'souk_meat', 'souk_wool', 'souk_dates'], $leveled);
+        $this->assertSame(['housing', 'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish'], $leveled);
 
         $ranks = array_column(config('sultanate.ranks'), 'id');
         foreach (config('sultanate.levels') as $level) {

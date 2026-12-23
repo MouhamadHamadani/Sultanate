@@ -63,6 +63,18 @@ class PlayBootTest extends TestCase
         $this->assertSame(config('sultanate.modes.'.config('sultanate.default_mode')), $boot['modeRules']);
     }
 
+    public function test_boot_carries_the_supply_rule_and_its_grace(): void
+    {
+        $boot = $this->boot();
+
+        $this->assertSame(100, $boot['supplyGraceDays']);
+        $this->assertSame(0.5, $boot['tick']['unsupplied_tax_share']);
+        $this->assertSame(3, $boot['tick']['max_growth_goods']);
+        $this->assertArrayNotHasKey('supply_from', $boot['state']);
+
+        $this->assertSame(250, $this->boot(null, ['state' => ['supply_from' => 250]])['state']['supply_from']);
+    }
+
     public function test_the_page_carries_the_rank_hooks_main_js_binds_to(): void
     {
         $user = User::factory()->create();
@@ -178,6 +190,26 @@ class PlayBootTest extends TestCase
         $this->assertStringContainsString('data-part="price"', $m[0]);
         $this->assertStringContainsString('data-part="buy"', $m[0]);
         $this->assertStringContainsString('Nothing is refunded', $m[0]);
+    }
+
+    public function test_the_page_carries_the_supply_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()
+            ->assertSee('>Supply</span>', false)
+            ->assertSee('data-tool="date_grove"', false)
+            ->assertSee('data-tool="fishing_dock"', false)
+            ->getContent();
+
+        // In the top-centre column: under the buy-land card, so its arrival and
+        // going never move Buy, and clear of the inspector and the goals.
+        $this->assertMatchesRegularExpression('/data-hud="buy-land".*?data-hud="supply-grace".*?data-hud="rankup"/s', $html);
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="supply-grace"[^>]*>/', $html, $m), 'supply notice not found');
+        $this->assertStringContainsString('hidden', $m[0]);
+        // It never takes a click from the map.
+        $this->assertStringNotContainsString('pointer-events-auto', $m[0]);
     }
 
     public function test_an_open_town_offers_no_land(): void

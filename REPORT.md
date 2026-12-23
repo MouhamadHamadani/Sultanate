@@ -11,8 +11,8 @@ Generated 2026-08-12 against the working tree and the live dev database.
 ## 1. Verify it yourself
 
 ```bash
-php artisan test        # 183 passing, 900 assertions (2026-12-23); see §9
-npm test                # 5 self-checks (grid/tick, geometry, thumbnails, progression, save)
+php artisan test        # 255 passing, 12,025 assertions (2026-12-23); see §9
+npm test                # 8 self-checks (grid/tick, geometry, thumbnails, progression, save, goals, land, supply)
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
 ```
@@ -219,7 +219,8 @@ flag and the side its door faces.
 
 ### Tax
 A house pays `tax_per_watered_home` only when it is **served** **and** inside a
-souk's radius. Souk placement is therefore the main economic lever.
+souk's radius. Souk placement is therefore the main economic lever. Since batch 4
+it pays in full only if that souk is **supplied** ("Supply" below).
 
 That is two conditions, so there are **three** states a dwelling can be in, and
 until this addendum only two of them had a name on screen:
@@ -243,16 +244,18 @@ with the inspector for the same reason `residentsOf` is — the panel must never
 print a figure the income maths did not count.
 
 ### Souk categories
-There are three souks — meat, wool and dates — identical on cost, upkeep, radius
-and tax, differing only in the trade good they carry and the colour of the
-awning. `Grid#coverageByCategory()` returns one mask per good, built by the same
+There are four souks — meat, wool, dates and, since batch 4, fish — identical on
+cost, upkeep, radius and tax, differing only in the trade good they carry and the
+colour of the awning. `Grid#coverageByCategory()` returns one mask per good, built by the same
 radius stamp `coverage(role)` uses; the merged tax mask cannot answer "how many
 *different* goods reach this house", since four meat souks and one of each look
 the same in it.
 
 A served home's contribution to the growth pool is `1 + 0.15 × goods in reach`,
-capped at 3 goods by there being three: **1× to 1.45×**. It touches nothing else
-— not tax, not capacity, not order.
+counting at most `tick.max_growth_goods` (3) of the four: **1× to 1.45×**. The
+town-wide arrivals cap counts only the three goods that reach the most homes. It
+touches nothing else — not tax, not capacity, not order. A souk adds to it
+whether or not it is supplied.
 
 Three properties, in the order they were designed for:
 
@@ -278,8 +281,9 @@ only building worth thinking about; smaller and 12 days becomes 11 and nobody
 notices.
 
 Explicitly not modelled, per the locked non-goals: no demand curves, no goods
-produced, moved or consumed, no stockpile. This is a proximity check keyed by
-category — the same mechanism as order coverage, and nothing more.
+moved or consumed, no stockpile. The growth bonus is a proximity check keyed by
+category — the same mechanism as order coverage, and nothing more. Producers
+(below) are a road connection, not a production rate.
 
 ### Order
 `order = 100 − 2 × (houses outside every order-building radius)`. Ruins count as
@@ -568,7 +572,7 @@ Day length is `config('sultanate.tick.ms_per_day')` (2000) because the server no
 needs the same number the loop uses.
 
 ### Building levels
-Houses and the three souks can be upgraded from level 1 to 3 in the inspector.
+Houses and the four souks can be upgraded from level 1 to 3 in the inspector.
 The numbers are in §7. Level 2 needs Village, level 3 needs Town (peak
 population, like every other lock). A building must also be working: a house
 watered, roaded and standing; a souk with at least one standing house in reach.
@@ -606,12 +610,12 @@ shows the first open goal of each.
 | chain | goal | coins |
 |---|---|---:|
 | people | reach 50 / 100 / 300 / 600 / 1,000 people | 100 / 150 / 300 / 600 / 1,200 |
-| building | 10 houses, 25 houses, all three souk goods (Village), 50 houses | 100 / 200 / 300 / 400 |
+| building | 10 houses, 25 houses, souks for three different goods (Village), 50 houses | 100 / 200 / 300 / 400 |
 | upgrading | 1 and 5 buildings at level 2 (Village), 1 and 5 at level 3 (Town) | 200 / 400 / 500 / 900 |
 
 13 goals, **5,350 coins** in all. `scripts/pacing.mjs` fails if that reaches 15%
 of the tax the scripted player takes on the way to 1,000 people; today it is
-0.3% on each of the three pacing maps. Rubble counts as neither a house nor an upgraded building. Both
+0.4%, 0.6% and 0.4% on the three pacing maps. Rubble counts as neither a house nor an upgraded building. Both
 modes have the same goals and the same pay.
 
 **Paid exactly once.** Coins live in the client's treasury, so the server cannot
@@ -693,6 +697,51 @@ matter inland. Houses are never watered by the river directly, only by a channel
 The flood keeps the most reach any source gives each cell, so wells and river can
 feed one run in any order, and the placement preview shows the same reach.
 
+### Supply
+A souk collects its full tax only when a producer of its good is joined to it by
+road. Without one it collects `tick.unsupplied_tax_share` (0.5) of it.
+
+| good | souk | producer | unlocks (souk and producer) |
+|---|---|---|---|
+| dates | Date souk | Date grove | Hamlet |
+| meat | Meat souk | Livestock farm (sheep and goats) | Village |
+| wool | Wool souk | Camel yard | Village |
+| fish | Fish souk | Fishing dock | Village |
+
+A producer is one cell, with no sizes or levels and no coverage radius. A fishing
+dock must have a side on a river cell the town owns, so a town with no river on
+its land cannot build one until it buys a block that has some. River water is
+not affected: a channel on the bank is fed whoever owns the river.
+
+- **Joined** means road cells run orthogonally from a side of the producer to a
+  side of the souk, any length. Any cell of a large souk's perimeter counts.
+- **One producer feeds three souks** (`feeds`), of its own good only. Every souk
+  counts as one, whatever its size or level. When there are more souks than
+  room, the nearest pairs by road are fed first, ties going to the lower souk
+  cell and then the lower producer cell, so the answer does not flicker.
+- **Derived, never stored.** `Grid#recompute` sets `grid.fed` and `grid.feeding`,
+  so removing a road tile starves the souks beyond it at once and the save
+  payload says nothing about supply.
+- **Best souk wins.** A house pays the highest of `level bonus × (1 or 0.5)`
+  among the souks in reach: a supplied level 1 souk beats a starved level 3 one.
+- Supply changes **tax only**. Both modes behave the same.
+
+**Grace for old towns.** A town founded before the rule keeps full tax until day
+`state.supply_from`, its day when migrated plus `supply_grace_days` (100), set by
+`2026_12_23_140000_give_towns_a_supply_grace`. The key is server-owned, so a save
+can neither write nor drop it. New towns have none.
+
+**On screen.** A souk's inspector says `Supplied`, or which producer it needs,
+with room and joined by road (and during grace, the days of full tax left); a
+producer's says how many souks it is feeding. Both leave out the rows that would
+read "—". After the grace an unfed souk has a dull awning. An old town shows a
+notice with the days left, and opens paused the first time if it has a souk.
+
+**Server.** Producers go through the same cost and legality checks as anything
+else; a dock with no river of the town's own beside it is logged `save invalid`
+(`river`) and stored, since `enforce` is off. The server does not work out which souks are fed: the
+treasury ceiling assumes full tax (§11 4aa).
+
 ### What was built: spend accounting and shadow checks
 On every autosave the server diffs the posted tiles against the stored ones
 (`App\Support\SaveSpend`). A tile counts as bought when its placeable, size or
@@ -737,7 +786,8 @@ so client and server cannot drift.
 | housing | 60 | 2 | — | — |
 | channel | 25 | 1 | — | — |
 | well | 350 | 10 | 9 | water |
-| souk ×3 (meat/wool/dates) | 220 | 5 | 4 | tax |
+| souk ×4 (meat/wool/dates/fish) | 220 | 5 | 4 | tax |
+| producer ×4 (grove/farm/camel yard/dock) | 250 | 4 | — | supply |
 | hakim | 300 | 16 | 6 | order |
 | watchtower | 480 | 24 | 8 | order |
 | mosque | 850 | 38 | 11 | order |
@@ -752,8 +802,9 @@ figure the BUILD panel prints beside each placeable the figure you actually pay.
 Starting treasury was 1,500, which bought a well and two houses and then made
 the opening minutes a wait for tax rather than a build. 3,000 covers the whole
 opening a player should be able to lay — a well (350), the channel to carry it
-(100), a souk to collect from (220), a short street (80) and six houses (360),
-≈1,180 — with room to make a mistake and dig again.
+(100), a date souk to collect from (220), the date grove that supplies it (250),
+a short street (80) and six houses (360), 1,360, or about 1,430 with a few more
+road and channel tiles — with room to make a mistake and dig again.
 `EconomyTest::test_a_new_town_can_afford_to_start` pins both ends: it must cover
 that opening, and it must stay under four times it, since a town that opens rich
 never has to think about tax. It now prices that opening at the *default tier*
@@ -893,9 +944,51 @@ is river or hill, and buys no land.
 | seed 2 | day 30 | day 122 | day 296 | day 585 |
 | seed 3 | day 30 | day 122 | day 296 | day 585 |
 
-The days match batch 2 because the arrivals cap still sets the pace. The player
-ends with 0.9 to 1.0 million coins, so all the land (272,000) takes only part of
+The days matched batch 2 because the arrivals cap still set the pace. The player
+ended with 0.9 to 1.0 million coins, so all the land (272,000) took only part of
 the late surplus.
+
+### Supply (batch 4)
+
+| | cost | upkeep a day | feeds | rank |
+|---|---|---|---|---|
+| Date grove | 250 | 4 | 3 souks | Hamlet |
+| Livestock farm, Camel yard, Fishing dock | 250 | 4 | 3 souks | Village |
+
+Unsupplied share 0.5, grace 100 days, at most 3 goods speed growth. These are the
+starting figures of the design; pacing needed no change to them.
+
+A grove pays for itself quickly: a fed small house pays 10 and an unfed one 5, so
+a souk over six houses gets 30 a day more from a grove that costs 4 a day to run,
+repaying its 250 in about 10 days. Fed to capacity, a producer adds about 83 coins and 1.3 a day
+to each souk's 220 and 5.
+
+Since batch 4 the script's player joins its road rows with one road column, buys
+a date grove with any souk that would leave one unfed, and has no grace. The run
+fails on an unfed souk or a treasury below 0.
+
+| map | 100 pop | 300 pop | 600 pop | 1000 pop |
+|---|---|---|---|---|
+| seeds 1, 2 and 3 | day 30 | day 122 | day 296 | day 585 |
+
+The treasury never ends a day below 87.
+
+| at 1,000 people | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| date souks / groves | 29 / 10 | 19 / 7 | 25 / 9 |
+| groves, coins to build | 2,500 | 1,750 | 2,250 |
+| groves, upkeep paid since founding | 20,900 | 14,684 | 19,436 |
+| both, as a share of all tax taken | 1.5% | 1.8% | 1.5% |
+| grove upkeep a day / net income a day | 40 / 1,734 | 28 / 901 | 36 / 1,562 |
+| grove upkeep as a share of net | 2.3% | 3.1% | 2.3% |
+| treasury | 857,287 | 441,034 | 802,903 |
+
+**Producers take 2 to 3% of a late town's surplus**, so they are not a late money
+sink. The treasuries are lower than batch 3's (0.9 to 1.0 million) mostly because
+this script lays each road row straight out from its column and leaves out the
+plots behind a hill: seed 2 ends with 172 houses, against 292 for batch 3's
+script. It builds date souks only; a town that builds other goods over the same
+houses pays for their producers too.
 
 ### Where the money shows up
 The economy above was always real; for a long time it was not **legible**. A well
@@ -942,7 +1035,7 @@ its upkeep, payback must land between 4 and 30 days, a new town must afford its
 opening without being handed the game, order buildings must get pricier as their
 reach grows, a large house must beat the four cottages that fit on its footprint
 on both people and income while losing on fill speed, a large service building's
-reach must scale by area against its cost, the three souks must stay economically
+reach must scale by area against its cost, the four souks must stay economically
 identical to each other, and the category bonus must never be negative or large
 enough to double a quarter's growth.
 
@@ -1001,7 +1094,7 @@ the illustration of it.
 | Buying land: price, adjacency, paid once, junk ignored, builds on unowned land, river and hill | `LandTest.php` | 15 |
 | Moving old towns onto maps, rollback, a moved town's `origin` | `WorldMigrationTest.php` | 11 |
 | Placement on a map, river water and its reach, buying in the grid, the purchase client, a moved town's looks and decay | `tests/js/land.test.mjs` | assertion script |
-| Starter town viability, every watered house is roaded, categories demonstrated | `SeededTownTest.php` | 7 |
+| Starter town viability, every watered house is roaded, categories demonstrated, every souk supplied by road, nothing on terrain or unowned land | `SeededTownTest.php` | 9 |
 | Mode defaults and `ranked` scope; hamlet can afford the core loop; every placeable names a rank on the ladder | `ModeTest.php` | 5 |
 | Boot JSON carries `modeRules`, ranks, fall and `fallen`; unknown stored mode falls back; the page carries the HUD hooks `main.js` binds to (rank strip, banner, fall card); no speed button faster than `save_limits.max_speed`; day length in the boot constants | `PlayBootTest.php` | 8 |
 | `SaveCeilings` maths: tick, treasury, population, growth per tick, capacity, size scaling, a maximum-speed play-through passing untouched | `SaveCeilingsTest.php` | 11 |
@@ -1010,6 +1103,8 @@ the illustration of it.
 | Build-panel thumbnail fallback with no renderer available | `tests/js/thumbnails.test.mjs` | assertion script |
 | Rank from peak, progress bar, locks and their reason text, unlock lists, the fall counter (grace days, peak condition, reset by any resident), which empty towns open paused, days left before a fall | `tests/js/progression.test.mjs` | assertion script |
 | Autosave across a reload: the closing save arriving late, never, or while an autosave is in flight; a second tab is still stopped and never written over | `tests/js/save.test.mjs` | assertion script |
+| Supply: broken and re-laid roads, separate networks, capacity, nearest first, large souks, the dock on the river, the unsupplied share and grace, the inspector and notice text | `tests/js/supply.test.mjs` | assertion script |
+| The grace migration: set for existing towns, none for new ones | `SupplyGraceTest.php` | 2 |
 
 Measured on 2026-12-23 against branch `phase-one-modes-fall-ranks` on the real
 machine: `php artisan test` **128 passed, 652 assertions** (`phpunit.xml` uses
@@ -1097,6 +1192,13 @@ autosave (§11 4q).
 
 After the final review's two fixes: `php artisan test` **242 passed, 11,882
 assertions**; `npm test` all seven scripts; `npm run build` clean.
+
+Batch 4, measured on 2026-12-23 against branch `v1-batch-4-supply`:
+`php artisan test` **255 passed, 12,025 assertions** (SQLite); `npm test` all
+eight scripts; `npm run build` clean; `node scripts/pacing.mjs` matching §7. On
+the dev MySQL database (dumped first) the grace migration ran, was rolled back
+one step and run again; the 7 towns' tiles and buildings were unchanged.
+The browser check came after (item 7 below).
 
 What the automated tests cover is the rules and the endpoint. What they do not cover is
 anything that needs a DOM or a GPU — those were checked by hand, under "NOT
@@ -1268,6 +1370,39 @@ verified", items 5 and 6.
    Not checked: the built bundle in a browser; closing a tab on a town whose save
    is over 64 KiB.
 
+7. **Batch 4 in the browser: checked on 2026-12-23,** on throwaway towns,
+   before the final review's fixes. An unticked box was not checked in full.
+
+   - [x] A souk with no producer says so, naming the producer, and a house in its
+         reach pays 5 a day instead of 10.
+   - [x] Joining it to a producer by road supplies it; removing one road tile
+         starves the souks at once and the house drops to 5, and relaying it
+         restores them. An unfed awning is grey, a fed one coloured.
+   - [x] A producer says how many souks it feeds: one date grove fed the 3
+         nearest ("Feeding 3 of 3 souks"), not the 4th. A house reached by a fed
+         souk paid 10, and the ledger total matched.
+   - [x] A dock is refused away from the river (message and rust ghost) and
+         built on the bank. It was also refused on an unowned bank ("that river
+         is not yours — buy its land first"), then placed after buying the block
+         and saved.
+   - [x] A new town can found, supply a date souk and earn more than it spends.
+         Founded from the dashboard, it showed no grace notice.
+   - [x] A copy of an old town opens paused with the notice, keeps full tax for
+         the grace days, and drops to half after them. A copy of the dev town
+         opened paused with the notice (100 days) and the status "souks now need
+         supplies — read the notice, then press play", still paused on a reload
+         before play. A copy with 3 days of grace counted 3, 2, 1; the notice
+         went, tax halved from 250 to 125 a day, the souks greyed with no edit,
+         and the ledger net matched the top bar.
+   - [x] Play at 1x and 8x wrote no new log lines.
+   - [ ] The Supply panel group, the inspector row and the notice fit at
+         1280×600 and 1100 px wide, with a souk selected and the alert card up.
+         *Panel entries, notice, ledger, goals and alert card do not collide.
+         With a souk selected and no alert card, Upgrade is in view at 1280×600;
+         with the card up it is below the panel's fold and needs a scroll
+         (§11 4ae).*
+   - [x] Landing and sign-in scenes still draw souks with coloured awnings.
+
 ---
 
 ## 10. Decisions log
@@ -1339,6 +1474,12 @@ verified", items 5 and 6.
 | **The river waters channels only** | A house watered by standing near the river would skip the routing puzzle. |
 | **A moved town carries its old origin** | Its houses' shapes and rot rates are hashed from coordinates the move changed. |
 | **Rollback never shrinks bought land or buildings** | Keeping a bigger grid costs nothing; dropping paid land or buildings cannot be undone. |
+| **Supply is a road route** | Approved by the owner. A supply radius would be one more service building with nothing to lay out, and a player-drawn link a new control with lines to store. |
+| **Nearest pairs first, not the best matching** | Simple to explain and stable. Its cost is in §11 4ab. |
+| **Old towns get 100 days of full tax** | At half tax the dev town would lose 117 coins a day and be broke in 48 days, about 96 seconds at 1×. |
+| **A fourth good does not speed growth** | Growth counts three goods, in the sim and in the server's ceiling, so the climb's pacing holds. |
+| **The three-goods goal accepts any three** | Retitled rather than tied to meat, wool and dates: fish is a good like the others. |
+| **The seeded starter town is supplied** | A demo that collects half from day 0 would look broken. |
 
 ---
 
@@ -1483,10 +1624,11 @@ drops, which leaves the treasury negative.
    server-owned and tested over HTTP.
 
 4r. **Money has nothing to buy late in the climb** (batch 2, §7). The scripted
-   player holds 0.9 to 1.0 million coins at 1,000 people, the goal rewards are
-   about 0.3% of its tax, and large plots no longer fill more slowly than
-   small ones. Batch 3 added one sink, land (272,000 in all), which takes only part
-of it; research or upkeep that grows are still open, owner's call.
+   player holds 0.44 to 0.86 million coins at 1,000 people, the goal rewards are
+   under 1% of its tax, and large plots no longer fill more slowly than small
+   ones. Batch 3 added one sink, land (272,000 in all), which takes only part of
+   it. Batch 4's producers take 2 to 3% of the net. Research or upkeep that grows
+   are still open, owner's call.
 
 4s. **Nothing on screen explains slow arrivals.** A town with empty, served
    houses grows by about one to four people a day and no panel says why.
@@ -1541,6 +1683,37 @@ new river carrying water it did not carry before.
 4z. **Roll the map migrations back with `--step=1` only.** Rolling back the
 earlier one too (`add_map_to_towns_table`) drops `towns.map`, terrain and owned
 land with it, and migrating again treats those towns as old ones.
+
+4aa. **The server does not check supply.** Which souks are fed is worked out in
+the browser only, and the treasury ceiling assumes full tax, so a doctored client
+can collect full tax with no producer.
+
+4ab. **A souk on two road networks can be left unfed** where another pairing
+would have fed every souk, because the nearest pairs are taken first. The
+producer-cell tie-break has no test.
+
+4ac. **Deploy the grace migration with the code, with nobody playing.** Until it
+runs, an old town has no `supply_from`, collects half at once and saves that. A
+tab already open keeps the old rules until reloaded.
+
+4ad. **Some old towns cannot build a dock yet.** A moved town has river only
+outside the box around its old blocks, so it may own none, and a very large one
+has no river at all (4w). Its fish souk stays at half tax until it buys a block
+with river, if there is one.
+
+4ae. **Small supply gaps.** A selected souk is repainted when grace ends but not
+on other days, so its "full tax for N days" stays stale until the next click.
+With `unsupplied_tax_share` set to 1 an old town would still open paused and say
+souks now need supplies. The grace wiring in `main.js` (the notice, the paused
+first opening, the re-read of income and the repaint on the boundary day) has no
+automated test. `PlayBootTest` pins 100, 0.5 and 3 as literals, so a retune
+edits the test. `SeededTownTest`'s road check is looser than the sim's pairing.
+At 600 px high the new inspector row pushed a souk's Upgrade button below the
+panel's fold; a souk's or producer's panel now drops its "—" rows, which brings
+it back into view. Checked on a live town at 1280×600: with the alert card up
+the panel is shorter and Upgrade is still below the fold, reachable by
+scrolling. Demolish is partly below the fold either way, as it was before this
+batch.
 
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
 
@@ -1606,3 +1779,6 @@ and the tests `SaveSpendTest` and `TownStateTest`.
 Batch 3 (world) added `app/Support/Terrain.php`, `app/Support/Land.php`,
 `resources/js/game/land.js`, the `2026_12_23_13*` map migrations, and the tests
 `WorldTest`, `LandTest`, `WorldMigrationTest` and `tests/js/land.test.mjs`.
+
+Batch 4 (supply) added the `2026_12_23_140000_give_towns_a_supply_grace`
+migration and the tests `SupplyGraceTest` and `tests/js/supply.test.mjs`.

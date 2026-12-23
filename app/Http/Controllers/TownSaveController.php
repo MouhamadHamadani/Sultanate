@@ -226,6 +226,7 @@ class TownSaveController extends Controller
                 max($current->peak_population, $peak, $safe['population']),
                 // the map as bought: a block and a house on it may come together
                 Land::open($map, $current->grid_w),
+                Land::river($map, $current->grid_w),
             );
 
             if ($illegal) {
@@ -344,7 +345,8 @@ class TownSaveController extends Controller
             Building::insert($built->map(function ($t, $key) use ($ids, $placeables, $sizes, $levels) {
                 $p = $placeables->firstWhere('building', $t['building']);
                 // Radius is server-owned: it is derived from the catalog, the
-                // tier and the level, never read off the request.
+                // tier and the level, never read off the request. A producer
+                // covers nothing and stores none.
                 $scale = ($p['sizes'] ?? false)
                     ? $sizes[$t['size'] ?? 'medium']['radius']
                     : 1;
@@ -355,7 +357,7 @@ class TownSaveController extends Controller
                 return [
                     'tile_id' => $ids[$key]->id,
                     'building_type' => $t['building'],
-                    'coverage_radius' => (int) round($p['radius'] * $scale),
+                    'coverage_radius' => $p['radius'] === null ? null : (int) round($p['radius'] * $scale),
                 ];
             })->values()->all());
 

@@ -138,12 +138,13 @@ return [
 
     /*
      * Enough to lay a real opening rather than a fragment of one: a well (350),
-     * one souk (220), a dozen road and channel tiles (~250) and six houses
-     * (360) comes to ~1,180, and the town still has room to make a mistake and
-     * dig again before tax arrives. At 1,500 the first well plus a couple of
-     * houses left nothing, and the opening minutes were spent waiting rather
-     * than building. EconomyTest::test_a_new_town_can_afford_to_start pins the
-     * shape of that opening so this cannot quietly drift back under it.
+     * one date souk (220), the date grove that supplies it (250), a dozen road
+     * and channel tiles (~250) and six houses (360) comes to ~1,430, and the
+     * town still has room to make a mistake and dig again before tax arrives.
+     * At 1,500 the first well plus a couple of houses left nothing, and the
+     * opening minutes were spent waiting rather than building.
+     * EconomyTest::test_a_new_town_can_afford_to_start pins the shape of that
+     * opening so this cannot quietly drift back under it.
      *
      * Re-checked when every tier grew a real footprint: that opening is priced
      * at the *default* tier, and the default tier is the 1.0 anchor whose price
@@ -155,12 +156,22 @@ return [
     'starting_treasury' => 3000,
 
     /*
+     * Days of full tax a town founded before the supply rule gets to build its
+     * producers, counted from the day it is on when migrated (`state.supply_from`).
+     * A town founded afterwards gets none.
+     */
+    'supply_grace_days' => 100,
+
+    /*
      * Every placeable the BUILD panel offers.
      *
      *   tile     - what Tile.type becomes when this is placed
      *   building - Building.building_type, or null when the tile alone carries it
      *   radius   - coverage radius in cells, null for non-service placeables
-     *   role     - what the tick does with it: water | tax | order | null
+     *   role     - what it does: water | tax | order | supply | null
+     *   supplies - (supply) the trade good it sends along the road
+     *   feeds    - (supply) the most souks of that good one can feed
+     *   needs_river - true when a side of it must touch the river
      *   upkeep   - charged every tick for as long as it stands
      *   sizes    - true when the small/medium/large variants below apply
      *   levels   - true when it can be upgraded through 'levels' below
@@ -253,17 +264,18 @@ return [
             'desc' => 'Nine cells of water reach',
         ],
         /*
-         * Three souks, one per trade good. Identical economically — same cost,
+         * Four souks, one per trade good. Identical economically — same cost,
          * upkeep, radius and tax role as the single souk they replace — so a
-         * town that builds one of each pays three times the upkeep for exactly
-         * the same tax. What the extra two buy is `category` coverage, which
-         * only speeds growth (see 'growth_bonus_per_category' below).
+         * town that builds one of each pays four times the upkeep for exactly
+         * the same tax. What the extra ones buy is `category` coverage, which
+         * only speeds growth, and counts at most three goods (see
+         * 'growth_bonus_per_category' and 'max_growth_goods' below).
          *
          * Each carries its own `building` type rather than sharing 'souk'.
-         * building_type is the only thing a service tile persists, so three
+         * building_type is the only thing a service tile persists, so four
          * variants sharing one would come back from a save as whichever
          * variant the catalog happened to list last, losing the category.
-         * They still draw the same stall — buildings.js keys all three to one
+         * They still draw the same stall — buildings.js keys all four to one
          * builder and swaps the awning colour.
          */
         'souk_meat' => [
@@ -316,6 +328,89 @@ return [
             'levels' => true,
             'glyph' => '▤',
             'desc' => 'Dates, figs and honey',
+        ],
+        'souk_fish' => [
+            'label' => 'Fish souk',
+            'tile' => 'service',
+            'building' => 'souk_fish',
+            'radius' => 4,
+            'role' => 'tax',
+            'category' => 'fish',
+            'group' => 'trade',
+            'rank' => 'village',
+            'faces' => true,
+            'cost' => 220,
+            'upkeep' => 5,
+            'sizes' => true,
+            'levels' => true,
+            'glyph' => '▥',
+            'desc' => 'Nets, salt and the morning catch',
+        ],
+        /*
+         * Producers, one per trade good. A souk is supplied when a producer of
+         * its good is joined to it by road (Grid#_supply). One cell, no sizes,
+         * no levels, no coverage radius.
+         */
+        'date_grove' => [
+            'label' => 'Date grove',
+            'tile' => 'service',
+            'building' => 'date_grove',
+            'radius' => null,
+            'role' => 'supply',
+            'supplies' => 'dates',
+            'feeds' => 3,
+            'group' => 'supply',
+            'rank' => 'hamlet',
+            'cost' => 250,
+            'upkeep' => 4,
+            'glyph' => '♣',
+            'desc' => 'Supplies three date souks by road',
+        ],
+        'livestock_farm' => [
+            'label' => 'Livestock farm',
+            'tile' => 'service',
+            'building' => 'livestock_farm',
+            'radius' => null,
+            'role' => 'supply',
+            'supplies' => 'meat',
+            'feeds' => 3,
+            'group' => 'supply',
+            'rank' => 'village',
+            'cost' => 250,
+            'upkeep' => 4,
+            'glyph' => '⊞',
+            'desc' => 'Sheep and goats for three meat souks',
+        ],
+        'camel_yard' => [
+            'label' => 'Camel yard',
+            'tile' => 'service',
+            'building' => 'camel_yard',
+            'radius' => null,
+            'role' => 'supply',
+            'supplies' => 'wool',
+            'feeds' => 3,
+            'group' => 'supply',
+            'rank' => 'village',
+            'cost' => 250,
+            'upkeep' => 4,
+            'glyph' => '⋒',
+            'desc' => 'Camel hair for three wool souks',
+        ],
+        'fishing_dock' => [
+            'label' => 'Fishing dock',
+            'tile' => 'service',
+            'building' => 'fishing_dock',
+            'radius' => null,
+            'role' => 'supply',
+            'supplies' => 'fish',
+            'feeds' => 3,
+            'needs_river' => true,
+            'group' => 'supply',
+            'rank' => 'village',
+            'cost' => 250,
+            'upkeep' => 4,
+            'glyph' => '⊥',
+            'desc' => 'On the river; supplies three fish souks',
         ],
         'watchtower' => [
             'label' => 'Watchtower',
@@ -556,7 +651,7 @@ return [
         ['id' => 'people_1000', 'chain' => 'people', 'title' => 'Reach 1,000 people', 'kind' => 'peak', 'target' => 1000, 'reward' => ['coins' => 1200]],
         ['id' => 'homes_10', 'chain' => 'building', 'title' => 'Have 10 houses standing', 'kind' => 'homes', 'target' => 10, 'reward' => ['coins' => 100]],
         ['id' => 'homes_25', 'chain' => 'building', 'title' => 'Have 25 houses standing', 'kind' => 'homes', 'target' => 25, 'reward' => ['coins' => 200]],
-        ['id' => 'souks_3', 'chain' => 'building', 'title' => 'Open a meat, a wool and a date souk (Village)', 'kind' => 'souk_goods', 'target' => 3, 'reward' => ['coins' => 300]],
+        ['id' => 'souks_3', 'chain' => 'building', 'title' => 'Open souks for three different goods (Village)', 'kind' => 'souk_goods', 'target' => 3, 'reward' => ['coins' => 300]],
         ['id' => 'homes_50', 'chain' => 'building', 'title' => 'Have 50 houses standing', 'kind' => 'homes', 'target' => 50, 'reward' => ['coins' => 400]],
         ['id' => 'level2_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 2 (Village)', 'kind' => 'level', 'level' => 2, 'target' => 1, 'reward' => ['coins' => 200]],
         ['id' => 'level2_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 2 or higher (Village)', 'kind' => 'level', 'level' => 2, 'target' => 5, 'reward' => ['coins' => 400]],
@@ -615,8 +710,9 @@ return [
         'homeless_leave_share' => 0.25,
 
         /*
-         * Souk categories. A served home grows faster for each of the three
-         * trade goods that reaches it — 1x at none, 1.45x at all three.
+         * Souk categories. A served home grows faster for each trade good that
+         * reaches it, counting at most three of the four — 1x at none, 1.45x at
+         * three.
          *
          * Chosen against the same two reference towns as the tax numbers, and
          * deliberately the *only* thing categories touch:
@@ -635,12 +731,25 @@ return [
          * reached home takes in, and the town's `arrivals` cap: each good adds
          * 0.15 of the band's rate once it reaches as many homes as that rate
          * brings people a day (less for fewer), and a home no souk reaches
-         * never lowers it. So all three goods bring people up to 1.45x as
+         * never lowers it. So three goods bring people up to 1.45x as
          * fast. Worth 440 and 10/day to a player racing the leaderboard's
          * peak-population metric, never worth it to one who just wants the town
          * solvent.
          */
         'growth_bonus_per_category' => 0.15,
+
+        /*
+         * Supply. A souk with no producer of its good joined to it by road
+         * collects this share of its tax; 1 would switch the rule off.
+         */
+        'unsupplied_tax_share' => 0.5,
+
+        /*
+         * The most trade goods that speed growth, per house and for the whole
+         * town. There are four; a fourth earns no more than three, so the
+         * pacing above holds.
+         */
+        'max_growth_goods' => 3,
 
         /*
          * Visible decline. A neglected house takes 16 to 48 days to fall,
