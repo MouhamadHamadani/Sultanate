@@ -1,11 +1,11 @@
 /**
  * Civic life: the services residents ask for as the town grows, what ignoring
- * them does to new arrivals, and the one city hall. Run with:
+ * them does to new arrivals, the one city hall and the tax it sets. Run with:
  *   node tests/js/civic.test.mjs
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { tick, arrivalsOn } from '../../resources/js/game/tick.js';
+import { tick, arrivalsOn, taxSetting, previewUpgrade } from '../../resources/js/game/tick.js';
 import { activeNeeds } from '../../resources/js/game/progression.js';
 import { describe } from '../../resources/js/game/buildings.js';
 
@@ -16,7 +16,8 @@ const civic = (building, radius, extra) => ({
 
 const P = {
     road: { tile: 'road', building: null, radius: null, role: null, cost: 10, upkeep: 0 },
-    housing: { tile: 'residential', building: null, radius: null, role: null, cost: 60, upkeep: 2, sizes: true, faces: true },
+    housing: { tile: 'residential', building: null, radius: null, role: null, cost: 60, upkeep: 2, sizes: true, faces: true, levels: true },
+    souk_dates: { tile: 'service', building: 'souk_dates', radius: 8, role: 'tax', category: 'dates', cost: 220, upkeep: 5, levels: true },
     channel: { tile: 'water', building: null, radius: null, role: null, cost: 25, upkeep: 1 },
     well: { tile: 'service', building: 'well', radius: 9, role: 'water', cost: 350, upkeep: 10 },
     hakim: { label: "Hakim's house", tile: 'service', building: 'hakim', radius: 6, role: 'order', rank: 'town', meets: 'health', cost: 300, upkeep: 16, sizes: true },
@@ -195,6 +196,75 @@ const factor = (g, needs) => tick(g, stats({ needs }), K).demandFactor;
     put(river, 'city_hall', 2, 2);
     assert.equal(river.refusalReason(10, 2, 'city_hall'), 'river');
     assert.equal(river.refusalReason(4, 2, 'city_hall'), 'one only');
+}
+
+/* ── a city hall sets the tax ─────────────────────────────────────────── */
+{
+    const tax_levels = {
+        low: { label: 'Low', tax: 0.8, arrivals: 1.25 },
+        normal: { label: 'Normal', tax: 1, arrivals: 1 },
+        high: { label: 'High', tax: 1.2, arrivals: 0.75 },
+    };
+    const T = { ...K, tax_levels };
+    const levels = {
+        1: { cost: 0, households: 1, tax: 1, upkeep: 1, radius: 1, trade: 1 },
+        2: { cost: 0.75, households: 1.5, tax: 1.5, upkeep: 1.5, radius: 1.25, trade: 1.1 },
+    };
+    // Of town()'s two houses the souk reaches the one at (2,1), so income is
+    // that house's tax.
+    const taxed = ({ hall = true } = {}) => {
+        const g = town();
+        g.levels = levels;
+        put(g, 'souk_dates', 4, 3);
+        if (hall) put(g, 'city_hall', 8, 5);
+        return g;
+    };
+    const income = (g, taxLevel, k = T) => tick(g, stats({ taxLevel }), k).income;
+
+    assert.deepEqual(['low', 'normal', 'high'].map((l) => income(taxed(), l)), [8, 10, 12]);
+    assert.equal(income(taxed()), 10, 'none named');
+    for (const junk of ['huge', 5, null, 'constructor']) assert.equal(income(taxed(), junk), 10, `junk ${junk}`);
+    assert.equal(income(taxed({ hall: false }), 'high'), 10, 'no city hall');
+    assert.equal(income(taxed(), 'high', K), 10, 'no table');
+
+    assert.deepEqual(taxSetting(taxed(), T, 'high'), { id: 'high', ...tax_levels.high });
+    assert.deepEqual(taxSetting(taxed({ hall: false }), T, 'high'), { id: 'normal', ...tax_levels.normal });
+    assert.deepEqual(taxSetting(taxed(), K, 'high'), { id: 'normal', ...tax_levels.normal });
+
+    const g = taxed();
+    assert.equal(income(g, 'high'), 12);
+    g.clear(8, 5);
+    assert.equal(income(g, 'high'), 10, 'demolished: Normal from the next day');
+
+    // The quote for a house and for a souk is what the next day then measures.
+    for (const [x, y] of [[2, 1], [4, 3]]) {
+        const u = taxed();
+        const quoted = previewUpgrade(u, x, y, T, stats({ taxLevel: 'high' })).tax;
+        const before = income(u, 'high');
+        assert.equal(u.upgrade(x, y), true);
+        assert.equal(quoted, income(u, 'high') - before, `upgrade at ${x},${y}`);
+        assert.ok(quoted > 0);
+    }
+    assert.equal(previewUpgrade(taxed(), 2, 1, T, stats({ taxLevel: 'high' })).tax, 6, '18 - 12');
+
+    // Ten days with newcomers, not roofs, as the limit: two served houses would
+    // take 20, and the town takes in 10.
+    const ten = (taxLevel, needs) => {
+        const t = taxed();
+        let population = 0;
+        for (let day = 0; day < 10; day++) {
+            population = tick(t, stats({ taxLevel, needs, population, tick_count: day }),
+                { ...T, arrivals: [[0, 10]] }).population;
+        }
+        return population;
+    };
+    assert.deepEqual(['low', 'normal', 'high'].map((l) => ten(l)), [12, 10, 7]);
+    assert.equal(ten('low', ['learning']), 6, 'on top of the unmet demand: 10 x 0.5 x 1.25');
+
+    // Houses full: a high tax sends nobody away, and still collects.
+    const full = tick(taxed(), stats({ taxLevel: 'high', population: 24, peak: 24 }), { ...T, arrivals: [[0, 10]] });
+    assert.equal(full.population, 24);
+    assert.equal(full.income, 12);
 }
 
 /* ── the two new shapes keep to their cell, door to the south ─────────── */

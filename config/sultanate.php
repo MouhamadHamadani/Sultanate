@@ -800,6 +800,18 @@ return [
         'unmet_demand_floor' => 0.5,
 
         /*
+         * The settings a standing city hall offers. `tax` scales what every
+         * house pays and `arrivals` the cap on newcomers above. With no city
+         * hall, or an unknown setting, it is `normal`. 0.8 and 1.2 so a 10-coin
+         * house pays a whole number.
+         */
+        'tax_levels' => [
+            'low' => ['label' => 'Low', 'tax' => 0.8, 'arrivals' => 1.25],
+            'normal' => ['label' => 'Normal', 'tax' => 1.0, 'arrivals' => 1.0],
+            'high' => ['label' => 'High', 'tax' => 1.2, 'arrivals' => 0.75],
+        ],
+
+        /*
          * Visible decline. A neglected house takes 16 to 48 days to fall,
          * jittered per house so a quarter dies one household at a time rather
          * than all at once. Water mends it at twice the rate it rots, so a

@@ -88,12 +88,25 @@ export function residentsOf(grid, cell, K) {
  * never print a figure the income maths did not count.
  *
  * @param {number} trade the covering souk's bonus, from Grid#tradeCoverage()
+ * @param {number} rate the town's tax rate, from taxSetting()
  */
-export function taxOf(grid, cell, K, trade = 1) {
+export function taxOf(grid, cell, K, trade = 1, rate = 1) {
     if (cell.type !== 'residential' || cell.decay >= K.ruined_at) return 0;
     if (!cell.watered || !cell.roaded) return 0;
 
-    return Math.round(K.tax_per_watered_home * grid.multipliersOf(cell).tax * trade);
+    return Math.round(K.tax_per_watered_home * grid.multipliersOf(cell).tax * trade * rate);
+}
+
+/**
+ * The tax setting in force: the row of `tax_levels` for `level`, or Normal when
+ * no city hall stands or `level` names no row. `tax` scales what houses pay,
+ * `arrivals` the cap on newcomers.
+ */
+export function taxSetting(grid, K, level) {
+    const table = K.tax_levels ?? {};
+    const id = Object.hasOwn(table, level) && grid.hall() ? level : 'normal';
+
+    return { id, label: 'Normal', tax: 1, arrivals: 1, ...table[id] };
 }
 
 /** Days of full tax a town still has before unfed souks collect short; 0 after. */
@@ -162,7 +175,7 @@ export function supplyNotice(left, share) {
  * `b` of the rate, over at most as many houses as the rate has people in ten
  * days, so it only ever adds: a house no souk reaches changes nothing. Only the
  * `most` goods that reach the most houses count. `factor` scales the whole
- * figure; unmet demands bring it under 1.
+ * figure: unmet demands bring it down, and the tax setting moves it either way.
  */
 export function arrivalsOn(day, population, table, goods = [], b = 0, most = Infinity, factor = 1) {
     const per10 = table.findLast(([from]) => population >= from)[1];
@@ -204,10 +217,12 @@ export function homelessAlert(grid, K, { population, peak, canFall, fall }) {
  * is not capped, and the daily loss is scaled by how full it ever made the houses.
  * `stats.supplyFrom`, optional, is the first day an unfed souk collects short.
  * `stats.needs`, optional, is the demands residents have (activeNeeds()).
+ * `stats.taxLevel`, optional, is the tax setting chosen (taxSetting()).
  */
 export function tick(grid, stats, K) {
     const trade = grid.tradeCoverage(supplyShare(K, stats)); // 0 where no souk reaches
     const ordered = grid.coverage('order');
+    const setting = taxSetting(grid, K, stats.taxLevel);
     // One mask per trade good. Merged tax coverage cannot answer "how many
     // different goods reach this house", which is the whole mechanic.
     const goods = Object.values(grid.coverageByCategory());
@@ -241,7 +256,7 @@ export function tick(grid, stats, K) {
         //
         // `income` has no other source than this line, which is what lets the
         // ledger print it as the housing row's tax without deriving it twice.
-        if (trade[i]) income += taxOf(grid, grid.at(h.x, h.y), K, trade[i]);
+        if (trade[i]) income += taxOf(grid, grid.at(h.x, h.y), K, trade[i], setting.tax);
 
         // A quarter with meat, wool and dates all in reach fills faster than
         // one with a single stall. Strictly additive: a home no souk reaches
@@ -304,7 +319,7 @@ export function tick(grid, stats, K) {
     if (population > stats.population) {
         const arrivals = K.arrivals
             ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, goodHomes,
-                K.growth_bonus_per_category ?? 0, K.max_growth_goods, demandFactor)
+                K.growth_bonus_per_category ?? 0, K.max_growth_goods, demandFactor * setting.arrivals)
             : Infinity;
         population = Math.min(population, capacity, Math.max(stats.peak ?? 0, stats.population + arrivals));
     }
@@ -352,7 +367,7 @@ export function tick(grid, stats, K) {
  * is no next level. A house is quoted at its potential — residents and tax as
  * if served, at the souk bonus it has now or 1x. A souk is quoted as the change
  * in the town's income and in its own reach. The grid is left as it was.
- * `stats` gives the day and `supplyFrom`, as for tick().
+ * `stats` gives the day, `supplyFrom` and `taxLevel`, as for tick().
  */
 export function previewUpgrade(grid, x, y, K, stats = { tick_count: 0 }) {
     const a = grid.anchorOf(x, y);
@@ -363,13 +378,14 @@ export function previewUpgrade(grid, x, y, K, stats = { tick_count: 0 }) {
     // No souk in reach quotes 1x. A souk there paying nothing stays nothing.
     const i = grid.idx(a.x, a.y);
     const bonus = grid.coverage('tax')[i] ? grid.tradeCoverage(supplyShare(K, stats))[i] : 1;
+    const rate = taxSetting(grid, K, stats.taxLevel).tax;
 
     const measure = () => {
         if (home) {
             const m = grid.multipliersOf(cell);
             return {
                 residents: Math.round(K.residents_per_home * m.households),
-                tax: Math.round(K.tax_per_watered_home * m.tax * bonus),
+                tax: Math.round(K.tax_per_watered_home * m.tax * bonus * rate),
                 reach: 0,
             };
         }

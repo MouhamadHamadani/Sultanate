@@ -7,7 +7,7 @@
  */
 import { Grid } from './grid.js';
 import {
-    tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare,
+    tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare, taxSetting,
     graceLeft, supplyRow, supplyNotice, trimRows, FAULT,
 } from './tick.js';
 import {
@@ -430,7 +430,9 @@ function paintInspector() {
         const i = grid.idx(x, y);
         if (!grid.coverage('tax')[i]) return 'Outside souk reach';
 
-        return `${taxOf(grid, cell, K, grid.tradeCoverage(supplyShare(K, today()))[i])}/day`;
+        const rate = taxSetting(grid, K, today().taxLevel).tax;
+
+        return `${taxOf(grid, cell, K, grid.tradeCoverage(supplyShare(K, today()))[i], rate)}/day`;
     };
 
     let rows = [
