@@ -57,7 +57,8 @@ class LandTest extends TestCase
         $town = $this->town();
         Log::spy();
 
-        $this->save($town, 1000, ['buy' => [1]])->assertOk();
+        // Posted before the price: the server takes it.
+        $this->save($town, 3000, ['buy' => [1]])->assertOk();
 
         $town->refresh();
         $this->assertSame([1, 6, 7, 8, 11, 12, 13, 16, 17, 18], $town->map['owned']);
@@ -66,17 +67,45 @@ class LandTest extends TestCase
         Log::shouldNotHaveReceived('warning');
     }
 
-    public function test_a_treasury_that_did_not_pay_is_clamped(): void
+    public function test_income_since_the_last_save_does_not_pay_for_a_block(): void
     {
         $town = $this->town();
-        Log::spy();
+        // 100s of a house's tax allows far more than the price on top of 3000.
+        $this->travel(100)->seconds();
 
-        $this->save($town, 3000, ['buy' => [1]])->assertOk();
+        $this->save($town, 3000, ['buy' => [1], 'tick_count' => 410], [$this->house(12, 12)])->assertOk();
 
+        $this->assertSame(1, $town->fresh()->map['bought']);
         $this->assertSame(1000, $town->fresh()->treasury);
-        Log::shouldHaveReceived('warning')
-            ->once()
-            ->with('save clamped', ['town' => $town->id, 'fields' => ['treasury']]);
+    }
+
+    public function test_the_reply_says_what_was_asked_and_what_is_owned(): void
+    {
+        $town = $this->town();
+
+        // Block 4 touches no owned land.
+        $this->save($town, 3000, ['buy' => [1, 4]])
+            ->assertOk()
+            ->assertJsonPath('land.owned', [1, 6, 7, 8, 11, 12, 13, 16, 17, 18])
+            ->assertJsonPath('land.asked', [1, 4]);
+
+        $this->save($town, 1000)
+            ->assertOk()
+            ->assertJsonPath('land.owned', [1, 6, 7, 8, 11, 12, 13, 16, 17, 18])
+            ->assertJsonPath('land.asked', []);
+    }
+
+    public function test_a_repeated_fall_asks_for_nothing(): void
+    {
+        $town = $this->town();
+        $town->update(['fallen_at' => now()]);
+
+        $this->save($town, 3000, ['fallen' => true, 'buy' => [1]])
+            ->assertOk()
+            ->assertJsonPath('land.asked', []);
+
+        $this->assertSame(0, $town->fresh()->map['bought']);
+        $this->assertSame(3000, $town->fresh()->treasury);
     }
 
     public function test_a_block_the_town_cannot_afford_is_ignored(): void
@@ -85,13 +114,35 @@ class LandTest extends TestCase
         $before = $town->map;
         Log::spy();
 
-        $this->save($town, 100, ['buy' => [1]])->assertOk();
+        $this->save($town, 100, ['buy' => [1]])
+            ->assertOk()
+            ->assertJsonPath('land.owned', [6, 7, 8, 11, 12, 13, 16, 17, 18])
+            ->assertJsonPath('land.asked', [1]);
 
         $this->assertSame($before, $town->fresh()->map);
         $this->assertSame(100, $town->fresh()->treasury);
         Log::shouldHaveReceived('warning')
             ->once()
             ->with('save land ignored', ['town' => $town->id, 'blocks' => [1]]);
+    }
+
+    public function test_a_block_refused_for_funds_is_charged_once_when_it_is_granted(): void
+    {
+        $town = $this->town(1000);
+
+        $this->save($town, 1000, ['buy' => [1]])->assertOk();
+        $this->assertSame(0, $town->fresh()->map['bought']);
+        $this->assertSame(1000, $town->fresh()->treasury);
+
+        // A house's tax brings the town to 2500, and the id comes again.
+        $this->travel(100)->seconds();
+        $later = ['buy' => [1], 'tick_count' => 410];
+        $this->save($town, 2500, $later, [$this->house(12, 12)])->assertOk();
+        $this->assertSame(1, $town->fresh()->map['bought']);
+        $this->assertSame(500, $town->fresh()->treasury);
+
+        $this->save($town, 500, $later, [$this->house(12, 12)])->assertOk();
+        $this->assertSame(500, $town->fresh()->treasury);
     }
 
     public function test_blocks_must_touch_owned_land_in_the_order_bought(): void
@@ -101,8 +152,9 @@ class LandTest extends TestCase
         // Block 0 touches only blocks 1 and 5, neither of them owned.
         $this->save($town, 10000, ['buy' => [0]])->assertOk();
         $this->assertSame(0, $town->fresh()->map['bought']);
+        $this->assertSame(10000, $town->fresh()->treasury);
 
-        $this->save($town, 4000, ['buy' => [1, 0]])->assertOk();
+        $this->save($town, 10000, ['buy' => [1, 0]])->assertOk();
 
         $town->refresh();
         $this->assertSame([0, 1, 6, 7, 8, 11, 12, 13, 16, 17, 18], $town->map['owned']);
@@ -111,23 +163,26 @@ class LandTest extends TestCase
         $this->assertSame(4000, $town->treasury);
     }
 
-    public function test_the_last_block_of_a_row_does_not_reach_the_next_row(): void
+    public function test_a_row_of_blocks_does_not_wrap_into_the_next(): void
     {
-        $map = ['owned' => [4], 'bought' => 0, 'block' => 10];
+        $owned = fn (array $from, array $ids) => Land::buy(
+            ['owned' => $from, 'bought' => 0, 'block' => 10], 50, 50, $ids, 2000, 100000,
+        )[0]['owned'];
 
-        // 5 starts the second row: next to 4 by id, not on the map.
-        $this->assertSame([$map, 0], Land::buy($map, 50, 50, [8], 2000, 100000));
-        $this->assertSame([4, 9], Land::buy($map, 50, 50, [9], 2000, 100000)[0]['owned']);
-        $this->assertSame([4, 9], Land::buy($map, 50, 50, [9, 5], 2000, 100000)[0]['owned']);
+        // 4 ends the first row and 5 starts the second: next by id, not on the map.
+        $this->assertSame([4], $owned([4], [5]));
+        $this->assertSame([5], $owned([5], [4]));
+        // 9 is under 4.
+        $this->assertSame([4, 9], $owned([4], [9]));
     }
 
     public function test_a_block_is_paid_for_once_and_never_taken_back(): void
     {
         $town = $this->town();
-        $this->save($town, 1000, ['buy' => [1]])->assertOk();
+        $this->save($town, 3000, ['buy' => [1]])->assertOk();
         $owned = $town->fresh()->map;
 
-        // A reload or a lost reply posts the same list again.
+        // The same id again, from a client that has taken the price off by now.
         $this->save($town, 1000, ['buy' => [1]])->assertOk();
         $this->assertSame($owned, $town->fresh()->map);
         $this->assertSame(1000, $town->fresh()->treasury);
@@ -137,14 +192,34 @@ class LandTest extends TestCase
         $this->assertSame(1000, $town->fresh()->treasury);
     }
 
+    public function test_a_stale_tab_buys_nothing(): void
+    {
+        $town = $this->town();
+        $before = $town->map;
+
+        $this->save($town, 3000, ['buy' => [1], 'save_version' => 7])->assertStatus(409);
+
+        $this->assertSame($before, $town->fresh()->map);
+        $this->assertSame(3000, $town->fresh()->treasury);
+    }
+
     public function test_garbage_is_ignored_and_never_rejects_the_save(): void
     {
         $town = $this->town(100000);
         $before = $town->map;
 
-        foreach (['x', 5, [[]], [-1, 999, '1'], [1.5, null, true, 25]] as $buy) {
-            $this->save($town, 100000, ['buy' => $buy])->assertOk();
+        foreach (['x', 5, [[]], [1.5, null, true, '1']] as $buy) {
+            $this->save($town, 100000, ['buy' => $buy])->assertOk()->assertJsonPath('land.asked', []);
         }
+
+        // Only the ints are echoed or logged, never what else was posted.
+        Log::spy();
+        $this->save($town, 100000, ['buy' => [-1, 'forged', [[]], 999]])
+            ->assertOk()
+            ->assertJsonPath('land.asked', [-1, 999]);
+        Log::shouldHaveReceived('warning')
+            ->once()
+            ->with('save land ignored', ['town' => $town->id, 'blocks' => [-1, 999]]);
 
         $this->assertSame($before, $town->fresh()->map);
         $this->assertSame(100000, $town->fresh()->treasury);
@@ -155,8 +230,10 @@ class LandTest extends TestCase
         $town = Town::startFor(User::factory()->create(), 'Open', 24, 20);
         $town->update(['treasury' => 3000, 'last_saved_at' => now()]);
 
-        $this->save($town, 3000, ['buy' => [1]], [$this->house(4, 4)])->assertOk();
+        $reply = $this->save($town, 3000, ['buy' => [1]], [$this->house(4, 4)])->assertOk()->json();
 
+        $this->assertArrayHasKey('land', $reply);
+        $this->assertNull($reply['land']);
         $this->assertNull($town->fresh()->map);
         $this->assertSame(3000 - 60, $town->fresh()->treasury);
     }
