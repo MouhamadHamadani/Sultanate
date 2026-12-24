@@ -32,6 +32,10 @@ class TownStateTest extends TestCase
             'supply_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
             'demands_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
             'tax_level' => ['type' => 'string', 'owner' => 'client', 'max_length' => 6],
+            'research_points' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'research_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
+            'research_now' => ['type' => 'string', 'owner' => 'server', 'max_length' => 40],
+            'research_ends' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
         ], TownState::schema());
         $this->assertSame([], TownState::defaults());
         $this->assertSame([], TownState::steps());

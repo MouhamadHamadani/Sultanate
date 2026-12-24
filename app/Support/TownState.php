@@ -12,7 +12,8 @@ namespace App\Support;
  * VERSION bump. Goals (App\Support\Goals) own the two goal keys; `supply_from`
  * and `demands_from` are the first days the supply rule and residents' demands
  * apply to a town, written by migrations. `tax_level` is the player's setting;
- * the client reads a value it does not know as Normal.
+ * the client reads a value it does not know as Normal. The `research_` keys are
+ * the tech tree (App\Support\Research).
  *
  * Three things a key has to live with:
  *   - the save payload passes through Laravel's TrimStrings and
@@ -41,6 +42,10 @@ class TownState
             'supply_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
             'demands_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
             'tax_level' => ['type' => 'string', 'owner' => 'client', 'max_length' => 6],
+            'research_points' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'research_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
+            'research_now' => ['type' => 'string', 'owner' => 'server', 'max_length' => 40],
+            'research_ends' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
         ];
     }
 

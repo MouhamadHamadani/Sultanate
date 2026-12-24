@@ -731,6 +731,58 @@ return [
     ],
 
     /*
+     * The research tech tree. Schools and the library make points (`points` on
+     * the placeable); a project costs points and coins, takes `days`, and its
+     * `effect` then holds for good. `requires` is the project above it in its
+     * branch; `building` is what must stand to start it.
+     *
+     * Effects: radius (tool => cells further), upkeep (tool => factor),
+     * feeds (souks more per producer), tax and residents (added to 1),
+     * arrivals (added to 1). Projects stack by adding, upkeep by multiplying.
+     *
+     * `node scripts/pacing.mjs` prints when its player finishes each one and
+     * fails if the last falls outside days 500 to 900.
+     */
+    'research' => [
+        'deep_wells' => ['branch' => 'water', 'building' => 'school', 'requires' => null,
+            'points' => 80, 'coins' => 800, 'days' => 8, 'effect' => ['radius' => ['well' => 3]],
+            'label' => 'Deep wells', 'desc' => 'Wells water 3 cells further'],
+        'sealed_channels' => ['branch' => 'water', 'building' => 'school', 'requires' => 'deep_wells',
+            'points' => 450, 'coins' => 5000, 'days' => 20, 'effect' => ['upkeep' => ['channel' => 0]],
+            'label' => 'Sealed channels', 'desc' => 'Channels cost nothing to keep'],
+        'qanats' => ['branch' => 'water', 'building' => 'library', 'requires' => 'sealed_channels',
+            'points' => 1000, 'coins' => 20000, 'days' => 30, 'effect' => ['radius' => ['well' => 3]],
+            'label' => 'Qanats', 'desc' => 'Wells water 3 cells further again'],
+        'market_scales' => ['branch' => 'trade', 'building' => 'school', 'requires' => null,
+            'points' => 40, 'coins' => 500, 'days' => 5, 'effect' => ['tax' => 0.1],
+            'label' => 'Market scales', 'desc' => 'Houses pay 10% more tax'],
+        'pack_saddles' => ['branch' => 'trade', 'building' => 'school', 'requires' => 'market_scales',
+            'points' => 300, 'coins' => 3000, 'days' => 15, 'effect' => ['feeds' => 1],
+            'label' => 'Pack saddles', 'desc' => 'A producer feeds 4 souks, not 3'],
+        'tax_registers' => ['branch' => 'trade', 'building' => 'library', 'requires' => 'pack_saddles',
+            'points' => 1200, 'coins' => 30000, 'days' => 40, 'effect' => ['tax' => 0.1],
+            'label' => 'Tax registers', 'desc' => 'Houses pay 10% more tax again, 20% in all'],
+        'lime_plaster' => ['branch' => 'homes', 'building' => 'school', 'requires' => null,
+            'points' => 220, 'coins' => 2000, 'days' => 12, 'effect' => ['upkeep' => ['housing' => 0.5]],
+            'label' => 'Lime plaster', 'desc' => 'House upkeep is halved'],
+        'caravan_news' => ['branch' => 'homes', 'building' => 'school', 'requires' => 'lime_plaster',
+            'points' => 600, 'coins' => 8000, 'days' => 25, 'effect' => ['arrivals' => 0.1],
+            'label' => 'Caravan news', 'desc' => 'Newcomers arrive 10% faster'],
+        'courtyard_houses' => ['branch' => 'homes', 'building' => 'library', 'requires' => 'caravan_news',
+            'points' => 750, 'coins' => 15000, 'days' => 30, 'effect' => ['residents' => 0.15],
+            'label' => 'Courtyard houses', 'desc' => 'Houses hold 15% more people'],
+        'watch_beacons' => ['branch' => 'services', 'building' => 'school', 'requires' => null,
+            'points' => 150, 'coins' => 1500, 'days' => 10, 'effect' => ['radius' => ['watchtower' => 2]],
+            'label' => 'Watch beacons', 'desc' => 'Watchtowers cover 2 cells further'],
+        'herb_gardens' => ['branch' => 'services', 'building' => 'school', 'requires' => 'watch_beacons',
+            'points' => 375, 'coins' => 4000, 'days' => 18, 'effect' => ['radius' => ['hakim' => 2]],
+            'label' => 'Herb gardens', 'desc' => 'The hakim reaches 2 cells further'],
+        'great_teachers' => ['branch' => 'services', 'building' => 'library', 'requires' => 'herb_gardens',
+            'points' => 1500, 'coins' => 40000, 'days' => 45, 'effect' => ['radius' => ['school' => 2, 'mosque' => 2]],
+            'label' => 'Great teachers', 'desc' => 'Schools and mosques reach 2 cells further'],
+    ],
+
+    /*
      * Flat per-tile tick constants. Mirrored in resources/js/game/tick.js —
      * that file is the one that runs; these exist so the server can sanity-check
      * an autosave payload rather than trust whatever the client posts.

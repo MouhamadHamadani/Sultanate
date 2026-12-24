@@ -36,7 +36,7 @@ class WordsTest extends TestCase
         }
 
         $config = config('sultanate');
-        foreach ([$config['modes'], $config['ranks'], $config['placeables'], $config['sizes'], $config['tick']['tax_levels']] as $table) {
+        foreach ([$config['modes'], $config['ranks'], $config['placeables'], $config['sizes'], $config['tick']['tax_levels'], $config['research']] as $table) {
             foreach ($table as $row) {
                 array_push($keys, ...array_values(array_intersect_key($row, ['label' => 0, 'desc' => 0])));
             }
