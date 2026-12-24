@@ -1694,4 +1694,46 @@ const home = (g, size = 'small') => {
     assert.equal(after(overbuilt, 240, 120), 220, 'never judged below the people there now');
 }
 
+/* ── a damaged house: housed, untaxed until mended ───────────────────── */
+{
+    const g = build();
+    served(g, 2, 2, 'small');
+    g.place(5, 2, 'souk_dates');
+    g.place(2, 1, 'channel');
+    g.place(2, 0, 'well');
+    const house = g.at(2, 2);
+    const stats = { tick_count: 0, treasury: 0, population: 12, order_level: 100 };
+
+    assert.equal(taxOf(g, house, K), 10);
+    house.decay = 1;
+    assert.equal(taxOf(g, house, K), 0, 'damaged pays nothing');
+    assert.equal(residentsOf(g, house, K), 12, 'but still houses its people');
+    assert.equal(tick(g, stats, K).income, 0);
+    const { homes } = g.ledger(K.ruined_at).find((r) => r.homes);
+    assert.deepEqual([homes.served, homes.damaged, homes.taxed, homes.untaxed], [1, 1, 0, 0]);
+
+    house.decay = K.repair_per_wet_tick;
+    assert.deepEqual(advanceDecay(g, K), { collapsed: 0, mended: 1 });
+    assert.equal(taxOf(g, house, K), 10, 'mended pays again');
+    assert.deepEqual(advanceDecay(g, K), { collapsed: 0, mended: 0 });
+
+    // An event slows newcomers by `eventFactor`, and never slows regrowth.
+    const capped = { ...K, arrivals: [[0, 29]] };
+    const tenDays = (eventFactor, peak) => {
+        const town = build(); // eight houses on one channel: room 96
+        town.place(0, 0, 'well');
+        for (let x = 1; x <= 11; x++) town.place(x, 0, 'channel');
+        for (let x = 1; x <= 8; x++) {
+            town.place(x, 1, 'housing');
+            town.place(x, 2, 'road');
+        }
+        let s = { tick_count: 0, treasury: 0, population: 0, order_level: 100 };
+        for (let i = 0; i < 10; i++) s = tick(town, { ...s, eventFactor, peak }, capped);
+        return s.population;
+    };
+    assert.equal(tenDays(1, 0), 29);
+    assert.equal(tenDays(0.5, 0), 14, 'half as many after a strike');
+    assert.equal(tenDays(0.5, 96), 80, 'regrowth up to the peak is not slowed');
+}
+
 console.log('grid + tick self-check passed');

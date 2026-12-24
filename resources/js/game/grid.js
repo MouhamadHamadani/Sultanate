@@ -999,13 +999,14 @@ export class Grid {
 
                 // Why a house earns nothing is the whole question this panel
                 // exists to answer, and there are three different answers.
-                row.homes ??= { served: 0, unserved: 0, taxed: 0, untaxed: 0, ruined: 0 };
+                row.homes ??= { served: 0, unserved: 0, taxed: 0, untaxed: 0, damaged: 0, ruined: 0 };
 
                 if (ruined) {
                     row.homes.ruined++;
                 } else if (c.watered && c.roaded) {
                     row.homes.served++;
-                    if (taxable[this.idx(x, y)]) row.homes.taxed++;
+                    if (c.decay > 0) row.homes.damaged++;
+                    else if (taxable[this.idx(x, y)]) row.homes.taxed++;
                     else row.homes.untaxed++;
                 } else {
                     row.homes.unserved++;

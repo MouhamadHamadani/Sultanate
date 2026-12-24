@@ -29,6 +29,7 @@ const QUARTERS = ['north-west', 'north-east', 'south-west', 'south-east'];
  */
 export function advanceDecay(grid, K, { ruin = true } = {}) {
     let collapsed = 0;
+    let mended = 0;
     const ceiling = ruin ? K.ruined_at : K.ruined_at - 1;
 
     for (let y = 0; y < grid.h; y++) {
@@ -37,6 +38,7 @@ export function advanceDecay(grid, K, { ruin = true } = {}) {
             if (cell.type !== 'residential' || cell.decay >= K.ruined_at) continue;
 
             if (cell.watered) {
+                if (cell.decay > 0 && cell.decay <= K.repair_per_wet_tick) mended++;
                 cell.decay = Math.max(0, cell.decay - K.repair_per_wet_tick);
                 continue;
             }
@@ -46,7 +48,7 @@ export function advanceDecay(grid, K, { ruin = true } = {}) {
         }
     }
 
-    return { collapsed };
+    return { collapsed, mended };
 }
 
 /**
@@ -93,7 +95,8 @@ export function residentsOf(grid, cell, K) {
  * @param {number} rate the town's tax rate, from taxSetting()
  */
 export function taxOf(grid, cell, K, trade = 1, rate = 1) {
-    if (cell.type !== 'residential' || cell.decay >= K.ruined_at) return 0;
+    // A damaged house houses its people but pays nothing until it is mended.
+    if (cell.type !== 'residential' || cell.decay > 0) return 0;
     if (!cell.watered || !cell.roaded) return 0;
 
     return Math.round(K.tax_per_watered_home * grid.multipliersOf(cell).tax * trade * rate);
@@ -259,6 +262,7 @@ export function homelessAlert(grid, K, { population, peak, canFall, fall }) {
  * `stats.supplyFrom`, optional, is the first day an unfed souk collects short.
  * `stats.needs`, optional, is the demands residents have (activeNeeds()).
  * `stats.taxLevel`, optional, is the tax setting chosen (taxSetting()).
+ * `stats.eventFactor`, optional, slows newcomers after a strike (slowFactor()).
  */
 export function tick(grid, stats, K) {
     const trade = grid.tradeCoverage(supplyShare(K, stats)); // 0 where no souk reaches
@@ -361,7 +365,7 @@ export function tick(grid, stats, K) {
         const arrivals = K.arrivals
             ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, goodHomes,
                 K.growth_bonus_per_category ?? 0, K.max_growth_goods,
-                demandFactor * setting.arrivals * (1 + grid.effects.arrivals))
+                demandFactor * setting.arrivals * (1 + grid.effects.arrivals) * (stats.eventFactor ?? 1))
             : Infinity;
         population = Math.min(population, capacity, Math.max(stats.peak ?? 0, stats.population + arrivals));
     }
