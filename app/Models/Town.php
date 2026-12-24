@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Goals;
 use App\Support\Land;
 use App\Support\Terrain;
 use Illuminate\Database\Eloquent\Builder;
@@ -51,6 +52,40 @@ class Town extends Model
             ->all();
 
         return $query->whereIn('mode', $ranked);
+    }
+
+    /** @return list<string> the mode ids of the practice town. */
+    public static function tutorialModes(): array
+    {
+        return array_keys(array_filter(config('sultanate.modes'), fn ($mode) => $mode['tutorial'] ?? false));
+    }
+
+    public function isTutorial(): bool
+    {
+        return in_array($this->mode, self::tutorialModes(), true);
+    }
+
+    /** The account's practice town: the one it has, or a new one. */
+    public static function startTutorial(User $user): self
+    {
+        $town = $user->towns()->whereIn('mode', self::tutorialModes())->first();
+        if ($town) {
+            return $town;
+        }
+
+        $tutorial = config('sultanate.tutorial');
+        $town = self::startFor($user, __('Practice town'), $tutorial['size'], $tutorial['size'], self::tutorialModes()[0]);
+        $town->update(['treasury' => $tutorial['treasury']]);
+
+        return $town;
+    }
+
+    /** What the client shows of the goals. The practice town has none. */
+    public function goalsView(array $state, array $tiles): array
+    {
+        return $this->isTutorial()
+            ? ['show' => [], 'pending' => []]
+            : Goals::view($state, $tiles, $this->peak_population);
     }
 
     protected function casts(): array

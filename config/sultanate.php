@@ -70,6 +70,34 @@ return [
             'desc' => 'Build at your own pace. Nothing falls, nothing is lost — and nothing is ranked.',
             'ruin' => false, 'can_fall' => false, 'ranked' => false,
         ],
+        // The practice town below. `tutorial` keeps it out of the mode picker,
+        // the one-city rule, goals and events.
+        'tutorial' => [
+            'label' => 'Tutorial',
+            'desc' => 'A small practice town. Nothing is ranked or lost.',
+            'ruin' => false, 'can_fall' => false, 'ranked' => false, 'tutorial' => true,
+        ],
+    ],
+
+    /*
+     * The practice town: an open grid, only the buildings the steps need, and
+     * twice the usual coins so that a mistake cannot strand anyone. The steps
+     * are judged in the browser from the standing layout (tutorial.js), in
+     * this order; `kind` says what is counted and `target` how many.
+     */
+    'tutorial' => [
+        'size' => 14,
+        'treasury' => 6000,
+        'buildings' => ['road', 'housing', 'channel', 'well', 'souk_dates', 'date_grove', 'watchtower'],
+        'steps' => [
+            ['id' => 'road', 'kind' => 'roads', 'target' => 3, 'title' => 'Lay a road', 'hint' => 'Houses need one beside them.'],
+            ['id' => 'well', 'kind' => 'wells', 'target' => 1, 'title' => 'Dig a well', 'hint' => 'Water starts here.'],
+            ['id' => 'channel', 'kind' => 'channels', 'target' => 3, 'title' => 'Lead a channel from it', 'hint' => 'Water only travels along channels.'],
+            ['id' => 'homes', 'kind' => 'homes', 'target' => 2, 'title' => 'Build two houses with water and road', 'hint' => 'A channel on one side, a road on another.'],
+            ['id' => 'souk', 'kind' => 'taxed', 'target' => 1, 'title' => 'Open a date souk near them', 'hint' => 'Houses pay tax only inside a souk’s reach.'],
+            ['id' => 'supply', 'kind' => 'fed', 'target' => 1, 'title' => 'Supply it from a date grove', 'hint' => 'Join them by road, or the souk collects half.'],
+            ['id' => 'watch', 'kind' => 'watched', 'target' => 2, 'title' => 'Build a watchtower', 'hint' => 'Unwatched houses lower order.'],
+        ],
     ],
 
     /*

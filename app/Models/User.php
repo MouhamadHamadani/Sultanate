@@ -36,4 +36,10 @@ class User extends Authenticatable
     {
         return $this->hasMany(Town::class);
     }
+
+    /** The city that stops another being founded: not fallen, not the practice town. */
+    public function standingCity(): ?Town
+    {
+        return $this->towns()->whereNull('fallen_at')->whereNotIn('mode', Town::tutorialModes())->first();
+    }
 }

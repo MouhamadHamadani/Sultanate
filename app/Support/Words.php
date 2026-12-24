@@ -8,11 +8,11 @@ namespace App\Support;
  */
 class Words
 {
-    /** Each row with its `label` and `desc` translated; keys are kept. */
+    /** Each row with its words (label, desc, title, hint) translated; keys are kept. */
     public static function catalog(array $rows): array
     {
         return array_map(function (array $row) {
-            foreach (['label', 'desc'] as $field) {
+            foreach (['label', 'desc', 'title', 'hint'] as $field) {
                 if (isset($row[$field])) {
                     $row[$field] = __($row[$field]);
                 }

@@ -7,7 +7,6 @@ use App\Livewire\Auth\Register;
 use App\Livewire\Leaderboard;
 use App\Livewire\TownDashboard;
 use App\Models\Town;
-use App\Support\Goals;
 use App\Support\TownState;
 use App\Support\Words;
 use Illuminate\Support\Facades\Auth;
@@ -52,7 +51,12 @@ Route::middleware('auth')->group(function () {
                 'fallen' => $town->fallen_at !== null,
                 // Cast so that an empty state reaches the client as `{}`, not `[]`.
                 'state' => (object) $state,
-                'goals' => Goals::view($state, $tiles->all(), $town->peak_population),
+                'goals' => $town->goalsView($state, $tiles->all()),
+                // Only the practice town has steps; tutorial.js judges them.
+                'tutorial' => $town->isTutorial() ? [
+                    'buildings' => config('sultanate.tutorial.buildings'),
+                    'steps' => Words::catalog(config('sultanate.tutorial.steps')),
+                ] : null,
                 // The game's words in the chosen language; `{}` in English.
                 'words' => (object) Words::list(),
                 'ranks' => Words::catalog(config('sultanate.ranks')),
