@@ -78,7 +78,8 @@
             {{-- Rank, a bar to the next one, and what it brings. Filled by
                  main.js from the ladder in the boot JSON; the last line goes
                  empty on the top rung. --}}
-            <div class="flex w-52 min-w-0 min-[1100px]:flex-none flex-col justify-center gap-1 border-s border-hairline px-2.5">
+            {{-- The practice town has no rank to climb and nothing to study. --}}
+            <div class="{{ $boot['tutorial'] ? 'hidden' : 'flex' }} w-52 min-w-0 min-[1100px]:flex-none flex-col justify-center gap-1 border-s border-hairline px-2.5">
                 <div class="flex items-baseline justify-between gap-2">
                     <span class="label-mono">{{ __('Rank') }}</span>
                     <span class="font-display text-sm leading-tight text-gold" data-hud="rank">—</span>
@@ -106,7 +107,7 @@
                 <button data-hud="ledger-toggle" title="{{ __('What is standing, and what it costs to keep') }}"
                         class="label-mono border border-edge px-2.5 py-0.5 hover:border-gold hover:text-gold min-[1100px]:py-1.5">{{ __('Ledger') }}</button>
                 <button data-hud="research-toggle" title="{{ __('What the school and the library are studying') }}"
-                        class="label-mono border border-edge px-2.5 py-0.5 whitespace-nowrap hover:border-gold hover:text-gold min-[1100px]:py-1.5">{{ __('Research') }} <span class="text-gold-bright" data-part="days"></span></button>
+                        class="label-mono border border-edge px-2.5 py-0.5 whitespace-nowrap hover:border-gold hover:text-gold min-[1100px]:py-1.5 {{ $boot['tutorial'] ? 'hidden' : '' }}">{{ __('Research') }} <span class="text-gold-bright" data-part="days"></span></button>
             </div>
         </div>
 
@@ -141,7 +142,13 @@
                      main.js replaces each glyph with a live render of the
                      structure once the thumbnails are ready — the glyph is what
                      stays on a machine that cannot draw them. --}}
-                @foreach (collect(config('sultanate.placeables'))->groupBy('group', true) as $group => $items)
+                @php
+                    $offered = collect(config('sultanate.placeables'));
+                    if ($boot['tutorial']) {
+                        $offered = $offered->only($boot['tutorial']['buildings']);
+                    }
+                @endphp
+                @foreach ($offered->groupBy('group', true) as $group => $items)
                     <div class="sticky top-0 border-b border-[#1a150e] bg-[#150f0a] px-3.5 py-1.5">
                         <span class="label-mono">{{ __(ucfirst($group)) }}</span>
                     </div>
@@ -255,11 +262,15 @@
                  while there is none. --}}
             <div class="pointer-events-auto hidden border border-edge bg-panel/95 backdrop-blur" data-hud="goals">
                 <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
-                    <span class="label-mono">{{ __('Goals') }}</span>
+                    <span class="label-mono">{{ $boot['tutorial'] ? __('Tutorial') : __('Goals') }}</span>
                     <button data-hud="collapse-goals" title="{{ __('Hide the goals') }}"
                             class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
                 </div>
                 <div data-part="list"></div>
+                @if ($boot['tutorial'])
+                    <a href="{{ route('dashboard') }}"
+                       class="block border-t border-hairline px-3.5 py-2 text-[11px] text-dim hover:text-gold">{{ __('Skip the tutorial') }}</a>
+                @endif
             </div>
         </div>
 
@@ -292,6 +303,21 @@
              window. --}}
         <div class="pointer-events-none absolute inset-x-0 top-[70px] z-10 mx-auto flex w-80 flex-col gap-3
                     lg:start-[510px] lg:end-[312px] lg:w-auto lg:max-w-80">
+            {{-- The practice town is finished; main.js shows it. --}}
+            @if ($boot['tutorial'])
+                <div class="pointer-events-auto hidden border border-edge border-s-2 border-s-gold bg-panel p-6"
+                     role="status" data-hud="tutorial-done">
+                    <div class="label-mono mb-3 text-gold">{{ __('Tutorial complete') }}</div>
+                    <div class="font-display text-xl text-parchment">{{ __('You are ready for your city') }}</div>
+                    <p class="mt-2 mb-4 text-xs leading-relaxed text-muted">{{ __('It has a river, land to buy and ranks to climb.') }}</p>
+                    <div class="flex flex-wrap gap-3">
+                        <a href="{{ route('dashboard') }}"
+                           class="bg-gold px-5 py-2.5 text-sm font-semibold text-ink hover:bg-gold-bright">{{ __('Found your city') }}</a>
+                        <button data-part="stay"
+                                class="border border-edge px-4 py-2.5 text-sm text-muted hover:border-gold hover:text-gold">{{ __('Keep practising') }}</button>
+                    </div>
+                </div>
+            @endif
             <div class="pointer-events-auto hidden border border-edge border-s-2 border-s-gold bg-panel p-6"
                  data-hud="buy-land">
                 <div class="label-mono mb-3 text-gold">{{ __('Buy this block') }}</div>

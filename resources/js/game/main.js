@@ -22,11 +22,16 @@ import { createPurchase } from './land.js';
 import { boardPrice, boardUp, exposed, forecast, lastEvent, nextEvent, slowFactor, strike, warningLines } from './events.js';
 import { clockAt, resumeAt, skyAt } from './sky.js';
 import { blocker, createResearch, effectsOf, pointsPerDay } from './research.js';
+import { tutorialProgress } from './tutorial.js';
 import { treeHtml } from './tree.js';
 import { num, setWords, t } from './i18n.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, research: projects, tick: K } = boot;
+// The practice town's steps and buildings, or null in a real town.
+const tutorial = boot.tutorial;
+// Set once the city-ready card has been closed, so it does not come back.
+let readyClosed = false;
 
 // Before anything below composes a sentence.
 setWords(boot.words);
@@ -100,7 +105,7 @@ let slowedFor = null;
 
 // The demands the town's size has brought, and the days until they count: an
 // older town gets a grace (`state.demands_from`).
-const asked = () => activeNeeds(placeables, Math.max(peak, stats.population), ranks);
+const asked = () => (tutorial ? [] : activeNeeds(placeables, Math.max(peak, stats.population), ranks));
 const demandGrace = () => Math.max(0, (boot.state.demands_from ?? 0) - stats.tick_count);
 
 // What tick.js prices a day with. None of what is added here goes into `stats`,
@@ -289,6 +294,7 @@ function paint() {
     paintHall();
     paintResearch();
     paintEvent();
+    if (tutorial) paintTutorial();
 }
 
 /** The event still to come, once it is close enough to be announced. */
@@ -475,7 +481,7 @@ function paintRank() {
 /** Announce a rung the first time the peak reaches it; hides itself. */
 function announceRankUp() {
     const reached = rankIndex(peak, ranks);
-    if (reached <= announcedRank) return;
+    if (tutorial || reached <= announcedRank) return;
     announcedRank = reached;
 
     const news = unlocksAt(ranks[reached], Object.values(placeables)).join(t(', '));
@@ -556,6 +562,9 @@ function pay(goals) {
 
 /** The open goals, as the server last judged them: nothing is worked out here. */
 function paintGoals(show = []) {
+    // The practice town's panel holds its steps instead; paint() fills it.
+    if (tutorial) return;
+
     const box = hud('goals');
     // A save reply can arrive after the town has fallen.
     box.classList.toggle('hidden', fallen || !show.length);
@@ -571,6 +580,30 @@ function paintGoals(show = []) {
 
         return row;
     }));
+}
+
+/** The practice town's steps in the goals panel, and the card once all are done. */
+function paintTutorial() {
+    const steps = tutorialProgress(grid, tutorial.steps, K.ruined_at);
+    const next = steps.find((step) => !step.done);
+    const box = hud('goals');
+
+    box.classList.remove('hidden');
+    box.querySelector('[data-part="list"]').replaceChildren(...steps.map((step) => {
+        const row = document.createElement('div');
+        row.className = `border-b border-[#1a150e] px-3.5 py-1.5 text-[12px] leading-snug ${step.done ? 'text-muted' : 'text-parchment'}`;
+        row.textContent = `${step.done ? '✓' : '○'} ${step.title}`;
+        // Only the step to do now says how.
+        if (step === next) {
+            const hint = document.createElement('div');
+            hint.className = 'mt-0.5 text-[11px] text-gold';
+            hint.textContent = step.hint;
+            row.append(hint);
+        }
+
+        return row;
+    }));
+    hud('tutorial-done').classList.toggle('hidden', Boolean(next) || readyClosed);
 }
 
 /** Say which goals have just paid, one line each; hides itself. */
@@ -1050,7 +1083,8 @@ function paintLocks() {
 }
 
 function paintSizes() {
-    const sizable = Boolean(tool && placeables[tool]?.sizes);
+    // The practice town builds small only.
+    const sizable = !tutorial && Boolean(tool && placeables[tool]?.sizes);
     hud('sizes').classList.toggle('hidden', !sizable);
 
     hud('sizes').querySelectorAll('[data-size]').forEach((btn) => {
@@ -1456,6 +1490,10 @@ thumbnails(Object.keys(placeables).map(kindOfTool)).then((art) => {
 });
 
 hud('clear-tool').addEventListener('click', () => selectTool(null));
+hud('tutorial-done')?.querySelector('[data-part="stay"]').addEventListener('click', () => {
+    readyClosed = true;
+    hud('tutorial-done').classList.add('hidden');
+});
 
 /*
  * Collapse a panel to its header. Purely a view state — nothing is persisted

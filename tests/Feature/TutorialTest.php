@@ -130,6 +130,21 @@ class TutorialTest extends TestCase
         $this->assertSame([], $boot['goals']['show']);
     }
 
+    public function test_the_tutorial_page_offers_only_its_buildings(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->get(route('play', Town::startTutorial($user)))
+            ->assertSee('data-hud="tutorial-done"', false)
+            ->assertSee('data-tool="date_grove"', false)
+            ->assertDontSee('data-tool="mosque"', false)
+            ->assertSee('Skip the tutorial');
+
+        $this->actingAs($user)->get(route('play', Town::startFor($user, 'City')))
+            ->assertDontSee('data-hud="tutorial-done"', false)
+            ->assertSee('data-tool="mosque"', false);
+    }
+
     public function test_a_real_town_boots_without_a_tutorial(): void
     {
         $user = User::factory()->create();
