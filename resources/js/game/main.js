@@ -758,7 +758,7 @@ const unlocked = (id) => peak >= (sizes[id]?.min_pop ?? 0);
 function paintLocks() {
     document.querySelectorAll('[data-tool]').forEach((btn) => {
         const reason = lockReason(placeables[btn.dataset.tool], peak, ranks)
-            ?? (grid.atLimit(btn.dataset.tool) ? t('one city hall is enough') : null);
+            ?? (grid.atLimit(btn.dataset.tool) ? ONE_ONLY[btn.dataset.tool] : null);
         btn.disabled = reason !== null;
         btn.title = reason ?? '';
         btn.classList.toggle('opacity-35', reason !== null);
@@ -899,7 +899,12 @@ const REFUSALS = {
     river: t('that is river'), hill: t('that is a hill'), 'not your land': t('not your land'),
     'not on the river': t('that must touch the river'),
     'river not yours': t('that river is not yours — buy its land first'),
-    'one only': t('one city hall is enough'),
+};
+
+// The buildings a town has only one of, and what asking for a second says.
+const ONE_ONLY = {
+    city_hall: t('one city hall is enough'),
+    library: t('one library is enough'),
 };
 
 function place(x, y) {
@@ -910,7 +915,7 @@ function place(x, y) {
 
     // Before the price: no sum of coins would buy a second one.
     if (grid.refusalReason(x, y, tool, size) === 'one only') {
-        status(REFUSALS['one only']);
+        status(ONE_ONLY[tool]);
         return;
     }
     if (stats.treasury < cost) {

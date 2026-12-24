@@ -197,6 +197,8 @@ return [
      *              have reached before this is offered. Absent means hamlet.
      *              Client-side gate, like `min_pop` on the large tier: an
      *              affordance that paces the opening, not a lock.
+     *   points   - research points one of these makes a day.
+     *   points_cap - how many of them count. Absent means all of them.
      *
      * ── how these numbers were chosen ────────────────────────────────────
      *
@@ -494,8 +496,27 @@ return [
             'cost' => 400,
             'upkeep' => 12,
             'sizes' => true,
+            'points' => 1,
+            'points_cap' => 10,
             'glyph' => '✎',
             'desc' => 'Learning across seven cells',
+        ],
+        // Answers no demand: it is there for the research it opens and makes.
+        'library' => [
+            'label' => 'Library',
+            'tile' => 'service',
+            'building' => 'library',
+            'radius' => null,
+            'role' => 'civic',
+            'group' => 'services',
+            'rank' => 'town',
+            'faces' => true,
+            'limit' => 1,
+            'cost' => 1200,
+            'upkeep' => 30,
+            'points' => 3,
+            'glyph' => '▤',
+            'desc' => 'Opens the library projects',
         ],
         'city_hall' => [
             'label' => 'City hall',

@@ -293,7 +293,7 @@ class EconomyTest extends TestCase
                 'road', 'housing', 'channel', 'well',
                 'souk_meat', 'souk_wool', 'souk_dates', 'souk_fish',
                 'date_grove', 'livestock_farm', 'camel_yard', 'fishing_dock',
-                'watchtower', 'hakim', 'mosque', 'school', 'city_hall', 'garden',
+                'watchtower', 'hakim', 'mosque', 'school', 'library', 'city_hall', 'garden',
             ],
             $ids,
         );

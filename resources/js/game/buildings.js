@@ -367,6 +367,20 @@ function school() {
     return out;
 }
 
+/** Library: a tall hall under a dome, its door between two columns. */
+function library() {
+    return [
+        box(0, 0, 0, 0.96, 0.03, 0.96, PALETTE.plaza),
+        box(0, 0.03, -0.1, 0.82, 0.78, 0.66, PLASTER[1]),
+        box(0, 0.81, -0.1, 0.88, 0.1, 0.72, PALETTE.parapet),
+        dome(0, 0.91, -0.1, 0.27, PALETTE.indigo),
+        box(0, 0.03, 0.24, 0.2, 0.5, 0.03, PALETTE.dark),
+        cyl(-0.22, 0.03, 0.31, 0.045, 0.62, PALETTE.stone),
+        cyl(0.22, 0.03, 0.31, 0.045, 0.62, PALETTE.stone),
+        box(0, 0.65, 0.29, 0.62, 0.08, 0.14, PALETTE.parapet),
+    ];
+}
+
 /** City hall: two storeys, a wide door and a flag above the roof. */
 function cityHall() {
     return [
@@ -478,6 +492,7 @@ const BUILDERS = {
     hakim: () => hakim(),
     mosque: () => mosque(),
     school: () => school(),
+    library: () => library(),
     city_hall: () => cityHall(),
     garden: (r) => garden(r),
 };
