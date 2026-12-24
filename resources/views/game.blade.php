@@ -55,7 +55,7 @@
                 </div>
             </div>
 
-            <div class="flex flex-1 items-center gap-7 px-6">
+            <div class="flex flex-1 items-center gap-3.5 px-3 min-[1100px]:gap-7 min-[1100px]:px-6">
                 @foreach ([
                     ['treasury', __('TREASURY'), 'var(--color-gold)'],
                     ['water', __('WATER'), 'var(--color-nile)'],
@@ -100,12 +100,13 @@
             </div>
 
             {{-- The arithmetic behind the treasury delta. Its own section, same
-                 treatment as the speed group beside it. --}}
-            <div class="flex items-center gap-1.5 border-s border-hairline px-2.5 min-[1100px]:px-4">
+                 treatment as the speed group beside it. Stacked with Research on a
+                 narrow screen, where the two side by side crush the rank. --}}
+            <div class="flex flex-col justify-center gap-1 border-s border-hairline px-2.5 min-[1100px]:flex-row min-[1100px]:items-center min-[1100px]:gap-1.5 min-[1100px]:px-4">
                 <button data-hud="ledger-toggle" title="{{ __('What is standing, and what it costs to keep') }}"
-                        class="label-mono border border-edge px-2.5 py-1.5 hover:border-gold hover:text-gold">{{ __('Ledger') }}</button>
+                        class="label-mono border border-edge px-2.5 py-0.5 hover:border-gold hover:text-gold min-[1100px]:py-1.5">{{ __('Ledger') }}</button>
                 <button data-hud="research-toggle" title="{{ __('What the school and the library are studying') }}"
-                        class="label-mono border border-edge px-2.5 py-1.5 whitespace-nowrap hover:border-gold hover:text-gold">{{ __('Research') }} <span class="text-gold-bright" data-part="days"></span></button>
+                        class="label-mono border border-edge px-2.5 py-0.5 whitespace-nowrap hover:border-gold hover:text-gold min-[1100px]:py-1.5">{{ __('Research') }} <span class="text-gold-bright" data-part="days"></span></button>
             </div>
         </div>
 
