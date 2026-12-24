@@ -19,7 +19,8 @@ import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
 import { createClaims } from './goals.js';
 import { createPurchase } from './land.js';
-import { boardPrice, boardUp, exposed, forecast, nextEvent, slowFactor, strike } from './events.js';
+import { boardPrice, boardUp, exposed, forecast, lastEvent, nextEvent, slowFactor, strike } from './events.js';
+import { skyAt } from './sky.js';
 import { blocker, createResearch, effectsOf, pointsPerDay } from './research.js';
 import { treeHtml } from './tree.js';
 import { num, setWords, t } from './i18n.js';
@@ -1603,6 +1604,12 @@ function frame(now) {
         }
     }
 
+    // The day/night clock runs between days too, and stops with them.
+    const struckLast = lastEvent(townId, eventsFrom, stats.tick_count, E);
+    scene.setSky(
+        skyAt(stats.tick_count + accumulator / MS_PER_TICK, boot.daysPerCycle),
+        struckLast?.kind === 'sandstorm' && struckLast.day === stats.tick_count,
+    );
     scene.render();
 }
 

@@ -158,6 +158,9 @@ const FOOTPRINT_BLOCKED = new THREE.MeshBasicMaterial({
 });
 const FOOTPRINT_PLATE = new THREE.PlaneGeometry(0.94, 0.94);
 
+// The sky while sand is in the air, top to ground.
+const HAZE_SKY = ['#c2a87e', '#c8ae84', '#cfb58a', '#c8a878'];
+
 // The mark over a house that a coming robbery or storm would reach.
 const MARK = new THREE.OctahedronGeometry(0.18);
 const MARK_RUST = new THREE.MeshBasicMaterial({ color: 0xb0574a });
@@ -209,7 +212,8 @@ export class Scene {
         // Fog opens past the furthest town corner so the town itself is never
         // hazed, and closes well inside worldEdge so the ground fades out
         // rather than ending on a visible seam.
-        this.scene.fog = new THREE.Fog(0xd9cfb4, this.worldRing, worldEdge - 10);
+        this.fogFar = worldEdge - 10;
+        this.scene.fog = new THREE.Fog(0xd9cfb4, this.worldRing, this.fogFar);
 
         this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, Math.max(250, worldEdge * 1.5));
         // Opens on the land the town owns. Every other distance stays the map's,
@@ -260,7 +264,8 @@ export class Scene {
             this.controls.enableRotate = false;
         }
 
-        this.scene.add(new THREE.HemisphereLight(0xcfe2ef, 0xb2a07c, 1.5));
+        this.hemi = new THREE.HemisphereLight(0xcfe2ef, 0xb2a07c, 1.5);
+        this.scene.add(this.hemi);
 
         // Low, warm sun from the north-west, matching the design's shadows.
         const sun = new THREE.DirectionalLight(0xfff2d8, 1.7);
@@ -273,6 +278,7 @@ export class Scene {
         sun.shadow.camera.updateProjectionMatrix();
         sun.shadow.bias = -0.0008;
         this.scene.add(sun, sun.target);
+        this.sun = sun;
 
         const ground = new THREE.Mesh(
             new THREE.PlaneGeometry(worldEdge * 2, worldEdge * 2),
@@ -635,6 +641,31 @@ export class Scene {
             plate.rotation.x = -Math.PI / 2;
             plate.position.set((i % this.grid.w) + 0.5, 0.05, Math.floor(i / this.grid.w) + 0.5);
             this.preview.add(plate);
+        }
+    }
+
+    /**
+     * Light and sky for sky.js's clock; `haze` is the sand in the air on the day
+     * of a sandstorm. Never called for a backdrop, which stays in daylight.
+     */
+    setSky(sky, haze) {
+        const { w, h } = this.grid;
+        this.sun.color.set(sky.sun);
+        this.sun.intensity = sky.sunPower;
+        this.sun.position.set(w / 2 + 31 * Math.cos(sky.azimuth), sky.height, h / 2 + 31 * Math.sin(sky.azimuth));
+        this.hemi.intensity = sky.hemiPower;
+
+        const { fog } = this.scene;
+        fog.color.set(haze ? 0xc8a878 : sky.fog);
+        fog.near = haze ? this.worldRing * 0.2 : this.worldRing;
+        fog.far = haze ? this.worldRing * 1.2 : this.fogFar;
+
+        const [a, b, c, d] = haze ? HAZE_SKY : sky.sky;
+        const background = `linear-gradient(${a} 0%, ${b} 34%, ${c} 62%, ${d} 100%)`;
+        // Most frames are full day or night: no style write then.
+        if (background !== this.background) {
+            this.background = background;
+            this.mount.style.background = background;
         }
     }
 
