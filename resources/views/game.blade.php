@@ -101,9 +101,11 @@
 
             {{-- The arithmetic behind the treasury delta. Its own section, same
                  treatment as the speed group beside it. --}}
-            <div class="flex items-center border-s border-hairline px-4">
+            <div class="flex items-center gap-1.5 border-s border-hairline px-2.5 min-[1100px]:px-4">
                 <button data-hud="ledger-toggle" title="{{ __('What is standing, and what it costs to keep') }}"
                         class="label-mono border border-edge px-2.5 py-1.5 hover:border-gold hover:text-gold">{{ __('Ledger') }}</button>
+                <button data-hud="research-toggle" title="{{ __('What the school and the library are studying') }}"
+                        class="label-mono border border-edge px-2.5 py-1.5 whitespace-nowrap hover:border-gold hover:text-gold">{{ __('Research') }} <span class="text-gold-bright" data-part="days"></span></button>
             </div>
         </div>
 
@@ -162,7 +164,7 @@
                             <span class="text-end whitespace-nowrap">
                                 <span class="block font-mono text-[11px] leading-tight text-gold">{{ $p['cost'] }}</span>
                                 @if ($p['upkeep'] > 0)
-                                    <span class="block font-mono text-[10px] leading-tight text-rust">{{ __('−:n/day', ['n' => $p['upkeep']]) }}</span>
+                                    <span class="block font-mono text-[10px] leading-tight text-rust" data-part="upkeep">{{ __('−:n/day', ['n' => $p['upkeep']]) }}</span>
                                 @endif
                             </span>
                         </button>
@@ -319,6 +321,12 @@
                 <div class="label-mono mb-3 text-gold">{{ __('Goal reached') }}</div>
                 <div class="flex flex-col gap-1 text-xs leading-relaxed text-parchment" data-part="list"></div>
             </div>
+            <div class="hidden border border-edge border-s-2 border-s-gold bg-panel p-6"
+                 role="status" data-hud="research-done">
+                <div class="label-mono mb-3 text-gold">{{ __('Research finished') }}</div>
+                <div class="font-display text-xl text-parchment" data-part="name"></div>
+                <p class="mt-2 text-xs leading-relaxed text-muted" data-part="desc"></p>
+            </div>
         </div>
 
         {{-- ── building ledger ────────────────────────────────────────── --}}
@@ -330,6 +338,16 @@
         <div class="pointer-events-none absolute inset-0 z-10 hidden items-center justify-center"
              data-hud="ledger">
             <div class="pointer-events-auto max-h-[calc(100vh-140px)] w-96 overflow-y-auto border border-edge bg-panel/97 shadow-2xl backdrop-blur
+                        [scrollbar-color:var(--color-edge)_transparent] [scrollbar-width:thin]"
+                 data-part="body"></div>
+        </div>
+
+        {{-- ── the tech tree ──────────────────────────────────────────── --}}
+        {{-- The ledger's card, wide enough for four branches. Drawn by
+             main.js from tree.js. --}}
+        <div class="pointer-events-none absolute inset-0 z-10 hidden items-center justify-center"
+             data-hud="research">
+            <div class="pointer-events-auto max-h-[calc(100vh-100px)] w-[760px] max-w-[calc(100vw-28px)] overflow-y-auto border border-edge bg-panel/97 shadow-2xl backdrop-blur
                         [scrollbar-color:var(--color-edge)_transparent] [scrollbar-width:thin]"
                  data-part="body"></div>
         </div>

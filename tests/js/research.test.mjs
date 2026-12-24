@@ -8,6 +8,7 @@ import { Grid } from '../../resources/js/game/grid.js';
 import { tick, taxOf, residentsOf, supplyRow, homelessAlert } from '../../resources/js/game/tick.js';
 import { createPurchase } from '../../resources/js/game/land.js';
 import { effectsOf, pointsPerDay, blocker, createResearch } from '../../resources/js/game/research.js';
+import { treeHtml } from '../../resources/js/game/tree.js';
 
 // Trimmed mirror of config/sultanate.php.
 const P = {
@@ -208,6 +209,44 @@ const reply = (more) => ({ points: 20, done: [], now: null, ends: null, at: 10, 
     const loaded = createResearch({ research_done: ['market_scales'], research_now: 'deep_wells', research_ends: 30 }, 20);
     assert.deepEqual(loaded.view(20, 0).done, ['market_scales']);
     assert.equal(loaded.advance(30), 'deep_wells');
+}
+
+/* ── the tree on screen ───────────────────────────────────────────────── */
+{
+    const branches = {
+        water: ['deep_wells', 'sealed_channels', 'qanats'],
+        trade: ['market_scales', 'pack_saddles', 'tax_registers'],
+        homes: ['lime_plaster', 'caravan_news', 'courtyard_houses'],
+    };
+    const tree = Object.fromEntries(Object.entries(branches).flatMap(
+        ([branch, ids]) => ids.map((id) => [id, { ...R[id], branch, label: id, desc: `about ${id}` }]),
+    ));
+    const view = { points: 500, done: ['market_scales'], now: 'deep_wells', ends: 18 };
+    const at = (more = {}, seen = view) => treeHtml(tree, seen, {
+        has: { treasury: 100000, standing: new Set(['school']) }, day: 10, rate: 2, chosen: 'lime_plaster', ...more,
+    });
+    const states = Object.fromEntries(
+        [...at().matchAll(/data-project="(\w+)" data-state="(\w+)"/g)].map((m) => [m[1], m[2]]),
+    );
+
+    assert.equal(Object.keys(states).length, 9, 'one box a project');
+    assert.equal(states.market_scales, 'done');
+    assert.equal(states.deep_wells, 'running');
+    assert.equal(states.pack_saddles, 'open');
+    assert.equal(states.lime_plaster, 'open');
+    assert.equal(states.sealed_channels, 'locked', 'the one above is not done');
+    assert.equal(states.courtyard_houses, 'locked');
+    assert.match(at(), /8 days/, 'the running box counts down');
+
+    const idle = { ...view, now: null, ends: null };
+    assert.ok(!at().includes('data-part="start"'), 'one project at a time');
+    assert.match(at(), /another project is running/);
+    assert.ok(at({}, idle).includes('data-part="start"'));
+    assert.ok(!at({ waiting: true }, idle).includes('data-part="start"'));
+    assert.ok(!at({ fallen: true }, idle).includes('data-part="start"'));
+    assert.match(at({ chosen: 'sealed_channels' }, idle), /first research deep_wells/);
+    assert.match(at({ chosen: null }), /Choose a project/);
+    assert.match(at({ rate: 0 }), /Build a school/);
 }
 
 console.log('research self-check passed');

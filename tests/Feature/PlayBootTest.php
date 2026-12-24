@@ -48,6 +48,21 @@ class PlayBootTest extends TestCase
         $this->assertSame('Deep wells', $boot['research']['deep_wells']['label']);
     }
 
+    public function test_the_page_carries_the_research_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Hooks', null, null, 'survival');
+        $page = $this->actingAs($user)->get(route('play', $town))->assertOk();
+
+        $page->assertSee('data-hud="research-toggle"', false)
+            ->assertSee('data-hud="research"', false)
+            ->assertSee('data-hud="research-done"', false);
+        $html = $page->getContent();
+        // The upkeep on a build button is repainted when research cuts it.
+        $this->assertMatchesRegularExpression('/data-tool="housing"(?:(?!data-tool=).)*data-part="upkeep"/s', $html);
+        $this->assertMatchesRegularExpression('/data-hud="goal-done".*?data-hud="research-done"/s', $html);
+    }
+
     public function test_a_survival_town_boots_with_survival_rules(): void
     {
         $boot = $this->boot('survival');

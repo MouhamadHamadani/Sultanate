@@ -19,10 +19,12 @@ import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
 import { createClaims } from './goals.js';
 import { createPurchase } from './land.js';
+import { blocker, createResearch, effectsOf, pointsPerDay } from './research.js';
+import { treeHtml } from './tree.js';
 import { num, setWords, t } from './i18n.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
-const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
+const { placeables, sizes, defaultSize, ranks, research: projects, tick: K } = boot;
 
 // Before anything below composes a sentence.
 setWords(boot.words);
@@ -70,6 +72,7 @@ const grid = new Grid({
     levels: boot.levels,
     defaultSize,
     world: boot.world,
+    effects: effectsOf(projects, boot.state.research_done ?? []),
 });
 
 const stats = {
@@ -154,6 +157,10 @@ const claims = createClaims();
 // The block of land waiting for the server's answer, if any.
 const purchase = createPurchase();
 let landPick = null; // the block the buy-land card is asking about
+// The tech tree as the server has it, and the project waiting for its answer.
+const research = createResearch(boot.state, boot.town.tick_count);
+let chosen = null; // the project the tree panel is spelling out
+let researchTimer = null;
 let offersShown = null; // what the blocks for sale were last drawn from
 
 const saver = createSaver({
@@ -163,7 +170,7 @@ const saver = createSaver({
         fallSent = fallen;
         const claimed = claims.ids();
         // `peak` is the in-memory high-water mark; the server clamps it like population.
-        return {
+        const body = {
             ...stats,
             peak_population: peak,
             tiles: grid.serialize(),
@@ -172,6 +179,8 @@ const saver = createSaver({
             ...(claimed.length && { claimed }),
             ...(fallen && { fallen: true }),
         };
+        // After the land's, which this adds its own price back onto.
+        return Object.assign(body, research.fields(body));
     },
     onStatus: ({ ok, at, error, reply }) => {
         // The fall is stored, so this session is done saving: the server refuses
@@ -187,6 +196,7 @@ const saver = createSaver({
             pay(reply.goals);
             paintGoals(reply.goals?.show);
             settleLand(reply.land);
+            settleResearch(reply.research);
         }
     },
     onConflict: ({ message }) => {
@@ -241,6 +251,7 @@ function paint() {
     paintGrace();
     paintDemands();
     paintHall();
+    paintResearch();
 }
 
 /** An older town's countdowns to the supply rule and to demands; hidden for every other town. */
@@ -738,10 +749,127 @@ function toggleLedger(open) {
     hud('ledger-toggle').classList.toggle('text-gold', show);
 
     // Painted on the way in only: a snapshot, deliberately.
-    if (show) paintLedger();
+    if (show) {
+        toggleResearch(false);
+        paintLedger();
+    }
 }
 
 const ledgerOpen = () => !hud('ledger').classList.contains('hidden');
+
+/* ── research ─────────────────────────────────────────────────────────── */
+
+const researchOpen = () => !hud('research').classList.contains('hidden');
+const researchView = () => research.view(stats.tick_count, pointsPerDay(grid));
+/** What stands, by building type: a project needs its school or library. */
+const standing = () => new Set(grid.cells.map((c) => c.building));
+
+/** The top bar's days left, and the tree when it is up. Unlike the ledger, live. */
+function paintResearch() {
+    const view = researchView();
+    hud('research-toggle').querySelector('[data-part="days"]').textContent =
+        view.now ? daysText(Math.max(0, view.ends - stats.tick_count)) : '';
+    if (!researchOpen()) return;
+
+    const body = hud('research').querySelector('[data-part="body"]');
+    // Rewritten whole, so keyboard focus is carried over by hand.
+    const held = body.contains(document.activeElement) ? document.activeElement.dataset : null;
+    body.innerHTML = treeHtml(projects, view, {
+        has: { treasury: stats.treasury, standing: standing() },
+        day: stats.tick_count,
+        rate: pointsPerDay(grid),
+        chosen,
+        waiting: research.waiting(),
+        fallen,
+    });
+    if (held) {
+        body.querySelector(held.project ? `[data-project="${held.project}"]` : `[data-part="${held.part}"]`)?.focus();
+    }
+}
+
+/** @param {boolean} [open] force a state; omit to flip it. */
+function toggleResearch(open) {
+    const box = hud('research');
+    const show = open ?? box.classList.contains('hidden');
+
+    box.classList.toggle('hidden', !show);
+    box.classList.toggle('flex', show);
+    hud('research-toggle').classList.toggle('border-gold', show);
+    hud('research-toggle').classList.toggle('text-gold', show);
+
+    if (show) {
+        toggleLedger(false);
+        paintResearch();
+    }
+}
+
+/**
+ * Reserve the coins and ask the server to start the project: it takes the price
+ * and the points itself, and its reply says whether it did (settleResearch).
+ */
+function startResearch(id) {
+    if (fallen || !projects[id]) return;
+
+    // Checked again, at the moment of spending.
+    const why = blocker(id, projects, researchView(), { treasury: stats.treasury, standing: standing() });
+    if (why || !research.start(stats, id, projects[id].coins)) return paintResearch();
+
+    saver.touch();
+    saver.flush();
+    paint();
+    paintSizes();
+    paintUpgrade();
+    status(t('starting the research…'));
+}
+
+/** What a save reply says about research: the points, and the project waiting. */
+function settleResearch(reply) {
+    const known = research.view(0, 0).done.length;
+    const answer = research.settle(stats, reply);
+    // The server can finish a project this page has not counted yet.
+    research.view(0, 0).done.slice(known).forEach(finishResearch);
+
+    // As for land: the reply is to a save sent before the click.
+    if (answer?.result === 'waiting') {
+        saver.touch();
+        queueMicrotask(saver.flush);
+        return;
+    }
+    if (answer) {
+        status(answer.result === 'granted'
+            ? t('research started')
+            : t('the project could not be started — the coins are back'));
+    }
+    paint();
+    paintSizes();
+    paintUpgrade();
+}
+
+/** The build buttons' daily bill, which research can cut. */
+function paintUpkeep() {
+    document.querySelectorAll('[data-tool] [data-part="upkeep"]').forEach((el) => {
+        const daily = grid.upkeepOf(el.closest('[data-tool]').dataset.tool);
+        el.textContent = daily ? t('−:n/day', { n: daily }) : '';
+    });
+}
+
+/** Put a finished project to work, and say so. */
+function finishResearch(id) {
+    grid.setEffects(effectsOf(projects, research.view(0, 0).done));
+    refreshAfterEdit(); // the day's figures, the meshes, the HUD and a save
+    paintUpkeep();
+    paintInspector(); // new figures, and the ring at the new reach
+    if (ledgerOpen()) paintLedger();
+
+    const { label, desc } = projects[id];
+    const box = hud('research-done');
+    box.querySelector('[data-part="name"]').textContent = label;
+    box.querySelector('[data-part="desc"]').textContent = desc;
+    box.classList.remove('hidden');
+    clearTimeout(researchTimer);
+    researchTimer = setTimeout(() => box.classList.add('hidden'), RANKUP_MS);
+    status(t('research finished: :name', { name: label }));
+}
 
 /* ── actions ──────────────────────────────────────────────────────────── */
 
@@ -1171,6 +1299,20 @@ collapses(hud('collapse-goals'), hud('goals').querySelector('[data-part="list"]'
 collapses(hud('collapse-demands'), hud('demands').querySelector('[data-part="list"]'), t('Show the demands'), t('Hide the demands'));
 
 hud('ledger-toggle').addEventListener('click', () => toggleLedger());
+hud('research-toggle').addEventListener('click', () => toggleResearch());
+
+// The tree is rewritten as the days pass, so its clicks are caught on the panel.
+hud('research').addEventListener('click', (e) => {
+    if (e.target.closest('[data-part="close"]')) return toggleResearch(false);
+
+    const box = e.target.closest('[data-project]');
+    if (box) {
+        chosen = box.dataset.project;
+        return paintResearch();
+    }
+    // A double-click's second click must not spend.
+    if (e.target.closest('[data-part="start"]') && e.detail < 2) startResearch(chosen);
+});
 
 // The card can open under a double-click's pointer, whose second click must not buy.
 hud('buy-land').querySelector('[data-part="buy"]').addEventListener('click', (e) => { if (e.detail < 2) buyLand(); });
@@ -1179,10 +1321,11 @@ hud('buy-land').querySelector('[data-part="cancel"]').addEventListener('click', 
 window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
 
-    // Layered: Escape closes the ledger if it is up, and only drops the held
-    // tool once it is not. Otherwise dismissing a read-only panel would also
-    // throw away whatever the player was in the middle of placing.
-    if (ledgerOpen()) toggleLedger(false);
+    // Layered: Escape closes a panel if one is up, and only drops the held tool
+    // once none is. Otherwise dismissing a panel would also throw away whatever
+    // the player was in the middle of placing.
+    if (researchOpen()) toggleResearch(false);
+    else if (ledgerOpen()) toggleLedger(false);
     else cancel();
 });
 
@@ -1261,6 +1404,8 @@ function frame(now) {
                 scene.rebuild();
                 status(collapsed === 1 ? t('1 house collapsed') : t(':n houses collapsed', { n: collapsed }));
             }
+            const finished = research.advance(stats.tick_count);
+            if (finished) finishResearch(finished);
 
             // Last, so the card and its status line have the final word on the
             // day. Asked only of a mode that can fall: `fallen` also locks
@@ -1287,6 +1432,7 @@ function frame(now) {
 selectTool(null);
 paintSizes();
 paintLocks();
+paintUpkeep();
 if (fallen) {
     // Already lost before this visit: nothing runs and nothing is ever saved.
     saver.stop();
