@@ -1556,13 +1556,17 @@ hud('speeds').querySelectorAll('[data-speed]').forEach((btn) => {
 
 let last = performance.now();
 
+/** True while game.blade.php covers a screen too narrow to play on. */
+const narrow = window.matchMedia('(max-width: 999.98px)');
+
 function frame(now) {
     requestAnimationFrame(frame);
 
     const dt = Math.min(100, now - last);
     last = now;
 
-    if (speed > 0) {
+    // Behind the turn-your-tablet card no day passes.
+    if (speed > 0 && !narrow.matches) {
         accumulator += dt * speed;
         // `speed` again: a fall part-way through a batch of days ends it there.
         while (speed > 0 && accumulator >= MS_PER_TICK) {

@@ -427,6 +427,12 @@
             </div>
         </div>
 
+        {{-- ── too narrow to play; the loop holds the clock meanwhile ─── --}}
+        <div class="absolute inset-0 z-50 hidden flex-col items-center justify-center gap-4 bg-ink p-8 text-center max-[1000px]:flex">
+            <div class="font-display text-xl text-parchment">{{ __('Turn your tablet sideways, or use a bigger screen.') }}</div>
+            <a href="{{ route('dashboard') }}" class="text-xs text-dim hover:text-gold">{{ __('Back to your towns') }}</a>
+        </div>
+
         {{-- ── status bar ─────────────────────────────────────────────── --}}
         <div class="absolute inset-x-0 bottom-0 flex h-9 items-center gap-5 border-t border-hairline bg-panel/95 px-4 backdrop-blur">
             <span class="font-mono text-[10px] tracking-[.12em] text-dim" data-hud="status">{{ __('READY') }}</span>
