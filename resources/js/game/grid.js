@@ -18,6 +18,8 @@ const SIDES = [[0, 1, 'south'], [1, 0, 'east'], [0, -1, 'north'], [-1, 0, 'west'
 const SIZE_DEFAULT = { households: 1, cost: 1, upkeep: 1, radius: 1, min_pop: 0, footprint: 1 };
 // Level 1, for a grid booted without the level table (hero, pacing script).
 const LEVEL_DEFAULT = { households: 1, tax: 1, upkeep: 1, radius: 1, trade: 1 };
+// No research done: see effectsOf() in research.js.
+const NO_EFFECTS = { radius: {}, upkeep: {}, feeds: 0, tax: 0, residents: 0, arrivals: 0 };
 
 export class Grid {
     /**
@@ -32,14 +34,19 @@ export class Grid {
      *        character per cell: `.` buildable, `r` river, `h` hill), `block`,
      *        `owned`, `bought`, `priceStep`, `riverReach` and `origin`. Null is
      *        an open grid: everything buildable, nothing to buy.
+     * @param {object} effects what finished research changes (effectsOf()).
      */
-    constructor({ w, h, tiles = [], placeables, sizes = {}, levels = {}, defaultSize = 'small', world = null }) {
+    constructor({
+        w, h, tiles = [], placeables, sizes = {}, levels = {}, defaultSize = 'small', world = null, effects = NO_EFFECTS,
+    }) {
         this.w = w;
         this.h = h;
         this.placeables = placeables;
         this.sizes = sizes;
         this.levels = levels;
         this.defaultSize = defaultSize;
+        this.effects = effects;
+        this.toolIds = new Map(Object.entries(placeables).map(([id, p]) => [p, id]));
         // Copied, so buying land never writes into the boot payload.
         this.world = world && { ...world, owned: new Set(world.owned) };
         // Where (0, 0) of a town moved onto a map now lies. Whatever is derived
@@ -100,6 +107,12 @@ export class Grid {
         this.recompute();
     }
 
+    /** Research finished: figures, reach and supply are worked out again. */
+    setEffects(effects) {
+        this.effects = effects;
+        this.recompute();
+    }
+
     /** The placeable a cell was built from, or null. */
     placeableAt(cell) {
         return (cell.building ? this.byBuilding[cell.building] : this.byTile[cell.type]) ?? null;
@@ -132,11 +145,15 @@ export class Grid {
     multipliersOf(cell) {
         const size = this.sizeOf(cell);
         const level = this.levels[this.levelOf(cell)] ?? LEVEL_DEFAULT;
+        const { effects } = this;
+        const tool = this.toolIds.get(this.placeableAt(cell));
 
+        // Research's `residents` and `tax` sit inside the same product as the
+        // server's ceilings (SaveCeilings), so the two round alike.
         return {
-            households: size.households * level.households,
-            tax: size.households * level.tax,
-            upkeep: size.upkeep * level.upkeep,
+            households: size.households * level.households * (1 + effects.residents),
+            tax: size.households * level.tax * (1 + effects.tax),
+            upkeep: size.upkeep * level.upkeep * (effects.upkeep[tool] ?? 1),
             radius: size.radius * level.radius,
             trade: level.trade,
         };
@@ -148,9 +165,7 @@ export class Grid {
         const next = this.levels[this.levelOf(cell) + 1];
         if (!p?.levels || !next) return null;
 
-        const tool = Object.keys(this.placeables).find((id) => this.placeables[id] === p);
-
-        return Math.round(this.costOf(tool, cell.size) * next.cost);
+        return Math.round(this.costOf(this.toolIds.get(p), cell.size) * next.cost);
     }
 
     /**
@@ -206,7 +221,9 @@ export class Grid {
         const p = this.placeables[toolId];
         if (!p) return 0;
 
-        return Math.round((p.upkeep ?? 0) * (p.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).upkeep : 1));
+        const factor = this.effects.upkeep[toolId] ?? 1;
+
+        return Math.round((p.upkeep ?? 0) * (p.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).upkeep : 1) * factor);
     }
 
     /** Daily running cost of one placed cell — 0 for empty ground. */
@@ -511,7 +528,7 @@ export class Grid {
                         y,
                         cx: x + (n - 1) / 2,
                         cy: y + (n - 1) / 2,
-                        radius: Math.round(p.radius * m.radius),
+                        radius: Math.round(p.radius * m.radius) + (this.effects.radius[this.toolIds.get(p)] ?? 0),
                         category: p.category ?? null,
                         trade: m.trade,
                     });
@@ -704,7 +721,7 @@ export class Grid {
 
         for (const { souk, from, feeds } of pairs) {
             const n = this.feeding.get(from) ?? 0;
-            if (this.fed.has(souk) || n >= feeds) continue;
+            if (this.fed.has(souk) || n >= feeds + this.effects.feeds) continue;
 
             this.fed.add(souk);
             this.feeding.set(from, n + 1);

@@ -136,7 +136,7 @@ export function supplyRow(grid, x, y, left) {
     const p = a && grid.placeableAt(a.cell);
 
     if (p?.role === 'supply') {
-        return [t('Feeding'), t(':n of :m souks', { n: grid.feeding.get(grid.idx(a.x, a.y)) ?? 0, m: p.feeds })];
+        return [t('Feeding'), t(':n of :m souks', { n: grid.feeding.get(grid.idx(a.x, a.y)) ?? 0, m: p.feeds + grid.effects.feeds })];
     }
     if (p?.role !== 'tax') return null;
     if (grid.isFed(a.x, a.y)) return [t('Supply'), t('Supplied')];
@@ -360,7 +360,8 @@ export function tick(grid, stats, K) {
     if (population > stats.population) {
         const arrivals = K.arrivals
             ? arrivalsOn(stats.tick_count, stats.population, K.arrivals, goodHomes,
-                K.growth_bonus_per_category ?? 0, K.max_growth_goods, demandFactor * setting.arrivals)
+                K.growth_bonus_per_category ?? 0, K.max_growth_goods,
+                demandFactor * setting.arrivals * (1 + grid.effects.arrivals))
             : Infinity;
         population = Math.min(population, capacity, Math.max(stats.peak ?? 0, stats.population + arrivals));
     }
