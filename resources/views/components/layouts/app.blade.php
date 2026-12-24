@@ -1,10 +1,14 @@
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<html lang="{{ app()->getLocale() }}" dir="{{ app()->isLocale('ar') ? 'rtl' : 'ltr' }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ $title ?? 'Sultanate' }}</title>
+    <title>{{ $title ?? __('Sultanate') }}</title>
+    {{-- The declared fonts, which carry the Arabic letters. --}}
+    @if (app()->isLocale('ar'))
+        @fonts
+    @endif
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 
     {{-- An import map is only a mapping — it costs nothing on pages that never
@@ -24,20 +28,29 @@
 <body class="min-h-screen bg-ink font-sans text-parchment antialiased">
 
     <header class="flex h-11 items-center gap-6 border-b border-hairline bg-panel px-4">
-        <a href="{{ route('landing') }}" class="font-display text-[17px] tracking-[.06em] text-gold">Sultanate</a>
+        <a href="{{ route('landing') }}" class="font-display text-[17px] tracking-[.06em] text-gold">{{ __('Sultanate') }}</a>
 
         @auth
             <nav class="flex gap-1 text-xs">
-                <a href="{{ route('dashboard') }}" class="px-3 py-1 text-dim hover:bg-[#221b12] hover:text-parchment">Towns</a>
-                <a href="{{ route('leaderboard') }}" class="px-3 py-1 text-dim hover:bg-[#221b12] hover:text-parchment">Leaderboard</a>
+                <a href="{{ route('dashboard') }}" class="px-3 py-1 text-dim hover:bg-[#221b12] hover:text-parchment">{{ __('Towns') }}</a>
+                <a href="{{ route('leaderboard') }}" class="px-3 py-1 text-dim hover:bg-[#221b12] hover:text-parchment">{{ __('Leaderboard') }}</a>
             </nav>
-            <form method="POST" action="{{ route('logout') }}" class="ml-auto">
-                @csrf
-                <button class="text-xs text-dim hover:text-parchment">Sign out</button>
-            </form>
-        @else
-            <a href="{{ route('login') }}" class="ml-auto text-xs text-dim hover:text-parchment">Sign in</a>
         @endauth
+
+        <div class="ms-auto flex items-center gap-5">
+            @php $other = app()->isLocale('ar') ? 'en' : 'ar'; @endphp
+            {{-- Each language is named in itself, so it needs no translating. --}}
+            <a href="{{ route('locale', $other) }}" lang="{{ $other }}" class="text-xs text-dim hover:text-gold">{{ $other === 'ar' ? 'عربي' : 'English' }}</a>
+
+            @auth
+                <form method="POST" action="{{ route('logout') }}">
+                    @csrf
+                    <button class="text-xs text-dim hover:text-parchment">{{ __('Sign out') }}</button>
+                </form>
+            @else
+                <a href="{{ route('login') }}" class="text-xs text-dim hover:text-parchment">{{ __('Sign in') }}</a>
+            @endauth
+        </div>
     </header>
 
     <main>{{ $slot }}</main>

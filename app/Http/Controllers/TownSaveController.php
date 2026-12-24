@@ -376,7 +376,7 @@ class TownSaveController extends Controller
             // belongs to a newer session now. The client stops saving rather
             // than retrying forever over the top of it.
             return response()->json([
-                'message' => 'This town has been saved from another session. Reload to pick up where it left off.',
+                'message' => __('This town has been saved from another session. Reload to pick up where it left off.'),
                 'save_version' => $conflict->save_version,
                 'tick_count' => $conflict->tick_count,
                 'saved_at' => $conflict->last_saved_at?->toIso8601String(),
@@ -412,6 +412,6 @@ class TownSaveController extends Controller
     {
         return $request->boolean('fallen')
             ? $this->savedResponse($town)
-            : response()->json(['message' => 'This town has fallen.'], 423);
+            : response()->json(['message' => __('This town has fallen.')], 423);
     }
 }

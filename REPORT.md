@@ -807,6 +807,33 @@ a city hall at High, whatever was chosen. The population ceiling needed no
 change: demands and the setting only move the cap below what per-house growth
 already allows.
 
+### Languages
+
+The site and the game are in English and Modern Standard Arabic. Every page has
+a switch; the choice is a cookie (`locale`), so it belongs to the browser, not
+the account. It changes no rule, in relaxed or survival.
+
+- The key of a text is its English sentence. English needs no file.
+  `lang/ar.json` holds the Arabic for the site and the game alike
+  (`lang/ar/validation.php` holds the form errors).
+- Pages use `__()` and `trans_choice()`. Config labels are translated on the way
+  into the boot JSON (`App\Support\Words`), and the whole list goes with it as
+  `words`, read by `t()` in `resources/js/game/i18n.js`.
+- A counted sentence holds Arabic's six forms, separated by `|`: zero, one, two,
+  few, many, other. Elsewhere the Arabic is worded so that it agrees with any
+  number and with a feminine or masculine building name.
+- Digits stay 0–9. A signed number inside Arabic is wrapped in Unicode isolates
+  in the Arabic value, or the sign lands on the wrong side.
+- Arabic pages are right to left, with logical Tailwind classes (`start`,
+  `end`). The town map, the speed buttons and `34 / 50` counts are not mirrored.
+- Letter spacing is off in Arabic, because it breaks joined letters.
+- Town names, player names, server logs and `HTTP 500` text stay as they are.
+- `WordsTest` fails if a text in the code or config has no Arabic, if an Arabic
+  entry is unused, or if placeholders differ. It reads `__()`, `trans_choice()`
+  and `t()` calls with literal text, so a text passed in a variable is not seen.
+
+The city hall button now greys out once the town has one.
+
 ### What was built: spend accounting and shadow checks
 On every autosave the server diffs the posted tiles against the stored ones
 (`App\Support\SaveSpend`). A tile counts as bought when its placeable, size or
@@ -1579,6 +1606,23 @@ verified", items 5 and 6.
 
    Not checked: relaxed mode in the browser; a fallen town.
 
+9. **Batch 6 in the browser: checked on 2026-12-24,** on a throwaway account and
+   town, on the local dev server.
+
+   - [x] Arabic landing, sign-in, registration, dashboard and leaderboard are
+         mirrored; the only Latin text left is the switch and typed names.
+   - [x] Empty registration shows the form errors in Arabic.
+   - [x] The game at 1024 and 1280 px: top bar, build panel, inspector, ledger,
+         demands, goals, alert card, status line and buy-land card. The first
+         check at 1024 px clipped the top bar and showed `34 / 50` reversed;
+         both are fixed.
+   - [x] A city hall greys its button once built, and saving works in Arabic.
+   - [x] English looks as before at 1024 and 1280 px.
+   - [ ] The Arabic wording has not been read by a second person.
+
+   Not checked: widths under 1024 px; relaxed mode; the fallen card, rank-up
+   banner and takeover card in Arabic (covered by `WordsTest` only).
+
 ---
 
 ## 10. Decisions log
@@ -1665,6 +1709,9 @@ verified", items 5 and 6.
 | **Old towns get 100 days before demands count, unpaused** | Nothing is lost by playing on. |
 | **No new goals** | An existing town would be paid for them at once. |
 | **School upkeep 12, not the design's 18** | 14 and up put the pacing player in debt (§7 "Civic life"). |
+| **The English sentence is the key** | Existing pages and tests stay as they were, and there is one Arabic file for PHP and the game. |
+| **No translation library** | Laravel's own, plus a 30-line `t()`. |
+| **0–9 digits in Arabic** | Common in the region, and the game is full of figures. |
 
 ---
 
@@ -1928,6 +1975,19 @@ asserted.
 runs, an old town has no `demands_from` and is slowed at once.
 
 5. **`ExampleTest.php`** from the Laravel skeleton is still present and trivial.
+
+6a. **The Arabic needs a reader.** It was written with the code and not
+reviewed.
+
+6b. **The fonts in `vite.config.js` never loaded on any page** before this batch,
+because no page used `@fonts`. Arabic pages now do. English pages are unchanged,
+and still fall back to system fonts.
+
+6c. **Below 1024 px the status bar now hides its mouse hints** in both
+languages, to make room for the language switch.
+
+6d. **A house is headed "residential"** in the inspector, above a field that says
+the same. Older than this batch; visible in both languages.
 
 6. **One test fails on MySQL only** (not SQLite):
 `TownSaveTest::test_a_save_without_state_leaves_the_stored_state_alone` compares

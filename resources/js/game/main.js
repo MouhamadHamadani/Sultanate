@@ -8,7 +8,7 @@
 import { Grid } from './grid.js';
 import {
     tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare, taxSetting,
-    graceLeft, supplyRow, supplyNotice, trimRows, FAULT, demandLine, demandNotice, slowedText, taxText,
+    graceLeft, supplyRow, supplyNotice, trimRows, demandLine, demandNotice, slowedText, taxText, daysText,
 } from './tick.js';
 import {
     activeNeeds, emptyAtBoot, newRuleAtBoot, fallDaysLeft, fallStep, lockReason, rankIndex, rankProgress, unlocksAt,
@@ -19,9 +19,14 @@ import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
 import { createClaims } from './goals.js';
 import { createPurchase } from './land.js';
+import { num, setWords, t } from './i18n.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, tick: K } = boot;
+
+// Before anything below composes a sentence.
+setWords(boot.words);
+const rtl = document.documentElement.dir === 'rtl';
 
 // After a reload this page can be older than the closing save of the one it
 // replaced (see save.js). Settled before anything is drawn or ticks, so there is
@@ -47,6 +52,12 @@ const TOP_LEVEL = Math.max(1, ...Object.keys(boot.levels).map(Number));
 const DEMOLISH = 'demolish';
 // Buying land rides the same slot, and is no placeable either.
 const LAND = 'land';
+
+// The words for a cell's type and a souk's good, by their stored ids.
+const TYPES = {
+    empty: t('empty'), road: t('road'), water: t('water'), residential: t('residential'), service: t('service'),
+};
+const GOODS = { meat: t('meat'), wool: t('wool'), dates: t('dates'), fish: t('fish') };
 
 const hud = (name) => document.querySelector(`[data-hud="${name}"]`);
 
@@ -132,8 +143,8 @@ try {
 } catch (e) {
     document.getElementById('stage').innerHTML =
         '<div class="flex h-full items-center justify-center p-8 text-center text-sm text-rust">'
-        + 'This browser could not start WebGL, so the town cannot be drawn.</div>';
-    hud('status').textContent = 'RENDERER UNAVAILABLE';
+        + `${t('This browser could not start WebGL, so the town cannot be drawn.')}</div>`;
+    hud('status').textContent = t('RENDERER UNAVAILABLE');
     throw e;
 }
 
@@ -169,8 +180,8 @@ const saver = createSaver({
         // still in flight when the town fell, be followed by one that counts.
         if (ok && fallSent) saver.stop();
         hud('save').textContent = ok
-            ? `SAVED ${new Date(at).toLocaleTimeString()}`
-            : `SAVE FAILED — ${error}`;
+            ? t('SAVED :time', { time: new Date(at).toLocaleTimeString(rtl ? 'ar-u-nu-latn' : []) })
+            : t('SAVE FAILED — :error', { error });
         hud('save').style.color = ok ? '' : 'var(--color-rust)';
         if (ok) {
             pay(reply.goals);
@@ -182,7 +193,7 @@ const saver = createSaver({
         // Stop the clock too. Letting the sim run on in a session that can no
         // longer save just piles up progress that is guaranteed to be lost.
         speed = 0;
-        hud('save').textContent = 'SAVING STOPPED';
+        hud('save').textContent = t('SAVING STOPPED');
         hud('save').style.color = 'var(--color-rust)';
         showTakeover(message);
     },
@@ -202,14 +213,14 @@ function delta(name, value, goodWhenPositive = true) {
     const el = hud(`${name}-delta`);
     if (value === null) { el.textContent = ''; return; }
     const good = goodWhenPositive ? value >= 0 : value <= 0;
-    el.textContent = `${value >= 0 ? '+' : '−'}${Math.abs(value)}/d`;
+    el.textContent = t(value >= 0 ? '+:n/d' : '−:n/d', { n: Math.abs(value) });
     el.style.color = good ? '#7f9b6a' : 'var(--color-rust)';
 }
 
 function paint() {
-    hud('clock').textContent = `DAY ${stats.tick_count}`;
+    hud('clock').textContent = t('DAY :n', { n: stats.tick_count });
 
-    hud('treasury').textContent = stats.treasury.toLocaleString();
+    hud('treasury').textContent = num(stats.treasury);
     delta('treasury', derived.income - derived.upkeep);
     bar('treasury', (stats.treasury / 10000) * 100);
 
@@ -221,7 +232,7 @@ function paint() {
     delta('order', deltas.order);
     bar('order', stats.order_level);
 
-    hud('population').textContent = stats.population.toLocaleString();
+    hud('population').textContent = num(stats.population);
     bar('population', derived.capacity ? (stats.population / derived.capacity) * 100 : 0);
     delta('population', deltas.population);
 
@@ -265,10 +276,10 @@ function paintDemands() {
     );
 }
 
-/** The inspector's cells, from rows of `[label, value, classes]`. */
-const cellsHtml = (rows) => rows.map(([k, v, wide = '']) => `<div class="bg-panel px-3.5 py-2.5 ${wide}">
+/** The inspector's cells, from rows of `[label, value, classes, needs fixing]`. */
+const cellsHtml = (rows) => rows.map(([k, v, wide = '', bad = false]) => `<div class="bg-panel px-3.5 py-2.5 ${wide}">
     <div class="label-mono mb-1">${k}</div>
-    <div class="text-[13px] ${k === 'Missing' || FAULT.test(v) ? 'text-rust' : 'text-parchment'}">${v}</div>
+    <div class="text-[13px] ${bad ? 'text-rust' : 'text-parchment'}">${v}</div>
 </div>`).join('');
 
 /**
@@ -282,12 +293,12 @@ function paintHall() {
     const homes = grid.homes(K.ruined_at).filter((h) => !h.ruined);
     const room = homes.reduce((n, h) => n + residentsOf(grid, grid.at(h.x, h.y), K), 0);
     census.innerHTML = cellsHtml(trimRows([
-        ['People', stats.population.toLocaleString()],
-        ['Room', room.toLocaleString()],
-        ['Free places', Math.max(0, room - stats.population).toLocaleString()],
-        ['Houses', homes.length.toLocaleString()],
+        [t('People'), num(stats.population)],
+        [t('Room'), num(room)],
+        [t('Free places'), num(Math.max(0, room - stats.population))],
+        [t('Houses'), num(homes.length)],
         // Short enough not to wrap, so Demolish below does not move by the day.
-        ...grid.demands(asked(), K.ruined_at).map((d) => [d.label, `${d.reached} of ${d.homes} houses`]),
+        ...grid.demands(asked(), K.ruined_at).map((d) => [d.label, t(':reached of :n houses', { reached: d.reached, n: d.homes })]),
     ]));
 
     const chosen = taxSetting(grid, K, taxLevel).id;
@@ -304,8 +315,8 @@ function paintHall() {
 /** The rank strip: where the town stands, how far to the next rung, and why bother. */
 function paintRank() {
     const { rank, next, pct } = rankProgress(peak, ranks);
-    const news = unlocksAt(next, Object.values(placeables)).join(', ');
-    const goal = next ? `${next.label} at ${next.min_pop}${news ? `: ${news}` : ''}` : '';
+    const news = unlocksAt(next, Object.values(placeables)).join(t(', '));
+    const goal = next ? `${t(':rank at :n', { rank: next.label, n: next.min_pop })}${news ? `: ${news}` : ''}` : '';
 
     hud('rank').textContent = rank?.label ?? '—';
     bar('rank', pct);
@@ -320,10 +331,10 @@ function announceRankUp() {
     if (reached <= announcedRank) return;
     announcedRank = reached;
 
-    const news = unlocksAt(ranks[reached], Object.values(placeables)).join(', ');
+    const news = unlocksAt(ranks[reached], Object.values(placeables)).join(t(', '));
     const box = hud('rankup');
     box.querySelector('[data-part="rank"]').textContent = ranks[reached].label;
-    box.querySelector('[data-part="unlocks"]').textContent = news ? `Now available: ${news}` : '';
+    box.querySelector('[data-part="unlocks"]').textContent = news ? t('Now available: :list', { list: news }) : '';
     box.classList.remove('hidden');
 
     // A second rank-up inside the window restarts the clock rather than being
@@ -361,10 +372,10 @@ function showFallen() {
     paintInspector(); // its demolish button goes too
 
     const box = hud('fallen');
-    box.querySelector('[data-part="days"]').textContent = stats.tick_count.toLocaleString();
-    box.querySelector('[data-part="peak"]').textContent = peak.toLocaleString();
+    box.querySelector('[data-part="days"]').textContent = num(stats.tick_count);
+    box.querySelector('[data-part="peak"]').textContent = num(peak);
     box.classList.remove('hidden');
-    status('the town has fallen');
+    status(t('the town has fallen'));
 }
 
 /** The day the town is lost: once, from the loop. The saver stops itself after. */
@@ -388,8 +399,10 @@ function pay(goals) {
     paintSizes();
     paintUpgrade();
     // Several titles would wrap the status bar; the notice lists each one.
-    const what = rewards.length > 1 ? `${rewards.length} goals reached` : `goal reached: ${rewards[0].title}`;
-    status(`${what} — +${coins}`);
+    const what = rewards.length > 1
+        ? t(':n goals reached', { n: rewards.length })
+        : t('goal reached: :title', { title: rewards[0].title });
+    status(`${what} — ${t('+:n', { n: coins })}`);
     announceGoals(rewards);
 }
 
@@ -403,8 +416,8 @@ function paintGoals(show = []) {
         row.className = 'border-b border-[#1a150e] px-3.5 py-2 last:border-b-0';
         row.innerHTML = `<div class="text-[12px] leading-snug text-parchment"></div>
             <div class="mt-0.5 flex justify-between font-mono text-[11px]">
-                <span class="text-muted">${goal.progress.toLocaleString()} / ${goal.target.toLocaleString()}</span>
-                <span class="text-gold">+${goal.reward.toLocaleString()} coins</span>
+                <span class="text-muted" dir="ltr">${num(goal.progress)} / ${num(goal.target)}</span>
+                <span class="text-gold">${t('+:n coins', { n: num(goal.reward) })}</span>
             </div>`;
         row.firstElementChild.textContent = goal.title;
 
@@ -417,7 +430,7 @@ function announceGoals(rewards) {
     const box = hud('goal-done');
     box.querySelector('[data-part="list"]').replaceChildren(...rewards.map((r) => {
         const line = document.createElement('div');
-        line.textContent = `${r.title} · +${r.reward.toLocaleString()} coins`;
+        line.textContent = `${r.title} · ${t('+:n coins', { n: num(r.reward) })}`;
 
         return line;
     }));
@@ -444,7 +457,7 @@ function paintAlert() {
         <div class="px-4 py-3">
             <div class="mb-1.5 flex items-center gap-2">
                 <span class="size-1.5 animate-decline bg-rust"></span>
-                <span class="font-mono text-[9px] tracking-[.15em] text-rust uppercase">${worst.title ?? `${worst.quarter} quarter`}</span>
+                <span class="font-mono text-[9px] tracking-[.15em] text-rust uppercase">${worst.title ?? t(':quarter quarter', { quarter: worst.quarter })}</span>
             </div>
             <p class="text-xs leading-relaxed text-[#d3b9a8]">${worst.message}</p>
         </div>`;
@@ -455,8 +468,8 @@ function paintInspector() {
 
     if (!selected) {
         box.innerHTML = `<div class="p-4">
-            <div class="label-mono mb-2">Nothing selected</div>
-            <p class="text-xs leading-relaxed text-muted">Click any tile to read its water, order and tax figures.</p>
+            <div class="label-mono mb-2">${t('Nothing selected')}</div>
+            <p class="text-xs leading-relaxed text-muted">${t('Click any tile to read its water, order and tax figures.')}</p>
         </div>`;
         scene.showCoverage(0, 0, 0);
         return;
@@ -469,15 +482,17 @@ function paintInspector() {
     const home = cell.type === 'residential';
     const ruined = home && cell.decay >= K.ruined_at;
     const built = grid.placeableAt(cell);
-    const label = ruined ? 'Abandoned house' : (p ? p.label : cell.type);
+    const label = ruined ? t('Abandoned house') : (p ? p.label : TYPES[cell.type]);
 
     // Name the state rather than print a raw number — "Cracking" tells you to
     // act, "62" does not.
     const condition = !home ? '—'
-        : ruined ? 'Collapsed'
-            : cell.decay === 0 ? 'Sound'
-                : cell.decay < K.ruined_at / 2 ? 'Cracking'
-                    : 'Failing';
+        : ruined ? t('Collapsed')
+            : cell.decay === 0 ? t('Sound')
+                : cell.decay < K.ruined_at / 2 ? t('Cracking')
+                    : t('Failing');
+    // The same line the word turns at, so red and "Failing" go together.
+    const failing = home && (ruined || cell.decay >= K.ruined_at / 2);
 
     // Reach is size-scaled, so read it off the grid rather than off the catalog.
     const reach = p ? grid.sources(p.role).find((s) => s.x === x && s.y === y)?.radius : null;
@@ -498,72 +513,77 @@ function paintInspector() {
      * within reach. That state had no name anywhere on screen, which made it
      * the one failure a player could stare straight at and not see.
      */
+    // [value, needs fixing]
     const taxRow = () => {
-        if (!home) return '—';
-        if (ruined) return 'Nothing — collapsed';
-        if (!cell.watered || !cell.roaded) return 'Not served';
+        if (!home) return ['—'];
+        if (ruined) return [t('Nothing — collapsed'), true];
+        if (!cell.watered || !cell.roaded) return [t('Not served'), true];
         // The same mask tick() collects against, not a second reading of it.
         const i = grid.idx(x, y);
-        if (!grid.coverage('tax')[i]) return 'Outside souk reach';
+        if (!grid.coverage('tax')[i]) return [t('Outside souk reach'), true];
 
         const rate = taxSetting(grid, K, today().taxLevel).tax;
 
-        return `${taxOf(grid, cell, K, grid.tradeCoverage(supplyShare(K, today()))[i], rate)}/day`;
+        return [t(':n/day', { n: taxOf(grid, cell, K, grid.tradeCoverage(supplyShare(K, today()))[i], rate) })];
     };
+    const [tax, untaxed] = taxRow();
 
     let rows = [
-        ['Cell', span > 1 ? `${x}, ${y} — ${span}×${span}` : `${x}, ${y}`],
-        ['Type', ruined ? 'ruin' : cell.type],
-        ['Size', built?.sizes ? (sizes[cell.size]?.label ?? cell.size) : '—'],
-        ...(built?.levels && !ruined ? [['Level', `${grid.levelOf(cell)} of ${TOP_LEVEL}`]] : []),
-        ['Water', home ? (cell.watered ? 'Connected' : 'Not connected') : '—'],
+        // Kept left to right: in Arabic the pair would otherwise swap.
+        [t('Cell'), `\u2066${span > 1 ? `${x}, ${y} — ${span}×${span}` : `${x}, ${y}`}\u2069`],
+        [t('Type'), ruined ? t('ruin') : TYPES[cell.type]],
+        [t('Size'), built?.sizes ? (sizes[cell.size]?.label ?? cell.size) : '—'],
+        ...(built?.levels && !ruined ? [[t('Level'), t(':level of :top', { level: grid.levelOf(cell), top: TOP_LEVEL })]] : []),
+        [t('Water'), home ? (cell.watered ? t('Connected') : t('Not connected')) : '—', '', home && !cell.watered],
         // A house needs a road as much as it needs water, so the inspector has
         // to name it — otherwise a fed house earning nothing is a mystery.
-        ['Road', home ? (cell.roaded ? 'Connected' : 'Not connected') : '—'],
-        [home ? 'Condition' : 'Coverage', home ? condition : (reach ? `${reach} cells` : '—')],
+        [t('Road'), home ? (cell.roaded ? t('Connected') : t('Not connected')) : '—', '', home && !cell.roaded],
+        [home ? t('Condition') : t('Coverage'), home ? condition : (reach ? t(':n cells', { n: reach }) : '—'), '', failing],
         // Not households x residents_per_home: a dry, unroaded or fallen house
         // houses nobody, and printing what it *would* hold would contradict the
         // capacity figure the HUD is showing at the same time.
-        ['Residents', home ? String(residentsOf(grid, cell, K)) : '—'],
-        ['Tax', taxRow()],
-        ['Upkeep', upkeep ? `−${upkeep}/day` : '—'],
+        [t('Residents'), home ? String(residentsOf(grid, cell, K)) : '—'],
+        [t('Tax'), tax, '', untaxed],
+        [t('Upkeep'), upkeep ? t('−:n/day', { n: upkeep }) : '—'],
         // The trade good a souk deals in, or a producer sends it.
-        ['Goods', p?.category ?? p?.supplies ?? '—'],
+        [t('Goods'), GOODS[p?.category ?? p?.supplies] ?? '—'],
     ];
 
     // First and full width: it is a sentence, and what a half-tax souk is here for.
     // Only souks and producers have one; theirs also drop the rows with nothing to say.
     const supply = supplyRow(grid, x, y, graceLeft(today()));
-    if (supply) rows = trimRows([[...supply, 'col-span-2'], ...rows]);
+    // In red only once the grace is over and the souk is collecting short.
+    const short = p?.role === 'tax' && !grid.isFed(x, y) && !graceLeft(today());
+    if (supply) rows = trimRows([[...supply, 'col-span-2', short], ...rows]);
     // Most of the city hall's rows would be empty, and its census follows.
     if (p?.hall) rows = trimRows(rows);
 
     // Which demands miss this house; none are counted through the grace. It
     // takes the place of the empty Goods cell, so the buttons below do not move.
     const missing = home && !ruined ? grid.unmet(x, y, today().needs) : [];
-    if (missing.length) rows = [...rows.filter(([k]) => k !== 'Goods'), ['Missing', missing.join(', '), 'col-span-2']];
+    if (missing.length) rows = [...rows.filter(([k]) => k !== t('Goods')), [t('Missing'), missing.join(t(', ')), 'col-span-2', true]];
 
     const taxButtons = () => Object.entries(K.tax_levels).map(([id, level]) => `
-        <button data-tax="${id}" class="flex justify-between gap-2 border px-2.5 py-1.5 text-left text-[11px] hover:border-gold">
+        <button data-tax="${id}" class="flex justify-between gap-2 border px-2.5 py-1.5 text-start text-[11px] hover:border-gold">
             <span>${level.label}</span><span class="text-muted">${taxText(level)}</span>
         </button>`).join('');
     // The buttons come first, so that nothing repainted by the day can move them.
     const seat = !p?.hall ? '' : `${fallen ? '' : `<div class="border-b border-hairline px-4 py-3">
-            <div class="label-mono mb-2">Tax</div>
+            <div class="label-mono mb-2">${t('Tax')}</div>
             <div class="flex flex-col gap-1.5">${taxButtons()}</div>
         </div>`}
         <div data-hud="census" class="grid grid-cols-2 gap-px border-b border-hairline bg-hairline"></div>`;
 
     box.innerHTML = `
         <div class="border-b border-hairline px-4 py-3">
-            <div class="label-mono mb-1">${ruined ? 'ruin' : cell.type}</div>
+            <div class="label-mono mb-1">${ruined ? t('ruin') : TYPES[cell.type]}</div>
             <div class="font-display text-xl text-parchment">${label}</div>
         </div>
         ${seat}
         <div class="grid grid-cols-2 gap-px bg-hairline">${cellsHtml(rows)}</div>
         ${!fallen && built?.levels ? `<button data-hud="upgrade" class="h-20 w-full overflow-hidden border-t border-hairline px-4 text-xs text-parchment enabled:hover:text-gold disabled:cursor-default disabled:text-dim"></button>` : ''}
         ${fallen ? '' : `<button data-hud="demolish" class="w-full border-t border-hairline px-4 py-2.5 text-xs text-muted hover:text-rust">
-            Demolish — no refund
+            ${t('Demolish — no refund')}
         </button>`}`;
 
     // The second click of a double-click lands on the repainted button, and
@@ -603,8 +623,11 @@ function paintUpgrade() {
     const gain = previewUpgrade(grid, x, y, K, today()); // null at the top level
     btn.disabled = reason !== null;
     btn.innerHTML = [
-        gain ? `<span class="block">Upgrade to level ${grid.levelOf(cell) + 1} — ${grid.upgradeCost(cell)}</span>
-            <span class="block text-[11px] text-muted">+${home ? `${gain.residents} residents` : `${gain.reach} cells reach`}, +${gain.tax} tax/day</span>` : '',
+        gain ? `<span class="block">${t('Upgrade to level :level — :cost', { level: grid.levelOf(cell) + 1, cost: grid.upgradeCost(cell) })}</span>
+            <span class="block text-[11px] text-muted">${t('+:gain, +:tax tax/day', {
+                gain: home ? t(':n residents', { n: gain.residents }) : t(':n cells reach', { n: gain.reach }),
+                tax: gain.tax,
+            })}</span>` : '',
         reason ? `<span class="block text-[11px] ${gain ? 'text-rust' : ''}">${reason}</span>` : '',
     ].join('');
 }
@@ -632,13 +655,13 @@ function paintLedger() {
     const tax = derived.income;
 
     const cell = (v, cls = 'text-parchment') =>
-        `<td class="px-3 py-1.5 text-right font-mono text-[12px] ${cls}">${v}</td>`;
+        `<td class="px-3 py-1.5 text-end font-mono text-[12px] ${cls}">${v}</td>`;
 
     const body = rows.map((r) => {
         const main = `<tr class="border-t border-hairline">
             <td class="px-3.5 py-1.5 text-[12px] text-parchment">${r.label}</td>
             ${cell(r.count, 'text-muted')}
-            ${cell(r.upkeep ? `−${r.upkeep}` : '—', r.upkeep ? 'text-rust' : 'text-[#4a3d29]')}
+            ${cell(r.upkeep ? `\u2066−${r.upkeep}\u2069` : '—', r.upkeep ? 'text-rust' : 'text-[#4a3d29]')}
         </tr>`;
 
         if (!r.homes) return main;
@@ -654,13 +677,13 @@ function paintLedger() {
 
         return `${main}
             <tr><td colspan="3" class="bg-[#150f0a] px-3.5 py-2 text-[11px] leading-relaxed">
-                ${note('Served', served, 'text-muted')}
-                ${note('— earning tax', taxed, 'pl-3 text-[#7f9b6a]')}
-                ${note('— outside souk reach', untaxed, 'pl-3 text-rust')}
-                ${note('Not served', unserved, 'text-rust')}
-                ${note('Collapsed', ruined, 'text-rust')}
+                ${note(t('Served'), served, 'text-muted')}
+                ${note(t('— earning tax'), taxed, 'ps-3 text-[#7f9b6a]')}
+                ${note(t('— outside souk reach'), untaxed, 'ps-3 text-rust')}
+                ${note(t('Not served'), unserved, 'text-rust')}
+                ${note(t('Collapsed'), ruined, 'text-rust')}
                 <div class="mt-1 flex justify-between border-t border-hairline pt-1 text-parchment">
-                    <span>Tax collected</span><span class="font-mono">${tax}/day</span>
+                    <span>${t('Tax collected')}</span><span class="font-mono">${t(':n/day', { n: tax })}</span>
                 </div>
             </td></tr>`;
     }).join('');
@@ -668,34 +691,34 @@ function paintLedger() {
     hud('ledger').querySelector('[data-part="body"]').innerHTML = `
         <div class="flex items-center justify-between border-b border-hairline px-4 py-3">
             <div>
-                <div class="label-mono mb-1">Ledger</div>
-                <div class="font-display text-xl text-parchment">Day ${stats.tick_count}</div>
+                <div class="label-mono mb-1">${t('Ledger')}</div>
+                <div class="font-display text-xl text-parchment">${t('Day :n', { n: stats.tick_count })}</div>
             </div>
             <button data-part="close" class="px-1 text-lg leading-none text-[#4a3d29] hover:text-parchment"
-                    title="Close">×</button>
+                    title="${t('Close')}">×</button>
         </div>
 
         ${rows.length ? `<table class="w-full">
-            <thead><tr class="text-left">
-                <th class="label-mono px-3.5 py-2">Standing</th>
-                <th class="label-mono px-3 py-2 text-right">No.</th>
-                <th class="label-mono px-3 py-2 text-right">Upkeep</th>
+            <thead><tr class="text-start">
+                <th class="label-mono px-3.5 py-2">${t('Standing')}</th>
+                <th class="label-mono px-3 py-2 text-end">${t('No.')}</th>
+                <th class="label-mono px-3 py-2 text-end">${t('Upkeep')}</th>
             </tr></thead>
             <tbody>${body}</tbody>
-        </table>` : `<p class="px-4 py-6 text-center text-xs text-muted">Nothing built yet.</p>`}
+        </table>` : `<p class="px-4 py-6 text-center text-xs text-muted">${t('Nothing built yet.')}</p>`}
 
         <div class="border-t border-hairline bg-[#150f0a] px-4 py-3 text-[12px]">
             <div class="flex justify-between py-0.5">
-                <span class="text-muted">Income</span>
-                <span class="font-mono text-[#7f9b6a]">+${derived.income}/day</span>
+                <span class="text-muted">${t('Income')}</span>
+                <span class="font-mono text-[#7f9b6a]">${t('+:n/day', { n: derived.income })}</span>
             </div>
             <div class="flex justify-between py-0.5">
-                <span class="text-muted">Upkeep</span>
-                <span class="font-mono text-rust">−${derived.upkeep}/day</span>
+                <span class="text-muted">${t('Upkeep')}</span>
+                <span class="font-mono text-rust">${t('−:n/day', { n: derived.upkeep })}</span>
             </div>
             <div class="mt-1 flex justify-between border-t border-hairline pt-1.5">
-                <span class="text-parchment">Net</span>
-                <span class="font-mono ${net >= 0 ? 'text-[#7f9b6a]' : 'text-rust'}">${net >= 0 ? '+' : '−'}${Math.abs(net)}/day</span>
+                <span class="text-parchment">${t('Net')}</span>
+                <span class="font-mono ${net >= 0 ? 'text-[#7f9b6a]' : 'text-rust'}">${t(net >= 0 ? '+:n/day' : '−:n/day', { n: Math.abs(net) })}</span>
             </div>
         </div>`;
 
@@ -734,7 +757,8 @@ const unlocked = (id) => peak >= (sizes[id]?.min_pop ?? 0);
  */
 function paintLocks() {
     document.querySelectorAll('[data-tool]').forEach((btn) => {
-        const reason = lockReason(placeables[btn.dataset.tool], peak, ranks);
+        const reason = lockReason(placeables[btn.dataset.tool], peak, ranks)
+            ?? (grid.atLimit(btn.dataset.tool) ? t('one city hall is enough') : null);
         btn.disabled = reason !== null;
         btn.title = reason ?? '';
         btn.classList.toggle('opacity-35', reason !== null);
@@ -751,7 +775,7 @@ function paintSizes() {
         const on = sizable && open && id === size;
 
         btn.disabled = !open;
-        btn.title = open ? '' : `Unlocks at ${sizes[id].min_pop} population`;
+        btn.title = open ? '' : t('Unlocks at :n population', { n: sizes[id].min_pop });
         btn.classList.toggle('border-gold', on);
         btn.classList.toggle('text-gold', on);
         btn.classList.toggle('border-edge', !on);
@@ -763,13 +787,13 @@ function paintSizes() {
         btn.querySelector('[data-part="price"]').textContent =
             sizable ? grid.costOf(tool, id) : '';
         btn.querySelector('[data-part="upkeep"]').textContent =
-            sizable && daily ? `−${daily}/d` : '';
+            sizable && daily ? t('−:n/d', { n: daily }) : '';
     });
 }
 
 function selectSize(id) {
     if (!unlocked(id)) {
-        status(`${sizes[id].label.toLowerCase()} unlocks at ${sizes[id].min_pop} population`);
+        status(t(':size unlocks at :n population', { size: sizes[id].label.toLowerCase(), n: sizes[id].min_pop }));
         return;
     }
     size = id;
@@ -777,17 +801,17 @@ function selectSize(id) {
     // The ghost is drawn at the selected tier's scale, so switching tiers has
     // to redraw it — including while the pointer is already sitting on a cell.
     scene.setGhost(tool, placeables, sizes, size);
-    if (tool) status(`placing ${size} ${tool}`);
+    if (tool) status(t('placing :size :label', { size: sizes[size].label.toLowerCase(), label: placeables[tool].label.toLowerCase() }));
 }
 
 const HINTS = {
-    none: 'Pick a structure to preview it on the map.',
+    none: t('Pick a structure to preview it on the map.'),
     // Names the block explicitly: a tier above the first takes ground down and
     // to the right of the cell you click, and the pads under the ghost are the
     // only warning before the money is spent.
-    place: 'Move over the map for a placement preview. Amber means it will land; a rust cell is one that is in the way. Bigger tiers claim a block down and right of the cursor — the bright amber border marks where the town ends.',
-    demolish: 'Click any built tile to clear it, as many as you like. Nothing is refunded. Right-click or Escape to stop.',
-    land: 'Blocks for sale are outlined beside your land, each with its price (rust while the treasury is short). Zoom out to see them all, and click one to buy it. Nothing is refunded. Right-click or Escape to stop.',
+    place: t('Move over the map for a placement preview. Amber means it will land; a rust cell is one that is in the way. Bigger tiers claim a block down and right of the cursor — the bright amber border marks where the town ends.'),
+    demolish: t('Click any built tile to clear it, as many as you like. Nothing is refunded. Right-click or Escape to stop.'),
+    land: t('Blocks for sale are outlined beside your land, each with its price (rust while the treasury is short). Zoom out to see them all, and click one to buy it. Nothing is refunded. Right-click or Escape to stop.'),
 };
 
 function selectTool(id) {
@@ -810,9 +834,9 @@ function selectTool(id) {
         const razing = btn.dataset.tool === DEMOLISH;
         const glyph = btn.querySelector('[data-part="glyph"]');
 
-        btn.classList.toggle('border-l-gold', on && !razing);
-        btn.classList.toggle('border-l-rust', on && razing);
-        btn.classList.toggle('border-l-transparent', !on);
+        btn.classList.toggle('border-s-gold', on && !razing);
+        btn.classList.toggle('border-s-rust', on && razing);
+        btn.classList.toggle('border-s-transparent', !on);
         btn.classList.toggle('bg-[#1f1810]', on && !razing);
         btn.classList.toggle('bg-[#231310]', on && razing);
         glyph.classList.toggle('text-gold', on && !razing);
@@ -830,11 +854,11 @@ function selectTool(id) {
     const mode = tool === DEMOLISH || tool === LAND ? tool : (tool ? 'place' : 'none');
     hud('hint').textContent = HINTS[mode];
     status({
-        demolish: 'demolishing — no refund',
-        land: 'choose a block of land',
-        place: `placing ${tool}`,
-        none: 'ready',
-    }[mode]);
+        demolish: () => t('demolishing — no refund'),
+        land: () => t('choose a block of land'),
+        place: () => t('placing :label', { label: placeables[tool].label.toLowerCase() }),
+        none: () => t('ready'),
+    }[mode]());
 }
 
 /**
@@ -865,15 +889,17 @@ function refreshAfterEdit() {
     // A tier can unlock as the town grows, and the price shown must follow the
     // selected tool.
     paintSizes();
+    // The city hall's button greys out as it is built and returns as it goes.
+    paintLocks();
     paintUpgrade();
 }
 
 // What a refused placement says, by Grid#refusalReason.
 const REFUSALS = {
-    river: 'that is river', hill: 'that is a hill', 'not your land': 'not your land',
-    'not on the river': 'that must touch the river',
-    'river not yours': 'that river is not yours — buy its land first',
-    'one only': 'one city hall is enough',
+    river: t('that is river'), hill: t('that is a hill'), 'not your land': t('not your land'),
+    'not on the river': t('that must touch the river'),
+    'river not yours': t('that river is not yours — buy its land first'),
+    'one only': t('one city hall is enough'),
 };
 
 function place(x, y) {
@@ -888,7 +914,7 @@ function place(x, y) {
         return;
     }
     if (stats.treasury < cost) {
-        status(`treasury short — ${p.label} costs ${cost}`);
+        status(t('treasury short — :label costs :cost', { label: p.label, cost }));
         return;
     }
     if (!grid.place(x, y, tool, size)) {
@@ -897,14 +923,16 @@ function place(x, y) {
         // clearing would fix comes first.
         const n = grid.footprintFor(tool, size);
         const why = grid.refusalReason(x, y, tool, size);
-        status(REFUSALS[why] ?? (n > 1 ? `${p.label} needs a clear ${n}×${n}` : 'cell occupied'));
+        status(REFUSALS[why] ?? (n > 1 ? t(':label needs a clear :side×:side', { label: p.label, side: n }) : t('cell occupied')));
         return;
     }
 
     stats.treasury -= cost;
     refreshAfterEdit();
+    // Nothing left to place with it, so it is put down.
+    if (grid.atLimit(tool)) selectTool(null);
     paintInspector(); // a road can supply the souk being inspected
-    status(`${p.label} placed at ${x}, ${y}`);
+    status(t(':label placed at :x, :y', { label: p.label, x, y }));
 }
 
 /** Raise the inspected building one level. Checked again here, at the moment of spending. */
@@ -922,7 +950,7 @@ function upgrade(x, y) {
     grid.upgrade(x, y);
     refreshAfterEdit();
     paintInspector(); // new figures, and the coverage ring at the new reach
-    status(`${grid.placeableAt(cell).label} upgraded to level ${grid.levelOf(cell)}`);
+    status(t(':label upgraded to level :level', { label: grid.placeableAt(cell).label, level: grid.levelOf(cell) }));
 }
 
 /** The city hall's buttons. Refigured like an edit, which also saves the setting. */
@@ -931,7 +959,7 @@ function setTax(id) {
 
     taxLevel = id;
     refreshAfterEdit();
-    status(`tax set to ${K.tax_levels[id].label.toLowerCase()}`);
+    status(t('tax set to :level', { level: K.tax_levels[id].label.toLowerCase() }));
 }
 
 /**
@@ -946,7 +974,7 @@ function demolish(x, y) {
     // Said every time rather than behind a confirmation dialog: the cost of a
     // mistake is one building, and a modal on every tile would make clearing a
     // quarter unbearable.
-    status(`cleared ${x}, ${y} — no refund`);
+    status(t('cleared :x, :y — no refund', { x, y }));
 }
 
 /**
@@ -971,7 +999,7 @@ function paintLandCard() {
 
     const box = hud('buy-land');
     const price = grid.landPrice();
-    box.querySelector('[data-part="price"]').textContent = `${price.toLocaleString()} coins`;
+    box.querySelector('[data-part="price"]').textContent = t(':n coins', { n: num(price) });
     box.querySelector('[data-part="buy"]').disabled = purchase.waiting() || stats.treasury < price;
 }
 
@@ -988,14 +1016,14 @@ function pickLand(x, y) {
     const id = grid.blockAt(x, y);
     const price = grid.landPrice();
 
-    if (grid.owns(x, y)) return status('that land is already yours');
-    if (!grid.buyable().includes(id)) return status('only a block beside your land can be bought');
-    if (!purchase.waiting() && stats.treasury < price) return status(`treasury short — this block costs ${price}`);
+    if (grid.owns(x, y)) return status(t('that land is already yours'));
+    if (!grid.buyable().includes(id)) return status(t('only a block beside your land can be bought'));
+    if (!purchase.waiting() && stats.treasury < price) return status(t('treasury short — this block costs :n', { n: price }));
 
     landPick = id;
     hud('buy-land').classList.remove('hidden');
     paintLandCard();
-    status(purchase.waiting() ? 'the last purchase is still being saved' : 'block for sale');
+    status(purchase.waiting() ? t('the last purchase is still being saved') : t('block for sale'));
 }
 
 /**
@@ -1008,8 +1036,8 @@ function buyLand() {
 
     // Checked again, at the moment of spending.
     if (fallen || !grid.buyable().includes(id)) return closeLandCard();
-    if (purchase.waiting()) return status('the last purchase is still being saved');
-    if (!purchase.reserve(stats, id, price)) return status(`treasury short — this block costs ${price}`);
+    if (purchase.waiting()) return status(t('the last purchase is still being saved'));
+    if (!purchase.reserve(stats, id, price)) return status(t('treasury short — this block costs :n', { n: price }));
 
     closeLandCard();
     saver.touch();
@@ -1017,7 +1045,7 @@ function buyLand() {
     paint();
     paintSizes();
     paintUpgrade();
-    status('buying the block…');
+    status(t('buying the block…'));
 }
 
 /** What a save reply says about the block that is waiting, if one is. */
@@ -1038,12 +1066,12 @@ function settleLand(land) {
         grid.buy(answer.id);
         scene.drawLand();
         refreshAfterEdit();
-        status('the block is yours');
+        status(t('the block is yours'));
     } else {
         paint();
         paintSizes();
         paintUpgrade();
-        status('the block could not be bought — the coins are back');
+        status(t('the block could not be bought — the coins are back'));
     }
 }
 
@@ -1086,7 +1114,7 @@ function setSpeed(rate) {
         b.classList.toggle('border-edge', !on);
         b.classList.toggle('text-dim', !on);
     });
-    status(speed ? `speed ${speed}x` : 'paused');
+    status(speed ? t('speed :rate', { rate: `${speed}x` }) : t('paused'));
 }
 
 /* ── wiring ───────────────────────────────────────────────────────────── */
@@ -1124,17 +1152,18 @@ hud('clear-tool').addEventListener('click', () => selectTool(null));
  * and, deliberately, nothing is deselected: hiding the build panel to see the
  * ground underneath it is most useful precisely when you are mid-placement.
  */
-function collapses(button, body, what) {
+function collapses(button, body, show, hide) {
     button.addEventListener('click', () => {
         const off = body.classList.toggle('hidden');
-        button.textContent = off ? '▸' : '▾';
-        button.title = `${off ? 'Show' : 'Hide'} ${what}`;
+        // Folded away, the arrow points the way the text runs.
+        button.textContent = off ? (rtl ? '◂' : '▸') : '▾';
+        button.title = off ? show : hide;
     });
 }
 
-collapses(hud('collapse-panel'), hud('build-body'), 'the build panel');
-collapses(hud('collapse-goals'), hud('goals').querySelector('[data-part="list"]'), 'the goals');
-collapses(hud('collapse-demands'), hud('demands').querySelector('[data-part="list"]'), 'the demands');
+collapses(hud('collapse-panel'), hud('build-body'), t('Show the build panel'), t('Hide the build panel'));
+collapses(hud('collapse-goals'), hud('goals').querySelector('[data-part="list"]'), t('Show the goals'), t('Hide the goals'));
+collapses(hud('collapse-demands'), hud('demands').querySelector('[data-part="list"]'), t('Show the demands'), t('Hide the demands'));
 
 hud('ledger-toggle').addEventListener('click', () => toggleLedger());
 
@@ -1225,7 +1254,7 @@ function frame(now) {
             // rebuild every tick would be wasted work on a stable town.
             if (collapsed) {
                 scene.rebuild();
-                status(`${collapsed} house${collapsed > 1 ? 's' : ''} collapsed`);
+                status(collapsed === 1 ? t('1 house collapsed') : t(':n houses collapsed', { n: collapsed }));
             }
 
             // Last, so the card and its status line have the final word on the
@@ -1241,8 +1270,8 @@ function frame(now) {
                 if (day.fallen) declareFall();
                 else if (zeroDays && !was) {
                     const left = fallDaysLeft(zeroDays, boot.fall);
-                    status(`the town is empty — it falls in ${left} day${left === 1 ? '' : 's'} without people`);
-                } else if (was && !zeroDays) status('people are back');
+                    status(t('the town is empty — it falls in :days without people', { days: daysText(left) }));
+                } else if (was && !zeroDays) status(t('people are back'));
             }
         }
     }
@@ -1267,10 +1296,12 @@ if (fallen) {
     // After the speed, which would overwrite what it says, and before the
     // warnings, which must not be overwritten by it.
     pay(boot.goals);
-    if (newRule) status('souks now need supplies — read the notice, then press play');
+    if (newRule) status(t('souks now need supplies — read the notice, then press play'));
     if (emptied) {
-        const trouble = stats.population ? 'No house stands' : 'This town is empty';
-        status(`${trouble}. It falls after ${boot.fall.grace_days} days without people. Build homes, then press play.`);
+        const trouble = stats.population ? t('No house stands') : t('This town is empty');
+        status(t(':trouble. It falls after :days without people. Build homes, then press play.', {
+            trouble, days: daysText(boot.fall.grace_days),
+        }));
     }
 }
 paint();

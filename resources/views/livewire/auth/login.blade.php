@@ -9,45 +9,45 @@
              style="background:linear-gradient(#a9c8dd 0%, #c9d6d5 34%, #d9cfb4 62%, #ddcaa4 100%)"></div>
         <div class="absolute inset-0" style="background:linear-gradient(180deg,#0b090640,#0b0906cc)"></div>
 
-        <div class="absolute bottom-10 left-11 max-w-md">
+        <div class="absolute bottom-10 start-11 max-w-md">
             <p class="mb-2.5 font-display text-[30px] leading-tight text-parchment-bright">
-                The channel remembers who dug it.
+                {{ __('The channel remembers who dug it.') }}
             </p>
-            <p class="font-mono text-[10px] tracking-[.16em] text-dim">QASR AL-MALIH · SEASON 3</p>
+            <p class="font-mono text-[10px] tracking-[.16em] text-dim">{{ __('QASR AL-MALIH · SEASON 3') }}</p>
         </div>
     </div>
 
-    <div class="flex w-full flex-col justify-center px-8 lg:w-[412px] lg:flex-none lg:border-l lg:border-hairline lg:px-13">
+    <div class="flex w-full flex-col justify-center px-8 lg:w-[412px] lg:flex-none lg:border-s lg:border-hairline lg:px-13">
 
-        <h1 class="mb-2 font-display text-[32px] leading-tight text-parchment-bright">Return to the town</h1>
-        <p class="mb-8 text-[13px] text-muted">Your saves sync across devices.</p>
+        <h1 class="mb-2 font-display text-[32px] leading-tight text-parchment-bright">{{ __('Return to the town') }}</h1>
+        <p class="mb-8 text-[13px] text-muted">{{ __('Your saves sync across devices.') }}</p>
 
         <form wire:submit="login" class="flex flex-col gap-4">
             <label class="flex flex-col gap-2">
-                <span class="label-mono">Email</span>
+                <span class="label-mono">{{ __('Email') }}</span>
                 <input type="email" wire:model="email" autocomplete="email" required
                        class="border border-edge bg-ink px-3.5 py-3 text-sm text-parchment outline-none focus:border-gold">
                 @error('email') <span class="text-xs text-rust">{{ $message }}</span> @enderror
             </label>
 
             <label class="flex flex-col gap-2">
-                <span class="label-mono">Password</span>
+                <span class="label-mono">{{ __('Password') }}</span>
                 <input type="password" wire:model="password" autocomplete="current-password" required
                        class="border border-edge bg-ink px-3.5 py-3 text-sm text-parchment outline-none focus:border-gold">
                 @error('password') <span class="text-xs text-rust">{{ $message }}</span> @enderror
             </label>
 
             <label class="flex items-center gap-2 text-xs text-muted">
-                <input type="checkbox" wire:model="remember" class="accent-gold"> Stay signed in
+                <input type="checkbox" wire:model="remember" class="accent-gold"> {{ __('Stay signed in') }}
             </label>
 
             <button class="mt-2 bg-gold px-4 py-3.5 text-sm font-semibold text-ink hover:bg-gold-bright">
-                Continue
+                {{ __('Continue') }}
             </button>
         </form>
 
         <p class="mt-7 text-xs text-dim">
-            No account? <a href="{{ route('register') }}" class="text-gold hover:text-gold-bright">Start a new town</a>
+            {{ __('No account?') }} <a href="{{ route('register') }}" class="text-gold hover:text-gold-bright">{{ __('Start a new town') }}</a>
         </p>
     </div>
 </div>

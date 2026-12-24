@@ -5,9 +5,10 @@
 
 /* Palette and type lifted from the Claude Design mockup (Sultanate.dc.html). */
 @theme {
-    --font-sans: 'Archivo', ui-sans-serif, system-ui, sans-serif;
+    /* The Arabic face fills in the letters the Latin ones do not have. */
+    --font-sans: 'Archivo', 'IBM Plex Sans Arabic', ui-sans-serif, system-ui, sans-serif;
     --font-display: 'Amiri', ui-serif, Georgia, serif;
-    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+    --font-mono: 'IBM Plex Mono', 'IBM Plex Sans Arabic', ui-monospace, monospace;
 
     --color-ink: #100d09;
     --color-panel: #0b0906;
@@ -47,4 +48,21 @@
     letter-spacing: 0.14em;
     color: var(--color-dim);
     text-transform: uppercase;
+}
+
+/* Arabic letters join, which letter spacing breaks; and the small labels need a
+ * size up to be read. */
+[dir='rtl'] * {
+    letter-spacing: 0 !important;
+}
+
+[dir='rtl'] .label-mono {
+    font-size: 11px;
+    /* The Arabic face stands taller; the top bar is only so high. */
+    line-height: 1.2;
+}
+
+/* A fixed-width space leaves holes between Arabic words. */
+[dir='rtl'] {
+    --font-mono: 'IBM Plex Sans Arabic', 'Archivo', ui-sans-serif, sans-serif;
 }

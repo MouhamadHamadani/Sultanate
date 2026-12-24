@@ -29,9 +29,10 @@ export default defineConfig(({ command }) => ({
             ],
             refresh: true,
             fonts: [
-                bunny('Amiri', { weights: [400, 700], italics: true }),
+                bunny('Amiri', { weights: [400, 700], italics: true, subsets: ['latin', 'arabic'] }),
                 bunny('Archivo', { weights: [400, 500, 600, 700] }),
                 bunny('IBM Plex Mono', { weights: [400, 500] }),
+                bunny('IBM Plex Sans Arabic', { weights: [400, 500, 600, 700], subsets: ['arabic'] }),
             ],
         }),
         tailwindcss(),

@@ -1,5 +1,7 @@
+import { t } from './i18n.js';
+
 /**
- * Rank ladder and the fall rule. Pure functions, no imports, no Three.js, no
+ * Rank ladder and the fall rule. Pure functions, no Three.js, no
  * DOM — runs under plain node like grid.js and tick.js, so it is self-checked
  * headlessly by tests/js/progression.test.mjs.
  *
@@ -86,7 +88,7 @@ export function lockReason(placeable, peak, ranks) {
     if (isUnlocked(placeable, peak, ranks)) return null;
     const rung = ranks.find((r) => r.id === placeable.rank);
     // Only a config typo gets here without a rung; isUnlocked fails it closed.
-    return rung ? `Unlocks at ${rung.label} (${rung.min_pop} population)` : 'Locked';
+    return rung ? t('Unlocks at :rank (:n population)', { rank: rung.label, n: rung.min_pop }) : t('Locked');
 }
 
 /**
@@ -96,19 +98,19 @@ export function lockReason(placeable, peak, ranks) {
  */
 export function upgradeBlocker(grid, x, y, { treasury, peak, ranks, ruinedAt }) {
     const a = grid.anchorOf(x, y);
-    if (!a || !grid.placeableAt(a.cell)?.levels) return 'Cannot be upgraded';
+    if (!a || !grid.placeableAt(a.cell)?.levels) return t('Cannot be upgraded');
 
     const cost = grid.upgradeCost(a.cell);
-    if (cost === null) return 'Max level';
+    if (cost === null) return t('Max level');
 
     const locked = lockReason(grid.levels[grid.levelOf(a.cell) + 1], peak, ranks);
     if (locked) return locked;
 
     if (!grid.isWorking(a.x, a.y, ruinedAt)) {
-        return a.cell.type === 'residential' ? 'Needs water and a road' : 'No house in reach';
+        return a.cell.type === 'residential' ? t('Needs water and a road') : t('No house in reach');
     }
 
-    return treasury < cost ? 'Not enough coins' : null;
+    return treasury < cost ? t('Not enough coins') : null;
 }
 
 /**
