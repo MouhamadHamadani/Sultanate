@@ -1,6 +1,6 @@
 # v1 batch 9: tutorial town and launch
 
-2026-12-24. The last batch of v1. Status: **waiting for Mouhamad's approval.**
+2026-12-24. The last batch of v1. Status: **approved by Mouhamad, 2026-12-24.**
 
 ## Why
 
