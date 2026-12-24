@@ -450,5 +450,6 @@
     "Your password is changed. Sign in with it.": "تغيّرت كلمة المرور. سجّل الدخول بها.",
     "Reset your Sultanate password": "استعادة كلمة المرور في السلطنة",
     "Someone asked to reset the password of your Sultanate account.": "طُلبت استعادة كلمة المرور لحسابك في السلطنة.",
-    "The link works for :minutes minutes. If you did not ask for it, ignore this message.": "مدة صلاحية الرابط بالدقائق: :minutes. إن لم تطلبه فتجاهل هذه الرسالة."
+    "The link works for :minutes minutes. If you did not ask for it, ignore this message.": "مدة صلاحية الرابط بالدقائق: :minutes. إن لم تطلبه فتجاهل هذه الرسالة.",
+    "At Low tax the town would lose :n coins a day.": "خسارة البلدة اليومية بضريبة منخفضة: :n من العملات."
 }

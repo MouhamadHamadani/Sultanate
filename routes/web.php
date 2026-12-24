@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\SetLocale;
+use App\Http\Controllers\ClientErrorController;
 use App\Http\Controllers\TownSaveController;
 use App\Livewire\Auth\ForgotPassword;
 use App\Livewire\Auth\Login;
@@ -29,6 +30,7 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', TownDashboard::class)->name('dashboard');
+    Route::post('/api/client-error', ClientErrorController::class)->middleware('throttle:10,1')->name('client-error');
     Route::get('/leaderboard', Leaderboard::class)->name('leaderboard');
 
     // The only non-Livewire authenticated page. Everything inside it is the

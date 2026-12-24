@@ -31,6 +31,36 @@
 
     <script type="application/json" id="sultanate-boot">@json($boot)</script>
 
+    {{-- Before the game loads, so that a script which fails to load or start is
+         reported too. A few a page are enough to find the fault. --}}
+    <script>
+        (function () {
+            var left = 5;
+            window.sultanateReport = function (message, where) {
+                if (left-- <= 0) return;
+                fetch(@json(route('client-error')), {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    keepalive: true,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                    },
+                    body: JSON.stringify({ message: String(message), where: String(where || ''), town: {{ $town->id }} }),
+                }).catch(function () {});
+            };
+            addEventListener('error', function (e) {
+                var source = e.target && (e.target.src || e.target.href);
+                sultanateReport(e.message || 'failed to load', e.filename ? e.filename + ':' + e.lineno : source);
+            }, true);
+            addEventListener('unhandledrejection', function (e) {
+                var reason = e.reason || {};
+                sultanateReport(reason.message || reason, reason.stack);
+            });
+        })();
+    </script>
+
     @vite(['resources/js/game/main.js'])
 </head>
 <body class="overflow-hidden bg-ink font-sans text-parchment">

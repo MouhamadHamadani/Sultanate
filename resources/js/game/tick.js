@@ -514,3 +514,10 @@ export function diagnose(grid, K) {
 
     return { ...worst, quarter: names[worst.quarter], message };
 }
+
+/** Coins a day a town with a city hall would be short at Low tax; 0 when it would not. */
+export function lowTaxLoss(grid, stats, K) {
+    const day = tick(grid, { ...stats, taxLevel: 'low' }, K);
+
+    return Math.max(0, day.upkeep - day.income);
+}

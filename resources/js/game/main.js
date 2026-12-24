@@ -7,7 +7,7 @@
  */
 import { Grid } from './grid.js';
 import {
-    tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare, taxSetting,
+    tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare, taxSetting, lowTaxLoss,
     graceLeft, supplyRow, supplyNotice, trimRows, demandLine, demandNotice, slowedText, taxText, daysText,
 } from './tick.js';
 import {
@@ -200,7 +200,9 @@ const saver = createSaver({
         // After the land's, which this adds its own price back onto.
         return Object.assign(body, research.fields(body));
     },
-    onStatus: ({ ok, at, error, reply }) => {
+    onStatus: ({ ok, at, error, reply, fatal }) => {
+        // Saving has stopped for good: the server's log should know.
+        if (fatal) window.sultanateReport?.(`autosave stopped: ${error}`, 'save.js');
         // The fall is stored, so this session is done saving: the server refuses
         // any later write to a fallen town. Stopping here, not right after
         // flush(), is what lets a save that failed, or an ordinary one that was
@@ -453,6 +455,12 @@ function paintHall() {
         // Short enough not to wrap, so Demolish below does not move by the day.
         ...grid.demands(asked(), K.ruined_at).map((d) => [d.label, t(':reached of :n houses', { reached: d.reached, n: d.homes })]),
     ]));
+
+    // Said before Low is chosen, as well as once it is.
+    const short = hud('low-tax') && lowTaxLoss(grid, today(), K);
+    if (hud('low-tax')) {
+        hud('low-tax').textContent = short ? t('At Low tax the town would lose :n coins a day.', { n: num(short) }) : '';
+    }
 
     const chosen = taxSetting(grid, K, taxLevel).id;
     document.querySelectorAll('[data-tax]').forEach((btn) => {
@@ -765,6 +773,7 @@ function paintInspector() {
     const seat = !p?.hall ? '' : `${fallen ? '' : `<div class="border-b border-hairline px-4 py-3">
             <div class="label-mono mb-2">${t('Tax')}</div>
             <div class="flex flex-col gap-1.5">${taxButtons()}</div>
+            <p data-hud="low-tax" class="mt-2 h-9 overflow-hidden text-[11px] leading-snug text-rust"></p>
         </div>`}
         <div data-hud="census" class="grid grid-cols-2 gap-px border-b border-hairline bg-hairline"></div>`;
 
