@@ -22,6 +22,10 @@
         <h1 class="mb-2 font-display text-[32px] leading-tight text-parchment-bright">{{ __('Return to the town') }}</h1>
         <p class="mb-8 text-[13px] text-muted">{{ __('Your saves sync across devices.') }}</p>
 
+        @if (session('status'))
+            <p class="mb-5 border border-edge bg-panel px-4 py-3 text-[13px] text-parchment" role="status">{{ session('status') }}</p>
+        @endif
+
         <form wire:submit="login" class="flex flex-col gap-4">
             <label class="flex flex-col gap-2">
                 <span class="label-mono">{{ __('Email') }}</span>
@@ -45,6 +49,8 @@
                 {{ __('Continue') }}
             </button>
         </form>
+
+        <a href="{{ route('password.request') }}" class="mt-4 text-xs text-dim hover:text-gold">{{ __('Forgot your password?') }}</a>
 
         <p class="mt-7 text-xs text-dim">
             {{ __('No account?') }} <a href="{{ route('register') }}" class="text-gold hover:text-gold-bright">{{ __('Start a new town') }}</a>

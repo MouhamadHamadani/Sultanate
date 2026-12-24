@@ -435,5 +435,20 @@
     "Found your city": "أسّس مدينتك",
     "Keep practising": "تابع التدريب",
     "Turn your tablet sideways, or use a bigger screen.": "أدِر الجهاز اللوحي أفقيًا، أو استخدم شاشة أكبر.",
-    "Back to your towns": "عُد إلى بلداتك"
+    "Back to your towns": "عُد إلى بلداتك",
+    "Forgot your password?": "نسيت كلمة المرور؟",
+    "If that address has an account, a link is on its way.": "إن كان لهذا العنوان حساب، فالرابط في طريقه إليه.",
+    "We will email you a link to choose a new one.": "سنرسل إلى بريدك رابطًا لاختيار كلمة جديدة.",
+    "Send the link": "أرسل الرابط",
+    "Back to sign in": "عُد إلى تسجيل الدخول",
+    "Choose a new password": "اختر كلمة مرور جديدة",
+    "New password": "كلمة المرور الجديدة",
+    "New password, again": "كلمة المرور الجديدة مرة أخرى",
+    "Save the password": "احفظ كلمة المرور",
+    "Send a new link": "أرسل رابطًا جديدًا",
+    "This link is wrong or too old. Ask for a new one.": "هذا الرابط غير صحيح أو انتهت صلاحيته. اطلب رابطًا جديدًا.",
+    "Your password is changed. Sign in with it.": "تغيّرت كلمة المرور. سجّل الدخول بها.",
+    "Reset your Sultanate password": "استعادة كلمة المرور في السلطنة",
+    "Someone asked to reset the password of your Sultanate account.": "طُلبت استعادة كلمة المرور لحسابك في السلطنة.",
+    "The link works for :minutes minutes. If you did not ask for it, ignore this message.": "مدة صلاحية الرابط بالدقائق: :minutes. إن لم تطلبه فتجاهل هذه الرسالة."
 }
