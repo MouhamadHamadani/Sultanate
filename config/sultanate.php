@@ -833,11 +833,11 @@ return [
          * payload — one value, so the loop and the server's idea of "how many
          * days can have passed" cannot disagree.
          *
-         * 40 s, chosen by the owner on 2026-12-24: 2 s and then 20 s both
-         * played too fast. Every rule counts days, so this slows them all
+         * 60 s, chosen by the owner on 2026-12-24: 2 s, 20 s and then 40 s
+         * all played too fast. Every rule counts days, so this slows them all
          * alike and needs no other figure changed.
          */
-        'ms_per_day' => 40000,
+        'ms_per_day' => 60000,
 
         'tax_per_watered_home' => 10,
         'residents_per_home' => 12,

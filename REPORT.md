@@ -491,7 +491,7 @@ server-side peak is at least `min_peak`. Otherwise the flag is ignored and the
 save is an ordinary one — a 4xx here would be fatal to the client.
 
 - **An empty town opens paused.** A survival town that is already empty, and has
-  peaked high enough to fall, would be lost within 200 seconds of being
+  peaked high enough to fall, would be lost within 300 seconds of being
   opened at 1×. It opens with the clock stopped and a status line saying so;
   building works while paused, and the player starts the clock. In play, the
   status line gives the days left when a town first empties.
@@ -575,7 +575,7 @@ posted layout against its treasury or its rank, and the server does not replay
 the sim. "Tamper-resistant" here means "bounded by the ceilings", not "proved".
 Offline time counts toward the ceilings, so the bound is elapsed time plus the
 posted layout: the boards are bounded, not cheat-proof.
-Day length is `config('sultanate.tick.ms_per_day')` (40000) because the server now
+Day length is `config('sultanate.tick.ms_per_day')` (60000) because the server now
 needs the same number the loop uses.
 
 ### Building levels
@@ -905,10 +905,12 @@ The strike and the day count are saved together, so each strike happens once.
 
 **Day and night** is look only, and one cycle is one game day (changed
 2026-12-24: it was six, which left the sky out of step with the day number). The
-day starts at midnight; a clock under the town's name shows the hour, from the
-part of the day that has passed (`sky.js`). Night runs from about 19:30 to 05:00,
-dark and blue, and lighter while the game runs at 8x, where a day lasts five
-seconds. Houses with water and a road light their windows and a door lantern;
+day starts at midnight; a clock under the town's name shows the time in
+ten-minute steps, from the part of the day that has passed (`sky.js`). The sun
+crosses at a steady pace from 05:00 to 19:00 and the moonlight takes the same
+road back (it used to swing round the town in about two seconds at dusk). Night runs from about 19:30 to 05:00,
+dark and blue, and lighter while the game runs at 8x, where a day lasts seven and a
+half seconds. Houses with water and a road light their windows and a door lantern;
 dry, roadless and ruined ones stay dark. The time of day is not saved with the
 town: the browser keeps it (`localStorage`), and a new browser starts the day at
 midnight. No rule reads any of it. After a sandstorm the view is hazed for that
@@ -1103,8 +1105,8 @@ moved, so every payback figure in this section stands.
 | after, any size | day 30 | day 122 | day 296 | day 585 |
 
 That was 1, 4, 10 and 20 minutes of clock time at 1×, with 2-second days; with
-the 40-second days set on 2026-12-24 it is about 20 minutes, 1 hour 20,
-3 hours 20 and 6 hours 30. The cap alone sets the pace,
+the 60-second days set on 2026-12-24 it is about 30 minutes, 2 hours,
+5 hours and 10 hours. The cap alone sets the pace,
 so **money stops binding**: tax is per house and the longer climb is long, and the
 scripted player sits on hundreds of thousands of coins by 1,000 people. It also
 means large plots no longer fill more slowly than small ones once a town is
@@ -1858,7 +1860,7 @@ verified", items 5 and 6.
 | **The English sentence is the key** | Existing pages and tests stay as they were, and there is one Arabic file for PHP and the game. |
 | **No translation library** | Laravel's own, plus a 30-line `t()`. |
 | **0–9 digits in Arabic** | Common in the region, and the game is full of figures. |
-| **A day is 40 seconds, not 2** | The owner's choice. At 2 s the whole climb took 20 minutes, and 20 s was still quick to play; rules count days, so nothing else was retuned. |
+| **A day is 60 seconds, not 2** | The owner's choice. At 2 s the whole climb took 20 minutes; 20 s and then 40 s were still quick to play. Rules count days, so nothing else was retuned. |
 | **Research costs points and coins and takes days** | The owner's choice. Points come from school and library; a tech tree, not a list. |
 | **The server counts research points** | The client counting and the server capping adds a number to cheat with and a limit to get wrong. |
 | **Four straight branches** | Readable at 1024 px; nothing locks out another. |

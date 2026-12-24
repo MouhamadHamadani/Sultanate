@@ -4,7 +4,7 @@
  *   node tests/js/sky.test.mjs
  */
 import assert from 'node:assert/strict';
-import { skyAt, hourAt, resumeAt } from '../../resources/js/game/sky.js';
+import { skyAt, clockAt, resumeAt } from '../../resources/js/game/sky.js';
 
 const at = (hour, options) => skyAt(hour / 24, options);
 const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -36,11 +36,20 @@ samples.forEach((s, i) => {
     channels(next.sky[0]).forEach((c, k) => assert.ok(Math.abs(c - channels(s.sky[0])[k]) < 12, `sky jumps at ${i}`));
 });
 
+// The sun never whips round or drops all at once: at most this much in an hour.
+for (let q = 0; q < 96; q++) {
+    const [a, b] = [skyAt(q / 96), skyAt((q + 1) / 96)];
+    assert.ok(Math.abs(b.azimuth - a.azimuth) * 4 < 0.15, `sun swings at ${q / 4}h`);
+    assert.ok(Math.abs(b.height - a.height) * 4 < 10, `sun drops at ${q / 4}h`);
+}
+
 // Sand in the air does not turn night into day.
 assert.equal(at(12, { haze: true }).sky[0], '#c2a87e');
 assert.ok(light(at(0, { haze: true }).sky[0]) < light(at(12, { haze: true }).sky[0]) / 2, 'hazy night stays dark');
 
-assert.deepEqual([0, 0.5, 0.9999, 1, 39.75].map(hourAt), [0, 12, 23, 0, 18]);
+// The clock, in steps of ten game minutes.
+assert.deepEqual([0, 0.5, 0.9999, 1, 39.75].map(clockAt), ['00:00', '12:00', '23:50', '00:00', '18:00']);
+assert.deepEqual([9, 10, 399].map((minute) => clockAt((minute + 0.5) / 1440)), ['00:00', '00:10', '06:30']);
 
 // A reload keeps the time of the same day; anything else starts at midnight.
 assert.equal(resumeAt({ day: 7, at: 30000 }, 7, 40000), 30000);

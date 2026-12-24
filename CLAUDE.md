@@ -292,7 +292,7 @@ the §10 decisions log; the numbers themselves are all in `config/sultanate.php`
   flight. The empty-day counter is **not persisted**: reloading during the grace
   days postpones the fall. A town that is **already empty when opened** and could
   fall boots paused with a warning (`emptyAtBoot` in `progression.js`): at 1x the
-  grace days last 200 seconds (ten when this was built, at 2 s a day).
+  grace days last 300 seconds (ten when this was built, at 2 s a day).
 - **`SaveCeilings` clamps; it never rejects — and that is the rule for any new
   save limit.** `save.js` treats every 4xx as fatal and stops autosaving, so a
   rejection on a bad estimate (a throttled tab, a clock skew, a top-speed
@@ -310,7 +310,7 @@ the §10 decisions log; the numbers themselves are all in `config/sultanate.php`
   because an honest client re-posts its peak after the town shrinks and clamping
   those would flood the log. "Cannot be inflated" is true only in the sense of the
   ceilings — a rate and a size bound, not proof.
-- **Day length lives in config**: `tick.ms_per_day` (40000 since 2026-12-24; the
+- **Day length lives in config**: `tick.ms_per_day` (60000 since 2026-12-24; the
   save tests pin 2000 so they can post many days at once). `main.js` reads it from
   the boot payload; the server needs the same number for the tick ceiling.
 - **Files to know:** `resources/js/game/progression.js` (new, pure),
@@ -490,7 +490,7 @@ Branch `v1-batch-8-events-day-night`. Rules in `REPORT.md` §6 ("Events and
 day/night"), figures in §7, open items in §11 (8a–8k); design in
 `docs/superpowers/specs/2026-12-24-v1-batch-8-events-day-night-design.md`.
 
-- **A day is 40 seconds.**
+- **A day is 60 seconds.**
 - **Robbers and sandstorms** from Town rank, warned 3 days ahead. All of it is
   `events.js` (pure), from the town's id, so never use `Math.random` there.
   `main.js` calls `strike` between `advanceDecay` and `tick`.
@@ -500,7 +500,7 @@ day/night"), figures in §7, open items in §11 (8a–8k); design in
 - **State:** `events_from` (server) and `boarded_for` (client, post it every
   save). The server checks no strike.
 - **Day and night** is `sky.js`, look only: one cycle per game day, from
-  midnight, with a clock in the top bar. The part of the day that has passed is
+  midnight, with a clock (ten-minute steps) in the top bar. The part of the day that has passed is
   kept by the browser, not the save. A primitive marked `lamp` in `buildings.js`
   glows after dark.
 - `scripts/pacing.mjs [seed ...]` plays events; it takes one map per run, so

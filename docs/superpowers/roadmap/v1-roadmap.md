@@ -124,8 +124,8 @@ is merged by Mouhamad.
    minutes. Level upgrades already open by rank, so research unlocks only new
    things (my call).
    Settled with Mouhamad on 2026-12-24: a tech tree; schools and a new library
-   make the points; the wait is game days; a day is 20 seconds (40 since
-   2026-12-24, batch 8). Spec:
+   make the points; the wait is game days; a day is 20 seconds (60 since
+   2026-12-24, after batch 8). Spec:
    `specs/2026-12-24-v1-batch-7-research-design.md`. Built, and checked in a
    browser on 2026-12-24 (`REPORT.md` §9 item 9). A university is left for later.
 8. **Events and day/night.** Events and the visual clock, in that order.

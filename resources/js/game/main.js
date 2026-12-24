@@ -20,7 +20,7 @@ import { createSaver, resumeSave } from './save.js';
 import { createClaims } from './goals.js';
 import { createPurchase } from './land.js';
 import { boardPrice, boardUp, exposed, forecast, lastEvent, nextEvent, slowFactor, strike, warningLines } from './events.js';
-import { hourAt, resumeAt, skyAt } from './sky.js';
+import { clockAt, resumeAt, skyAt } from './sky.js';
 import { blocker, createResearch, effectsOf, pointsPerDay } from './research.js';
 import { treeHtml } from './tree.js';
 import { num, setWords, t } from './i18n.js';
@@ -247,7 +247,7 @@ const storedTime = () => {
     try { return JSON.parse(localStorage.getItem(TIME_KEY)); } catch { return null; }
 };
 let accumulator = resumeAt(storedTime(), stats.tick_count, MS_PER_TICK);
-let shownHour = null;
+let shownTime = null;
 // The night is lighter at the fastest speed, also once it is paused.
 let softNight = false;
 
@@ -259,9 +259,8 @@ const keepTime = () => {
 window.addEventListener('pagehide', keepTime);
 
 function paintClock() {
-    shownHour = hourAt(accumulator / MS_PER_TICK);
-    const time = `${String(shownHour).padStart(2, '0')}:00`;
-    hud('clock').textContent = `${t('DAY :n', { n: stats.tick_count })} · ${time}`;
+    shownTime = clockAt(accumulator / MS_PER_TICK);
+    hud('clock').textContent = `${t('DAY :n', { n: stats.tick_count })} · ${shownTime}`;
 }
 
 function paint() {
@@ -1620,7 +1619,7 @@ function frame(now) {
 
     // The day/night clock runs between days too, and stops with them.
     const time = accumulator / MS_PER_TICK;
-    if (hourAt(time) !== shownHour) {
+    if (clockAt(time) !== shownTime) {
         paintClock();
         keepTime();
     }
