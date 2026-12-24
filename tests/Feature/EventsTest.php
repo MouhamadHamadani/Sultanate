@@ -46,9 +46,9 @@ class EventsTest extends TestCase
         return json_decode($m[1], true, 512, JSON_THROW_ON_ERROR);
     }
 
-    public function test_a_save_from_a_village_starts_the_clock(): void
+    public function test_a_save_from_a_town_starts_the_clock(): void
     {
-        $town = $this->town(41, 100);
+        $town = $this->town(41, 300);
         $reply = $this->save($town);
 
         $this->assertSame(71, $town->refresh()->state['events_from'] ?? null);
@@ -57,7 +57,7 @@ class EventsTest extends TestCase
 
     public function test_the_clock_is_set_once(): void
     {
-        $town = $this->town(41, 100);
+        $town = $this->town(41, 300);
         $this->save($town);
         $town->update(['tick_count' => 50]);
         $this->save($town);
@@ -65,9 +65,9 @@ class EventsTest extends TestCase
         $this->assertSame(71, $town->refresh()->state['events_from']);
     }
 
-    public function test_a_hamlet_has_none(): void
+    public function test_a_village_has_none(): void
     {
-        $town = $this->town(41, 99);
+        $town = $this->town(41, 299);
         $reply = $this->save($town);
 
         $this->assertArrayNotHasKey('events_from', $town->refresh()->state);
@@ -85,7 +85,7 @@ class EventsTest extends TestCase
 
     public function test_the_client_cannot_move_it_and_keeps_its_boards(): void
     {
-        $town = $this->town(41, 100);
+        $town = $this->town(41, 300);
         $this->save($town);
         $this->save($town, ['state' => ['events_from' => 1, 'boarded_for' => 75, 'tax_level' => 'normal']]);
 

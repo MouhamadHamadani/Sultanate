@@ -547,8 +547,8 @@ return [
             'radius' => 2,
             'role' => 'order',
             'group' => 'services',
-            // Village, where events begin, so a town can shelter from the first
-            // sandstorm: its palms break the wind over the houses it reaches.
+            // Village, a rank before events begin, so a town can shelter from the
+            // first sandstorm: its palms break the wind over the houses it reaches.
             'rank' => 'village',
             'protects' => 'sandstorm',
             // Palms and herb beds scattered inside a low wall — no entrance,
@@ -736,8 +736,9 @@ return [
     ],
 
     /*
-     * Events: robbers and sandstorms, taking turns, from the rank `rank`. All of
-     * it is worked out in the browser from the town's id and the day
+     * Events: robbers and sandstorms, taking turns, from the rank `rank`. Town,
+     * not Village: a village earns about 20 coins a day, and could neither board
+     * up nor buy a watchtower before going into debt. All of it is worked out in the browser from the town's id and the day
      * (resources/js/game/events.js); the server only sets `state.events_from`,
      * the earliest day of the first one.
      *
@@ -754,12 +755,12 @@ return [
      *                  share of houses still exposed
      */
     'events' => [
-        'rank' => 'village',
+        'rank' => 'town',
         'calm_days' => 30,
         'every_days' => 30,
         'spread_days' => 9,
         'warning_days' => 3,
-        'board_share' => 0.25,
+        'board_share' => 0.1,
         'loot_days' => 3,
         'wreck_one_in' => 5,
         'damage' => 140,

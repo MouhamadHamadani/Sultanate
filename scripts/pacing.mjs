@@ -8,7 +8,7 @@
  * project would finish for the same player and fails when the twelfth falls
  * outside `RESEARCH_DAYS`.
  *
- *     node scripts/pacing.mjs
+ *     node scripts/pacing.mjs [seed ...]
  *
  * The player: hamlet placeables at the default tier, never upgrades. North to
  * south it lays bands of road / houses / channel / houses (the next road is
@@ -25,6 +25,11 @@
  * reaches at least two more houses than any free cell does, or no free cell
  * reaches any. The tax setting is Normal.
  *
+ * From its first event it gets ready during each warning: it boards up for a
+ * sandstorm when it can pay, and against robbers buys watchtowers until no house
+ * is left outside their reach. It clears and rebuilds what a strike wrecked
+ * before it buys anything else.
+ *
  * It buys one plot at a time together with everything that plot needs first, or
  * nothing until it can afford all of it. A plot that river or hill cuts off from
  * the column or from its well, or lies under, is left empty, and so is one whose
@@ -37,12 +42,14 @@ import { fileURLToPath } from 'node:url';
 import { Grid } from '../resources/js/game/grid.js';
 import { tick, advanceDecay, taxSetting } from '../resources/js/game/tick.js';
 import { activeNeeds, isUnlocked } from '../resources/js/game/progression.js';
+import { boardPrice, boardUp, exposed, nextEvent, slowFactor, strike } from '../resources/js/game/events.js';
 
 const cwd = fileURLToPath(new URL('..', import.meta.url));
 const php = (code) => JSON.parse(execFileSync('php', ['-r', code], { cwd }));
 
 const config = php("echo json_encode(require 'config/sultanate.php');");
-const { placeables, sizes, ranks, tick: K, world: W } = config;
+const { placeables, sizes, ranks, tick: K, world: W, events: E } = config;
+const EVENTS_AT = ranks.find((r) => r.id === E.rank).min_pop;
 
 // The city hall and whatever meets a demand.
 const CIVIC = Object.keys(placeables).filter((id) => placeables[id].hall || placeables[id].meets);
@@ -59,7 +66,7 @@ const groundFor = (seed) => php(`
     ]);
 `);
 
-const SEEDS = [1, 2, 3];
+const SEEDS = process.argv.length > 2 ? process.argv.slice(2).map(Number) : [1, 2, 3];
 
 // Population -> the day the scripted player should reach it, on every map.
 const TARGETS = { 100: 30, 300: 120, 600: 300, 1000: 600 };
@@ -70,7 +77,7 @@ const RESEARCH_DAYS = [500, 900]; // when the last project should finish
 const ORDER_KEPT = 60;
 const BAND = 4; // rows per band: road, houses, channel, houses
 
-function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLevel = 'normal' } = {}) {
+function play({ seed, terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLevel = 'normal' } = {}) {
     const grid = new Grid({
         w: W.map, h: W.map, placeables, sizes, defaultSize: config.default_size,
         world: { terrain, block: W.block, owned, bought: 0, priceStep: W.price_step, riverReach: W.river_reach },
@@ -138,6 +145,74 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
         return at;
     }
 
+    // A house may make way, at the price of one and a half reached.
+    const makeWay = (p) => {
+        if (grid.isFree(p.x, p.y)) return 0;
+        return grid.at(p.x, p.y).type === 'residential' ? 1500 : Infinity;
+    };
+
+    /** Place a building the coins cover, demolishing the house in its way; returns its price. */
+    function buyAt(tool, at) {
+        const cost = grid.costOf(tool);
+        if (grid.at(at.x, at.y).type === 'residential') {
+            grid.clear(at.x, at.y);
+            demolished++;
+        }
+        assert(grid.place(at.x, at.y, tool), `could not place ${tool} at ${at.x},${at.y}`);
+        stats.treasury -= cost;
+
+        return cost;
+    }
+
+    let eventsFrom = null;
+    let boardedFor = null;
+    let peak = 0;
+    const events = { robbers: 0, sandstorm: 0, stolen: 0, damaged: 0, wrecked: 0, boards: 0, towers: 0, rebuilt: 0 };
+
+    /**
+     * Get ready for the event announced this morning, if any. True while it is
+     * still saving for it, and buys nothing else.
+     */
+    function prepare() {
+        const event = nextEvent(seed, eventsFrom, stats.tick_count, E);
+        if (!event || event.day - stats.tick_count > E.warning_days) return false;
+
+        if (event.kind === 'sandstorm') {
+            const bare = exposed(grid, event, K.ruined_at, boardedFor);
+            if (!bare.length) return false;
+
+            const had = stats.treasury;
+            boardedFor = boardUp(stats, boardPrice(grid, bare, E), event.day, boardedFor);
+            events.boards += had - stats.treasury;
+            return boardedFor !== event.day;
+        }
+
+        for (;;) {
+            const bare = exposed(grid, event, K.ruined_at);
+            if (!bare.length) return false;
+            if (stats.treasury < grid.costOf('watchtower')) return true;
+
+            const at = site(houseCells, placeables.watchtower.radius, grid.shelter('robbers'), bare, { price: makeWay, least: 1 });
+            if (!at) return false;
+            events.towers += buyAt('watchtower', at);
+        }
+    }
+
+    /** Clear and rebuild the rubble a strike left. False while it cannot pay. */
+    function repair() {
+        for (const h of grid.homes(K.ruined_at).filter((h) => h.ruined)) {
+            const cost = grid.costOf('housing');
+            if (stats.treasury < cost) return false;
+
+            grid.clear(h.x, h.y);
+            assert(grid.place(h.x, h.y, 'housing'), `could not rebuild at ${h.x},${h.y}`);
+            stats.treasury -= cost;
+            events.rebuilt += cost;
+        }
+
+        return true;
+    }
+
     /**
      * The city hall once it unlocks, then one demand building at a time until
      * every served house is reached. 'built', 'saving' (buy nothing else first),
@@ -145,38 +220,24 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
      */
     function buildCivic() {
         const buy = (tool, at) => {
-            const cost = grid.costOf(tool);
-            if (stats.treasury < cost) return 'saving';
+            if (stats.treasury < grid.costOf(tool)) return 'saving';
 
-            if (grid.at(at.x, at.y).type === 'residential') {
-                grid.clear(at.x, at.y);
-                demolished++;
-            }
-            assert(grid.place(at.x, at.y, tool), `could not place ${tool} at ${at.x},${at.y}`);
-            stats.treasury -= cost;
-            civicBuilt += cost;
+            civicBuilt += buyAt(tool, at);
             return 'built';
         };
 
-        if (!grid.hall() && isUnlocked(placeables.city_hall, stats.population, ranks)) {
+        if (!grid.hall() && isUnlocked(placeables.city_hall, peak, ranks)) {
             // Its ground does not matter: the far end, out of the way.
             return buy('city_hall', houseCells.findLast((p) => grid.isFree(p.x, p.y)));
         }
 
-        for (const need of meet ? activeNeeds(placeables, stats.population, ranks) : []) {
+        for (const need of meet ? activeNeeds(placeables, peak, ranks) : []) {
             const reached = grid._demandMask(need);
             const missed = grid.homes().filter((h) => h.served && !reached[grid.idx(h.x, h.y)]);
             if (!missed.length) continue;
 
             const tool = CIVIC.find((id) => placeables[id].meets === need);
-            const at = site(houseCells, placeables[tool].radius, reached, missed, {
-                // A house may make way, at the price of one and a half reached.
-                price: (p) => {
-                    if (grid.isFree(p.x, p.y)) return 0;
-                    return grid.at(p.x, p.y).type === 'residential' ? 1500 : Infinity;
-                },
-                least: 1,
-            });
+            const at = site(houseCells, placeables[tool].radius, reached, missed, { price: makeWay, least: 1 });
             assert(at, `no ${tool} site reaches the house at ${missed[0].x},${missed[0].y}`);
             return buy(tool, at);
         }
@@ -235,11 +296,11 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
         // A watchtower first if this house would take order under the line.
         const ordered = grid.coverage('order');
         const bare = (p) => !ordered[grid.idx(p.x, p.y)];
-        const exposed = grid.homes().filter(bare);
-        if (bare(plot) && 100 - K.order_penalty_per_uncovered * (exposed.length + 1) < ORDER_KEPT) {
+        const unwatched = grid.homes().filter(bare);
+        if (bare(plot) && 100 - K.order_penalty_per_uncovered * (unwatched.length + 1) < ORDER_KEPT) {
             // Nowhere else left: the tower takes this plot.
             const others = plots.filter((p) => p !== plot && !taken(p));
-            const best = site(others, placeables.watchtower.radius, ordered, [...exposed, plot]) ?? plot;
+            const best = site(others, placeables.watchtower.radius, ordered, [...unwatched, plot]) ?? plot;
             buys.push([best.x, best.y, 'watchtower']);
         }
 
@@ -299,16 +360,32 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
     const civicCount = (id) => grid.cells.filter((c) => grid.placeableAt(c) === placeables[id]).length;
     const civicUpkeep = () => CIVIC.reduce((sum, id) => sum + civicCount(id) * grid.upkeepOf(id), 0);
     while (stats.tick_count < MAX_DAYS && stats.population < MILESTONES.at(-1)) {
-        for (;;) {
-            const civic = buildCivic();
-            if (civic === 'saving' || (!civic && !buildNext())) break;
+        if (!prepare() && repair()) {
+            for (;;) {
+                const civic = buildCivic();
+                if (civic === 'saving' || (!civic && !buildNext())) break;
+            }
+            prepare(); // the plots just bought may stand bare
         }
 
         const before = stats.population;
         advanceDecay(grid, K);
-        // This player never loses anyone, so the peak is the population.
-        const needs = activeNeeds(placeables, before, ranks);
-        const day = tick(grid, { ...stats, peak: before, needs, taxLevel }, K);
+        const event = nextEvent(seed, eventsFrom, stats.tick_count, E);
+        const struck = event?.day === stats.tick_count + 1
+            ? strike(grid, event, { townId: seed, K, E, treasury: stats.treasury, boardedFor })
+            : null;
+        if (struck) {
+            stats.treasury -= struck.stolen;
+            events[event.kind]++;
+            events.stolen += struck.stolen;
+            events.damaged += struck.damaged;
+            events.wrecked += struck.wrecked.length;
+        }
+        const eventFactor = slowFactor(grid, {
+            townId: seed, from: eventsFrom, tickCount: stats.tick_count, harm: true, K, E, boardedFor,
+        });
+        const needs = activeNeeds(placeables, peak, ranks);
+        const day = tick(grid, { ...stats, peak, needs, taxLevel, eventFactor }, K);
         taxed += day.income;
         groveUpkeep += groves * grid.upkeepOf('date_grove');
         civicPaid += civicUpkeep();
@@ -323,17 +400,23 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
             tick_count: day.tick_count,
         };
 
+        peak = Math.max(peak, stats.population);
+        if (eventsFrom === null && peak >= EVENTS_AT) eventsFrom = stats.tick_count + E.calm_days;
+
         // The player's promises: never in debt, every souk supplied, every house
-        // watered, roaded and taxed, order kept.
+        // watered, roaded and, unless damaged, taxed; order kept. Only a strike,
+        // and the rubble it leaves, may cost people.
         // Only judged for the run held to the targets; the others report it.
         if (meet && taxLevel === 'normal') assert(stats.treasury >= 0, `in debt (${stats.treasury}) on day ${day.tick_count}`);
         lowest = Math.min(lowest, stats.treasury);
         assert(grid.sources('tax').every((s) => grid.isFed(s.x, s.y)), `unfed souk on day ${day.tick_count}`);
-        assert.equal(day.water_pct, 100);
-        assert.equal(day.served, grid.homes().length);
-        assert.equal(day.income, day.served * Math.round(K.tax_per_watered_home * taxSetting(grid, K, taxLevel).tax));
+        const standing = grid.homes(K.ruined_at).filter((h) => !h.ruined);
+        const sound = standing.filter((h) => !h.decay).length;
+        assert.equal(day.served, standing.length);
+        assert.equal(day.income, sound * Math.round(K.tax_per_watered_home * taxSetting(grid, K, taxLevel).tax));
         assert(day.order_level >= ORDER_KEPT, `order ${day.order_level} on day ${day.tick_count}`);
-        assert(day.population >= before && day.population <= day.capacity, `population on day ${day.tick_count}`);
+        assert(struck || standing.length < grid.homes().length
+            || (day.population >= before && day.population <= day.capacity), `population on day ${day.tick_count}`);
 
         for (const m of MILESTONES) {
             if (!reached[m] && stats.population >= m) {
@@ -357,6 +440,7 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
         grid, stats, reached, taxed, lowest, unmetDays, demolished, days,
         groveSpend: { build: groves * grid.costOf('date_grove'), upkeep: groveUpkeep },
         civicSpend: { build: civicBuilt, upkeep: civicPaid },
+        events,
     };
 }
 
@@ -403,8 +487,8 @@ const rewards = config.goals.reduce((sum, goal) => sum + goal.reward.coins, 0);
 
 const misses = [];
 for (const seed of SEEDS) {
-    const ground = groundFor(seed);
-    const { grid, stats, reached, taxed, lowest, unmetDays, demolished, groveSpend, civicSpend, days } = play(ground);
+    const ground = { seed, ...groundFor(seed) };
+    const { grid, stats, reached, taxed, lowest, unmetDays, demolished, groveSpend, civicSpend, days, events } = play(ground);
     const [x0, y0, x1, y1] = ground.square;
     let blocked = 0;
     for (let y = y0; y < y1; y++) {
@@ -438,6 +522,9 @@ for (const seed of SEEDS) {
     }
     console.log(`Days with a demand unmet: ${unmetDays}. Houses demolished to make room: ${demolished}.`);
     console.log(`Never in debt: the treasury ends no day below ${lowest}.`);
+    console.log(`Events: ${events.robbers} robberies and ${events.sandstorm} sandstorms; ${events.stolen} coins stolen, `
+        + `${events.damaged} houses damaged, ${events.wrecked} wrecked; ${events.boards} coins boarding up, `
+        + `${events.towers} on watchtowers against robbers, ${events.rebuilt} rebuilding.`);
     console.log(`Goal rewards ${rewards} of ${taxed} tax: ${(100 * rewards / taxed).toFixed(1)}%.`);
     const studied = studies(days);
     console.log(`Research finished on day: ${studied.map(([id, day]) => `${id} ${day}`).join(', ')}.`);

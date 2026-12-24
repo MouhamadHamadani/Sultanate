@@ -8,6 +8,13 @@ A town that has water, roads and souks has little left to watch for. Events give
 the player something to prepare for and break up the long climb. The day/night
 cycle is for the look of the town.
 
+## Changed while building
+
+The design first had events from Village rank and boarding up at 25%. The pacing
+run showed that a village earns only 20 to 40 coins a day: it could neither save
+the price of boarding up nor buy a watchtower, and a storm left it in debt.
+Events now start at Town rank and boarding up costs 10%.
+
 ## Decided by Mouhamad
 
 - Two events: robbers and sandstorms, announced before they strike.
@@ -28,8 +35,8 @@ Everything below that is not in this list is my call. Numbers are in
 
 ### When
 
-- A town gets events from Village rank. The first is at least 30 days after a
-  save first reaches Village (`calm_days`). An old town already past Village
+- A town gets events from Town rank (300 people). The first is at least 30 days
+  after a save first reaches Town (`calm_days`). An old town already past Town
   gets the same 30 days, counted from its first save after the update, so no
   separate grace or migration is needed.
 - Then one event every 30 days (`every_days`), moved by 0 to 9 days
@@ -54,12 +61,12 @@ top-left cell.
 - Only the watchtower counts against robbers, not the other order buildings.
   Research that widens watchtowers helps here too.
 - The palm garden unlocks at **Village** instead of Town, so shelter can be
-  built from the first storm. It keeps its price, reach and order effect.
+  built before the first storm. It keeps its price, reach and order effect.
 
 ### Boarding up
 
-- A button on the storm warning. The price is 25% (`board_share`) of each
-  exposed house's building price at its size: 15 for a small house.
+- A button on the storm warning. The price is 10% (`board_share`) of each
+  exposed house's building price at its size: 6 for a small house.
 - One click covers the whole town for that storm, houses built after the click
   included. It cannot be undone, and it is disabled when coins are short.
 
@@ -139,7 +146,7 @@ build windbreaks only, or both.
   are damaged or wrecked. The no-tax rule goes in `taxOf` in `tick.js`.
 - Config: an `events` block; `protects` on the watchtower and palm garden.
 - Town state gets `events_from` (server-owned, set once by the save that first
-  reaches Village, sent in the boot JSON and the save reply) and `boarded_for`
+  reaches Town, sent in the boot JSON and the save reply) and `boarded_for`
   (client-owned, the storm day paid for; posted with every save).
 - The server adds no checks. Wrecking and paying only lower what a save claims,
   and the save endpoint still never rejects.
@@ -164,6 +171,6 @@ night changing any rule, server replay.
 
 ## Known limits
 
-- Boarding up is cheap late on: about 3,000 coins for 200 bare small houses,
+- Boarding up is cheap late on: about 1,200 coins for 200 bare small houses,
   against hundreds of thousands held. It asks for attention more than money.
 - The browser decides strikes, so a doctored client can skip them.

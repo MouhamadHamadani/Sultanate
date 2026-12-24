@@ -218,6 +218,9 @@ Placing a house or a road re-derives, for every dwelling, its water, its road
 flag and the side its door faces.
 
 ### Tax
+A house with any damage pays nothing until it has mended (batch 8, "Events and
+day/night" below). Otherwise:
+
 A house pays `tax_per_watered_home` only when it is **served** **and** inside a
 souk's radius. Souk placement is therefore the main economic lever. Since batch 4
 it pays in full only if that souk is **supplied** ("Supply" below).
@@ -512,7 +515,7 @@ save is an ordinary one — a 4xx here would be fatal to the client.
 |---|---|---|
 | Hamlet | 0 | road, housing plot, water channel, well, date souk, date grove, watchtower |
 | Village | 100 | meat souk, wool souk, fish souk, livestock farm, camel yard, fishing dock, school, city hall |
-| Town | 300 | hakim's house, palm garden |
+| Town | 300 | hakim's house |
 | City | 600 | friday mosque, and the `large` size tier |
 
 - **Peak, never current.** The rank is read from `max(stored peak, live
@@ -868,6 +871,44 @@ effects of finished **and running** projects, so an honest save is not cut back.
 panel. Effects go through the paths that already exist (`Grid#multipliersOf`,
 `upkeepOf`, `_sources`, `_supply`, and the arrivals cap in `tick`).
 
+### Events and day/night
+From Town rank a town gets **robbers** and **sandstorms**, taking turns. Figures
+are in `config('sultanate.events')` and §7.
+
+- **When.** The first is at least 30 days after a save first reaches Town, then
+  one every 30 to 39 days, with a 3-day warning. The day and the order come from
+  the town's id and the event's number, so reloading changes nothing. Days pass
+  only while the page is open. A fallen town has none.
+- **Who is exposed.** Every standing house, empty ones included, outside
+  protection: a watchtower's reach against robbers; a palm garden's reach, or
+  boarding up, against sand. A large house counts by its top-left cell. The
+  garden now unlocks at Village, so shelter can be built first.
+- **Boarding up** is one button on the storm warning, 10% of each exposed house's
+  building price. It covers the whole town for that storm, later houses included,
+  and cannot be undone.
+- **The strike, in survival.** Robbers take 3 days' tax from each exposed house,
+  never taking the treasury below 0. Sand adds 140 decay to each, never enough to
+  collapse it. Both wreck one in five of the exposed houses (rounded up), never
+  the last standing house. Sand also slows newcomers for 5 days, by up to half,
+  by the share still exposed.
+- **In relaxed** nothing is stolen, damaged or wrecked: both events only slow
+  newcomers. As with demands, slowing does not touch regrowth up to the peak.
+- **A damaged house pays no tax until it has mended.** This covers all decay, so
+  a house recovering from a dry spell also pays nothing until it is whole. It
+  still houses its people.
+
+**Where it runs.** `events.js` is pure and the browser works out every strike;
+nothing is replayed by the server. State is `events_from` (server-owned, set once
+by the save that first reaches Town, sent in the boot JSON and the save reply)
+and `boarded_for` (client-owned, the storm day paid for, posted with every save).
+The strike and the day count are saved together, so each strike happens once.
+
+**Day and night** is look only: one cycle is `days_per_cycle` (6) game days,
+read off the day count by `sky.js`, so it stops when paused and runs faster at
+higher speeds. Night is about a third and stays light enough to build in.
+Nothing is stored and no rule reads it. After a sandstorm the view is hazed for
+that day.
+
 ### What was built: spend accounting and shadow checks
 On every autosave the server diffs the posted tiles against the stored ones
 (`App\Support\SaveSpend`). A tile counts as bought when its placeable, size or
@@ -1196,14 +1237,34 @@ before day 500 or after day 900.
 
 | seed | first project | twelfth | hours at 1x |
 |---|---|---|---|
-| 1 | day 73 | day 737 | 4.1 |
-| 2 | day 80 | day 756 | 4.2 |
-| 3 | day 50 | day 627 | 3.5 |
+| 1 | day 73 | day 739 | 8.2 |
+| 2 | day 80 | day 828 | 9.2 |
+| 3 | day 50 | day 627 | 7.0 |
 
 The player in the script builds schools only to meet demands, so one who builds
 10 early is faster. Milestone targets and days did not move. Research takes only
-part of a late town's money: at 1,000 people the script's treasury is 164,000 to
-499,000 before research.
+part of a late town's money: at 1,000 people the script's treasury is 97,000 to
+432,000 before research. (Figures from the run with events, batch 8.)
+
+### Events (batch 8)
+
+`scripts/pacing.mjs` now plays events: its player boards up for each sandstorm
+and builds watchtowers before robbers until no house is exposed, saving up during
+the warning. Milestones stay on target and no run held to the targets ends a day
+in debt.
+
+| seed | days to 100 / 300 / 600 / 1,000 | robberies / storms | coins stolen | houses wrecked | boarding up | towers | treasury at 1,000 |
+|---|---|---|---|---|---|---|---|
+| 1 | 30 / 126 / 300 / 590 | 7 / 8 | 0 | 0 | 12,186 | 3,360 | 397,947 |
+| 2 | 30 / 130 / 305 / 594 | 8 / 7 | 253 | 4 | 6,288 | 3,360 | 97,266 |
+| 3 | 30 / 123 / 297 / 586 | 7 / 8 | 0 | 0 | 12,180 | 1,440 | 431,627 |
+
+The days moved by at most one from the run without events. The money did: at
+1,000 people the treasury was 499,186 / 164,031 / 474,191 before.
+
+**Two figures changed while building.** Events from Village (100 people) with
+boarding up at 25% left the player in debt on every map: a village earns 20 to 40
+coins a day. They now start at Town and boarding up costs 10%.
 
 ### Where the money shows up
 The economy above was always real; for a long time it was not **legible**. A well
@@ -1782,6 +1843,18 @@ verified", items 5 and 6.
 | **The server counts research points** | The client counting and the server capping adds a number to cheat with and a limit to get wrong. |
 | **Four straight branches** | Readable at 1024 px; nothing locks out another. |
 | **Research levels nothing** | Building levels stay tied to rank; projects only add. |
+| **Two events, robbers and sandstorms, announced** | The owner's choice. |
+| **Events wreck a few houses at worst** | The owner's choice, with coins, delay and damage that mends. |
+| **Sand is met by palm gardens or by boarding up** | The owner's choice: both. |
+| **Events start at Town, boarding up is 10%** | Designed as Village and 25%; a village could not pay and went into debt (§7). |
+| **The schedule comes from the town and the event's number** | Nothing to store, and a reload cannot reroll it. |
+| **The browser works events out** | It already works out decay. The server does not replay days, so it could not check a strike. |
+| **Only the watchtower stops robbers** | It is the police (batch 5). |
+| **Palm garden unlocks at Village** | So shelter can stand before the first storm. |
+| **Any damage stops a house's tax** | Damage then costs something, and there is one rule, not two kinds of wear. |
+| **Relaxed events only slow newcomers** | Relaxed is survival with the pressure off. |
+| **A warning drops the game to normal speed** | At 8× it would last 15 seconds. |
+| **Day/night has its own 6-day clock, look only** | No rule reads it, so nothing is stored and there is no switch. |
 
 ---
 
@@ -2090,6 +2163,20 @@ review, not reproduced.
 
 7i. **A fallen town with a project running** shows its days left for good.
 
+8a. **Boarding up is cheap late on:** about 1,200 coins for 200 bare small
+houses, against hundreds of thousands held. It asks for attention more than money.
+
+8b. **The browser decides strikes**, so a doctored client can skip them, or claim
+a town is boarded without paying.
+
+8c. **A town that is already losing money is hit hard.** The pacing run's Low tax
+player on map 2 ends 701,000 in debt, against 14,700 before events (see 5a).
+
+8d. **The pacing run does not show a player who ignores events.** It always
+protects, so what an unprepared town loses is pinned only by the node tests.
+
+8e. **The events Arabic needs a reader**, like the rest (6a).
+
 ---
 
 ## 12. File inventory
@@ -2154,3 +2241,7 @@ migration and the tests `SupplyGraceTest` and `tests/js/supply.test.mjs`.
 
 Batch 5 (civic life) added the `2026_12_23_150000_give_towns_a_demand_grace`
 migration and the tests `DemandGraceTest` and `tests/js/civic.test.mjs`.
+
+Batch 8 (events and day/night) added `resources/js/game/events.js`,
+`resources/js/game/sky.js` and the tests `EventsTest`, `tests/js/events.test.mjs`
+and `tests/js/sky.test.mjs`.

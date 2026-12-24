@@ -483,3 +483,22 @@ open items in §11 (7a–7i); design in
   the posted treasury, after `purchase.fields()`. Keep that order.
 - **State is server-owned** (`research_points`, `_done`, `_now`, `_ends`).
 - Under 1100 px the Ledger and Research buttons stack, or the rank is crushed.
+
+## Batch 8: events and day/night (2026-12-24)
+
+Branch `v1-batch-8-events-day-night`. Rules in `REPORT.md` §6 ("Events and
+day/night"), figures in §7, open items in §11 (8a–8e); design in
+`docs/superpowers/specs/2026-12-24-v1-batch-8-events-day-night-design.md`.
+
+- **A day is 40 seconds.**
+- **Robbers and sandstorms** from Town rank, warned 3 days ahead. All of it is
+  `events.js` (pure), from the town's id, so never use `Math.random` there.
+  `main.js` calls `strike` between `advanceDecay` and `tick`.
+- **A damaged house pays no tax** (`taxOf`, any `decay`).
+- **A building protects** by naming it: `protects => 'robbers' | 'sandstorm'`,
+  read through `Grid#shelter`.
+- **State:** `events_from` (server) and `boarded_for` (client, post it every
+  save). The server checks no strike.
+- **Day and night** is `sky.js`, look only, from the day count.
+- `scripts/pacing.mjs [seed ...]` plays events; it takes one map per run, so
+  three can run side by side.

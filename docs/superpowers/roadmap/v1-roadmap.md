@@ -129,6 +129,10 @@ is merged by Mouhamad.
    `specs/2026-12-24-v1-batch-7-research-design.md`. Built, and checked in a
    browser on 2026-12-24 (`REPORT.md` §9 item 9). A university is left for later.
 8. **Events and day/night.** Events and the visual clock, in that order.
+   Settled with Mouhamad on 2026-12-24: robbers and sandstorms, announced; at
+   worst they wreck a few houses; sand is met with palm gardens or by boarding
+   up. Events start at Town rank (my call, from the pacing run). Spec:
+   `specs/2026-12-24-v1-batch-8-events-day-night-design.md`. Built.
 9. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
    engine; launch checklist (hosting, accounts, error reporting, touch input
    check).
