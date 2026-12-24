@@ -8,6 +8,14 @@ use Tests\TestCase;
 
 class SaveCeilingsTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // These post many days within seconds. 2 s a day keeps that honest,
+        // whatever the game's real day is.
+        config(['sultanate.tick.ms_per_day' => 2000]);
+    }
+
     private function houses(int $n): array
     {
         return array_fill(0, $n, ['type' => 'residential', 'size' => 'small']);

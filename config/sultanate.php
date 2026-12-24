@@ -721,8 +721,12 @@ return [
          * same number, so it moves here and the client reads it from the boot
          * payload — one value, so the loop and the server's idea of "how many
          * days can have passed" cannot disagree.
+         *
+         * 20 s, chosen by the owner on 2026-12-24: at 2 s the whole climb to
+         * 1,000 people took 20 minutes. Every rule counts days, so this slows
+         * them all alike and needs no other figure changed.
          */
-        'ms_per_day' => 2000,
+        'ms_per_day' => 20000,
 
         'tax_per_watered_home' => 10,
         'residents_per_home' => 12,
@@ -743,7 +747,7 @@ return [
          *
          * Set against `node scripts/pacing.mjs`, which fails if a milestone
          * drifts more than 25% from: 100 people on day 30, 300 on 120, 600 on
-         * 300, 1,000 on 600, or about 1, 4, 10 and 20 minutes at 1x. It
+         * 300, 1,000 on 600, or about 10, 40, 100 and 200 minutes at 1x. It
          * measures days 30, 123–130, 297–304 and 586–594 on maps 1, 2 and 3.
          * The rate falls from 2.9 people a day to 1.2 so each rank is a longer
          * climb than the last. Keep every band at 10 or more: under one a day,

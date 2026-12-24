@@ -164,7 +164,7 @@ class PlayBootTest extends TestCase
     {
         $boot = $this->boot();
 
-        $this->assertSame(2000, $boot['tick']['ms_per_day']);
+        $this->assertSame(20000, $boot['tick']['ms_per_day']);
     }
 
     public function test_boot_carries_the_goals(): void
