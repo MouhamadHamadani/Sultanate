@@ -158,6 +158,10 @@ const FOOTPRINT_BLOCKED = new THREE.MeshBasicMaterial({
 });
 const FOOTPRINT_PLATE = new THREE.PlaneGeometry(0.94, 0.94);
 
+// The mark over a house that a coming robbery or storm would reach.
+const MARK = new THREE.OctahedronGeometry(0.18);
+const MARK_RUST = new THREE.MeshBasicMaterial({ color: 0xb0574a });
+
 export class Scene {
     /**
      * @param {HTMLElement} mount
@@ -314,6 +318,9 @@ export class Scene {
 
         this.preview = new THREE.Group();
         this.scene.add(this.preview);
+
+        this.marks = new THREE.Group();
+        this.scene.add(this.marks);
 
         this.ghost = new THREE.Mesh(
             UNIT_BOX,
@@ -628,6 +635,22 @@ export class Scene {
             plate.rotation.x = -Math.PI / 2;
             plate.position.set((i % this.grid.w) + 0.5, 0.05, Math.floor(i / this.grid.w) + 0.5);
             this.preview.add(plate);
+        }
+    }
+
+    /**
+     * Float a mark over each house left unprotected; `[]` clears them.
+     *
+     * @param {{x: number, y: number}[]} houses top-left cells
+     */
+    showExposed(houses) {
+        this.marks.clear();
+
+        for (const { x, y } of houses) {
+            const n = this.grid.footprintOf(this.grid.at(x, y));
+            const mark = new THREE.Mesh(MARK, MARK_RUST);
+            mark.position.set(x + n / 2, 1.2 + 0.4 * (n - 1), y + n / 2);
+            this.marks.add(mark);
         }
     }
 

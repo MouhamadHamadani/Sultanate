@@ -264,6 +264,22 @@ class PlayBootTest extends TestCase
         $this->assertStringNotContainsString('pointer-events-auto', $m[0]);
     }
 
+    public function test_the_page_carries_the_event_hooks_main_js_binds_to(): void
+    {
+        $user = User::factory()->create();
+        $town = Town::startFor($user, 'Boot');
+
+        $html = $this->actingAs($user)->get(route('play', $town))->assertOk()->getContent();
+
+        // Under the notices in the centre column, hidden until main.js has a warning.
+        $this->assertMatchesRegularExpression(
+            '/data-hud="demand-grace".*?data-hud="event".*?data-part="title".*?data-part="lines".*?data-part="protect".*?data-part="board".*?data-hud="rankup"/s',
+            $html,
+        );
+        $this->assertSame(1, preg_match('/<div[^>]*data-hud="event"[^>]*>/', $html, $m), 'event card not found');
+        $this->assertStringContainsString('hidden', $m[0]);
+    }
+
     public function test_an_open_town_offers_no_land(): void
     {
         $user = User::factory()->create();

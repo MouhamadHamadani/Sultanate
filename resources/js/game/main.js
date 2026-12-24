@@ -19,6 +19,7 @@ import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
 import { createClaims } from './goals.js';
 import { createPurchase } from './land.js';
+import { boardPrice, boardUp, exposed, forecast, nextEvent, slowFactor, strike } from './events.js';
 import { blocker, createResearch, effectsOf, pointsPerDay } from './research.js';
 import { treeHtml } from './tree.js';
 import { num, setWords, t } from './i18n.js';
@@ -60,6 +61,7 @@ const TYPES = {
     empty: t('empty'), road: t('road'), water: t('water'), residential: t('residential'), service: t('service'),
 };
 const GOODS = { meat: t('meat'), wool: t('wool'), dates: t('dates'), fish: t('fish') };
+const EVENTS = { robbers: t('Robbers'), sandstorm: t('Sandstorm') };
 
 const hud = (name) => document.querySelector(`[data-hud="${name}"]`);
 
@@ -84,6 +86,16 @@ const stats = {
 
 // The tax setting chosen. Posted with every save, or the stored one is dropped.
 let taxLevel = boot.state.tax_level ?? 'normal';
+
+// Robbers and sandstorms (events.js). The server sets the first day they may
+// come; the day of the storm boarded up for is ours, and posted with every save.
+const E = boot.events;
+const townId = boot.town.id;
+let eventsFrom = boot.state.events_from ?? null;
+let boardedFor = boot.state.boarded_for ?? null;
+// The event whose warning has been looked at, and the one the clock slowed for.
+let warnedOf = null;
+let slowedFor = null;
 
 // The demands the town's size has brought, and the days until they count: an
 // older town gets a grace (`state.demands_from`).
@@ -174,7 +186,7 @@ const saver = createSaver({
             ...stats,
             peak_population: peak,
             tiles: grid.serialize(),
-            state: { tax_level: taxLevel },
+            state: { tax_level: taxLevel, ...(boardedFor !== null && { boarded_for: boardedFor }) },
             ...purchase.fields(stats),
             ...(claimed.length && { claimed }),
             ...(fallen && { fallen: true }),
@@ -193,6 +205,7 @@ const saver = createSaver({
             : t('SAVE FAILED — :error', { error });
         hud('save').style.color = ok ? '' : 'var(--color-rust)';
         if (ok) {
+            eventsFrom = reply.events_from ?? eventsFrom;
             pay(reply.goals);
             paintGoals(reply.goals?.show);
             settleLand(reply.land);
@@ -252,6 +265,115 @@ function paint() {
     paintDemands();
     paintHall();
     paintResearch();
+    paintEvent();
+}
+
+/** The event still to come, once it is close enough to be announced. */
+function comingEvent() {
+    const event = fallen ? null : nextEvent(townId, eventsFrom, stats.tick_count, E);
+
+    return event && event.day - stats.tick_count <= E.warning_days ? event : null;
+}
+
+/**
+ * The warning card and the marks on the houses it speaks of. Nothing when every
+ * house is protected. Returns how many are not.
+ */
+function paintEvent() {
+    const box = hud('event');
+    const event = comingEvent();
+    const coming = event && forecast(grid, event, { townId, K, E, treasury: stats.treasury, boardedFor });
+    const houses = coming?.houses ?? [];
+    box.classList.toggle('hidden', !houses.length);
+    scene.showExposed(houses);
+    if (!houses.length) return 0;
+
+    const storm = event.kind === 'sandstorm';
+    const part = (name) => box.querySelector(`[data-part="${name}"]`);
+    const days = daysText(event.day - stats.tick_count);
+    part('title').textContent = `${EVENTS[event.kind]} · ${t('Coming in :days', { days })}`;
+
+    const lines = [t('Houses unprotected: :n', { n: num(houses.length) })];
+    // A relaxed town loses nothing: newcomers only slow.
+    if (boot.modeRules.ruin) {
+        lines.push(storm
+            ? t('Houses that would be damaged: :n', { n: num(houses.length - coming.wrecked.length) })
+            : t('Coins they would take: :coins', { coins: num(coming.stolen) }));
+        lines.push(t('Houses that would be wrecked: :n', { n: num(coming.wrecked.length) }));
+    }
+    if (storm || !boot.modeRules.ruin) lines.push(t('Newcomers will slow'));
+    part('lines').replaceChildren(...lines.map((text) => {
+        const row = document.createElement('div');
+        row.textContent = text;
+
+        return row;
+    }));
+    part('protect').textContent = storm
+        ? t('Palm gardens shelter the houses near them. Boarding up covers the rest for this storm.')
+        : t('A watchtower protects the houses it reaches.');
+
+    const board = part('board');
+    const price = storm ? boardPrice(grid, houses, E) : 0;
+    board.classList.toggle('hidden', !storm);
+    board.textContent = storm ? t('Board up — :cost', { cost: num(price) }) : '';
+    board.disabled = stats.treasury < price;
+
+    return houses.length;
+}
+
+/**
+ * The loop's part of a warning, each once per event: say a protected town is
+ * ready, and drop a fast clock to normal when there is something to do.
+ */
+function warn() {
+    const event = comingEvent();
+    if (!event) return;
+
+    const atRisk = exposed(grid, event, K.ruined_at, boardedFor).length;
+    if (warnedOf !== event.day) {
+        warnedOf = event.day;
+        const days = daysText(event.day - stats.tick_count);
+        if (!atRisk) status(t(':event in :days — the town is ready', { event: EVENTS[event.kind], days }));
+    }
+    if (atRisk && slowedFor !== event.day) {
+        slowedFor = event.day;
+        if (speed > 1) setSpeed(1);
+    }
+}
+
+/**
+ * Let the event due on the day about to be counted strike, or null when none
+ * is. A relaxed town is only told of it.
+ */
+function strikeToday() {
+    const event = nextEvent(townId, eventsFrom, stats.tick_count, E);
+    if (event?.day !== stats.tick_count + 1) return null;
+
+    const options = { townId, K, E, treasury: stats.treasury, boardedFor };
+    if (!boot.modeRules.ruin) {
+        return { event, houses: exposed(grid, event, K.ruined_at, boardedFor), wrecked: [], stolen: 0, damaged: 0 };
+    }
+    const hit = strike(grid, event, options);
+    stats.treasury -= hit.stolen;
+
+    return { event, ...hit };
+}
+
+/** The status line for a strike. */
+function sayStrike({ event, houses, wrecked, stolen, damaged }) {
+    const storm = event.kind === 'sandstorm';
+    if (!houses.length) status(t(':event: nothing was lost', { event: EVENTS[event.kind] }));
+    else if (!boot.modeRules.ruin) {
+        status(storm ? t('A sandstorm passed — newcomers are slowed') : t('Robbers are about — newcomers are slowed'));
+    } else if (storm) {
+        status(t('A sandstorm struck. Houses damaged: :damaged. Houses wrecked: :wrecked.', {
+            damaged: num(damaged), wrecked: num(wrecked.length),
+        }));
+    } else {
+        status(t('Robbers came. Coins taken: :coins. Houses wrecked: :wrecked.', {
+            coins: num(stolen), wrecked: num(wrecked.length),
+        }));
+    }
 }
 
 /** An older town's countdowns to the supply rule and to demands; hidden for every other town. */
@@ -380,6 +502,7 @@ function showFallen() {
     hud('goals').classList.add('hidden');
     paintGrace();
     paintDemands();
+    paintEvent(); // no events for a lost town
     paintInspector(); // its demolish button goes too
 
     const box = hud('fallen');
@@ -529,6 +652,7 @@ function paintInspector() {
         if (!home) return ['—'];
         if (ruined) return [t('Nothing — collapsed'), true];
         if (!cell.watered || !cell.roaded) return [t('Not served'), true];
+        if (cell.decay > 0) return [t('Nothing — damaged'), true];
         // The same mask tick() collects against, not a second reading of it.
         const i = grid.idx(x, y);
         if (!grid.coverage('tax')[i]) return [t('Outside souk reach'), true];
@@ -559,6 +683,18 @@ function paintInspector() {
         // The trade good a souk deals in, or a producer sends it.
         [t('Goods'), GOODS[p?.category ?? p?.supplies] ?? '—'],
     ];
+
+    // Once a town has events: is this house looked after?
+    if (home && !ruined && eventsFrom !== null) {
+        const i = grid.idx(x, y);
+        const watched = grid.shelter('robbers')[i];
+        const boarded = boardedFor !== null && nextEvent(townId, eventsFrom, stats.tick_count, E)?.day === boardedFor;
+        const sheltered = grid.shelter('sandstorm')[i];
+        rows.push(
+            [t('Watched'), watched ? t('Yes') : t('No'), '', !watched],
+            [t('Sheltered'), sheltered ? t('Yes') : boarded ? t('Boarded up') : t('No'), '', !sheltered && !boarded],
+        );
+    }
 
     // First and full width: it is a sentence, and what a half-tax souk is here for.
     // Only souks and producers have one; theirs also drop the rows with nothing to say.
@@ -681,7 +817,7 @@ function paintLedger() {
         // explain itself. Three states, not two: a house can be fully served
         // and still be outside every souk's reach, which is the case a player
         // cannot otherwise see.
-        const { served, unserved, taxed, untaxed, ruined } = r.homes;
+        const { served, unserved, taxed, untaxed, damaged, ruined } = r.homes;
         const note = (label, n, cls) => (n
             ? `<div class="flex justify-between ${cls}"><span>${label}</span><span class="font-mono">${n}</span></div>`
             : '');
@@ -691,6 +827,7 @@ function paintLedger() {
                 ${note(t('Served'), served, 'text-muted')}
                 ${note(t('— earning tax'), taxed, 'ps-3 text-[#7f9b6a]')}
                 ${note(t('— outside souk reach'), untaxed, 'ps-3 text-rust')}
+                ${note(t('— damaged, paying nothing'), damaged, 'ps-3 text-rust')}
                 ${note(t('Not served'), unserved, 'text-rust')}
                 ${note(t('Collapsed'), ruined, 'text-rust')}
                 <div class="mt-1 flex justify-between border-t border-hairline pt-1 text-parchment">
@@ -1261,6 +1398,26 @@ document.querySelectorAll('[data-tool]').forEach((btn) => {
     btn.addEventListener('click', () => selectTool(btn.dataset.tool));
 });
 
+hud('event').querySelector('[data-part="board"]').addEventListener('click', (e) => {
+    // The second click of a double-click could land on the next event's button.
+    if (e.detail >= 2) return;
+
+    const event = comingEvent();
+    if (event?.kind !== 'sandstorm') return;
+    const price = boardPrice(grid, exposed(grid, event, K.ruined_at, boardedFor), E);
+    const was = boardedFor;
+    boardedFor = boardUp(stats, price, event.day, boardedFor);
+    if (boardedFor === was) return;
+
+    saver.touch();
+    saver.flush();
+    paint();
+    paintSizes();
+    paintUpgrade();
+    paintInspector();
+    status(t('the town is boarded up'));
+});
+
 /*
  * Swap each button's glyph for a render of the actual structure.
  *
@@ -1363,9 +1520,15 @@ function frame(now) {
 
             // Houses rot before the day is counted, so a collapse shows up in
             // the same tick that caused it.
-            const { collapsed } = advanceDecay(grid, K, { ruin: boot.modeRules.ruin });
+            const { collapsed, mended } = advanceDecay(grid, K, { ruin: boot.modeRules.ruin });
+            const struck = strikeToday();
 
-            derived = tick(grid, { ...today(), peak }, K);
+            // For some days after a strike, fewer newcomers arrive.
+            const eventFactor = slowFactor(grid, {
+                townId, from: eventsFrom, tickCount: stats.tick_count,
+                harm: boot.modeRules.ruin, K, E, boardedFor,
+            });
+            derived = tick(grid, { ...today(), peak, eventFactor }, K);
             stats.treasury = derived.treasury;
             stats.population = derived.population;
             stats.order_level = derived.order_level;
@@ -1405,12 +1568,21 @@ function frame(now) {
 
             // Only redraw the town when a house actually falls — a full mesh
             // rebuild every tick would be wasted work on a stable town.
+            // A house mended or struck looks different too.
+            if (collapsed || mended || struck?.houses.length) scene.rebuild();
             if (collapsed) {
-                scene.rebuild();
                 status(collapsed === 1 ? t('1 house collapsed') : t(':n houses collapsed', { n: collapsed }));
             }
             const finished = research.advance(stats.tick_count);
             if (finished) finishResearch(finished);
+
+            warn();
+            if (struck) {
+                // Saved at once: until then a reload would strike again.
+                saver.flush();
+                paintInspector();
+                sayStrike(struck);
+            }
 
             // Last, so the card and its status line have the final word on the
             // day. Asked only of a mode that can fall: `fallen` also locks

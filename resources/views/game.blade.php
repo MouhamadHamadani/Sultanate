@@ -311,6 +311,15 @@
             {{-- The same for residents' demands. --}}
             <div class="hidden border border-edge border-s-2 border-s-gold bg-panel px-4 py-2.5 text-xs leading-relaxed text-parchment"
                  data-hud="demand-grace"></div>
+            {{-- A robbery or sandstorm on the way, filled and hidden by main.js. --}}
+            <div class="pointer-events-auto hidden border border-edge border-s-2 border-s-rust bg-panel p-6"
+                 role="status" data-hud="event">
+                <div class="label-mono mb-3 text-rust" data-part="title"></div>
+                <div class="flex flex-col gap-1 text-xs leading-relaxed text-parchment" data-part="lines"></div>
+                <p class="mt-2 text-xs leading-relaxed text-muted" data-part="protect"></p>
+                <button data-part="board"
+                        class="mt-4 hidden bg-gold px-5 py-2.5 text-sm font-semibold text-ink enabled:hover:bg-gold-bright disabled:cursor-default disabled:opacity-35"></button>
+            </div>
             <div class="hidden border border-edge border-s-2 border-s-gold bg-panel p-6"
                  role="status" data-hud="rankup">
                 <div class="label-mono mb-3 text-gold">{{ __('New rank') }}</div>
