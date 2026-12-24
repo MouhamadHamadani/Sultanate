@@ -46,6 +46,12 @@ Mouhamad's decisions:
 - v1 should contain "mostly everything" above; v2 improves buildings and adds
   models, people and cars.
 - The server should check what the client sends (e.g. real building cost).
+- Arabic and English, starting now (2026-12-24). Everything built after that
+  comes in both languages.
+- A town has one city hall (2026-12-24; already the rule since batch 5).
+- Research needs **both coins and research points**, and takes time to finish
+  (minutes or days). Without enough points it cannot start, however many coins
+  the town has (2026-12-24).
 
 My calls (flagged, he can overturn any of them):
 - **Server trust, middle path.** Keep the client-side sim and the autosave. The
@@ -105,15 +111,22 @@ is merged by Mouhamad.
 5. **Civic life.** City hall (census and tax setting) and residents' demands.
    Settled with Mouhamad on 2026-12-23: school, health and faith are asked for from
    Village, Town and City, and an ignored demand slows new arrivals. The watchtower
-   and hakim serve as police and clinic; the library moves to batch 6.
+   and hakim serve as police and clinic; the library moves to the research batch.
    *Prompt: `BATCH-5-PROMPT.md`.* Built, and checked in a browser on
    2026-12-23 (`REPORT.md` §9 item 8 marks what was not). School upkeep was lowered to 12 by the pacing script.
    The demand buildings take 32 to 55% of a late town's surplus, so money still
    piles up, and Low tax can bankrupt a small town (§11 5a, owner's call).
-6. **Atmosphere and depth.** Day/night visual clock, research tree, events.
-7. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
-   engine; bilingual text if decided; launch checklist (hosting, accounts, error
-   reporting, touch input check).
+6. **Arabic and English.** Every page and the game in both languages, with the
+   layout mirrored for Arabic. Also: the city hall button greys out once a hall
+   stands.
+7. **Research.** The tree, paid in coins and points, finishing after a while.
+   Open: where points come from, and whether the wait is game days or real
+   minutes. Level upgrades already open by rank, so research unlocks only new
+   things (my call).
+8. **Events and day/night.** Events and the visual clock, in that order.
+9. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
+   engine; launch checklist (hosting, accounts, error reporting, touch input
+   check).
 
 ## Rules for every batch
 
@@ -127,6 +140,7 @@ is merged by Mouhamad.
 - Numbers are simulation-verified, not guessed: tests or a script prove the
   balance claims (payback, pacing).
 - Both modes: say what every new system does in **relaxed** and in **survival**.
+- From batch 6 on, every text a player can read exists in Arabic and English.
 - `Grid` stays structural, `tick.js` economic, pure logic stays node-testable.
 - Commit by explicit path, never `git add -A`. New branch per batch. Do not merge
   or push.
@@ -137,7 +151,6 @@ is merged by Mouhamad.
 
 ## Open questions
 
-- Bilingual (Arabic/English) text: when? Cheapest before more batches add strings.
 - Is a second, specialised city in v2, and does it share the supply system?
 
 ## Not in v1
