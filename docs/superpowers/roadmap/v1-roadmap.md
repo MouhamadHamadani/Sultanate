@@ -68,7 +68,7 @@ My calls (flagged, he can overturn any of them):
   buildings; research unlocks upgrades and some special buildings. Keep the two
   distinct.
 - **Day/night is its own visual clock** (one cycle = a number of sim days), not
-  tied to the 2-second sim day.
+  tied to the sim day.
 - **Events** are deterministic (seeded from town id and day), announced with a
   warning, have a counter-measure, and only destructive in survival mode. In
   relaxed mode they are cosmetic or soft.
@@ -124,7 +124,8 @@ is merged by Mouhamad.
    minutes. Level upgrades already open by rank, so research unlocks only new
    things (my call).
    Settled with Mouhamad on 2026-12-24: a tech tree; schools and a new library
-   make the points; the wait is game days; a day is 20 seconds. Spec:
+   make the points; the wait is game days; a day is 20 seconds (40 since
+   2026-12-24, batch 8). Spec:
    `specs/2026-12-24-v1-batch-7-research-design.md`. Built, and checked in a
    browser on 2026-12-24 (`REPORT.md` §9 item 9). A university is left for later.
 8. **Events and day/night.** Events and the visual clock, in that order.

@@ -572,7 +572,7 @@ posted layout against its treasury or its rank, and the server does not replay
 the sim. "Tamper-resistant" here means "bounded by the ceilings", not "proved".
 Offline time counts toward the ceilings, so the bound is elapsed time plus the
 posted layout: the boards are bounded, not cheat-proof.
-Day length is `config('sultanate.tick.ms_per_day')` (20000) because the server now
+Day length is `config('sultanate.tick.ms_per_day')` (40000) because the server now
 needs the same number the loop uses.
 
 ### Building levels
@@ -1057,8 +1057,8 @@ moved, so every payback figure in this section stands.
 | after, any size | day 30 | day 122 | day 296 | day 585 |
 
 That was 1, 4, 10 and 20 minutes of clock time at 1×, with 2-second days; with
-the 20-second days set on 2026-12-24 it is about 10 minutes, 40 minutes,
-1 hour 40 and 3 hours 20. The cap alone sets the pace,
+the 40-second days set on 2026-12-24 it is about 20 minutes, 1 hour 20,
+3 hours 20 and 6 hours 30. The cap alone sets the pace,
 so **money stops binding**: tax is per house and the longer climb is long, and the
 scripted player sits on hundreds of thousands of coins by 1,000 people. It also
 means large plots no longer fill more slowly than small ones once a town is
@@ -1777,7 +1777,7 @@ verified", items 5 and 6.
 | **The English sentence is the key** | Existing pages and tests stay as they were, and there is one Arabic file for PHP and the game. |
 | **No translation library** | Laravel's own, plus a 30-line `t()`. |
 | **0–9 digits in Arabic** | Common in the region, and the game is full of figures. |
-| **A day is 20 seconds, not 2** | The owner's choice. The whole climb took 20 minutes; rules count days, so nothing else was retuned. |
+| **A day is 40 seconds, not 2** | The owner's choice. At 2 s the whole climb took 20 minutes, and 20 s was still quick to play; rules count days, so nothing else was retuned. |
 | **Research costs points and coins and takes days** | The owner's choice. Points come from school and library; a tech tree, not a list. |
 | **The server counts research points** | The client counting and the server capping adds a number to cheat with and a limit to get wrong. |
 | **Four straight branches** | Readable at 1024 px; nothing locks out another. |

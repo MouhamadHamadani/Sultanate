@@ -310,7 +310,7 @@ the §10 decisions log; the numbers themselves are all in `config/sultanate.php`
   because an honest client re-posts its peak after the town shrinks and clamping
   those would flood the log. "Cannot be inflated" is true only in the sense of the
   ceilings — a rate and a size bound, not proof.
-- **Day length lives in config**: `tick.ms_per_day` (20000 since 2026-12-24; the
+- **Day length lives in config**: `tick.ms_per_day` (40000 since 2026-12-24; the
   save tests pin 2000 so they can post many days at once). `main.js` reads it from
   the boot payload; the server needs the same number for the tick ceiling.
 - **Files to know:** `resources/js/game/progression.js` (new, pure),

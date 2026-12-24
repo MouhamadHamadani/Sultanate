@@ -795,11 +795,11 @@ return [
          * payload — one value, so the loop and the server's idea of "how many
          * days can have passed" cannot disagree.
          *
-         * 20 s, chosen by the owner on 2026-12-24: at 2 s the whole climb to
-         * 1,000 people took 20 minutes. Every rule counts days, so this slows
-         * them all alike and needs no other figure changed.
+         * 40 s, chosen by the owner on 2026-12-24: 2 s and then 20 s both
+         * played too fast. Every rule counts days, so this slows them all
+         * alike and needs no other figure changed.
          */
-        'ms_per_day' => 20000,
+        'ms_per_day' => 40000,
 
         'tax_per_watered_home' => 10,
         'residents_per_home' => 12,
