@@ -36,6 +36,8 @@ class TownStateTest extends TestCase
             'research_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
             'research_now' => ['type' => 'string', 'owner' => 'server', 'max_length' => 40],
             'research_ends' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'events_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'boarded_for' => ['type' => 'int', 'owner' => 'client', 'min' => 0],
         ], TownState::schema());
         $this->assertSame([], TownState::defaults());
         $this->assertSame([], TownState::steps());
