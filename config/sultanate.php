@@ -438,6 +438,8 @@ return [
             // door is radially symmetric, turning the tower moves the door and
             // nothing else. Free to rotate, so it rotates.
             'faces' => true,
+            // The police: houses it reaches are safe from robbers (`events`).
+            'protects' => 'robbers',
             'cost' => 480,
             'upkeep' => 24,
             'sizes' => true,
@@ -545,7 +547,10 @@ return [
             'radius' => 2,
             'role' => 'order',
             'group' => 'services',
-            'rank' => 'town',
+            // Village, where events begin, so a town can shelter from the first
+            // sandstorm: its palms break the wind over the houses it reaches.
+            'rank' => 'village',
+            'protects' => 'sandstorm',
             // Palms and herb beds scattered inside a low wall — no entrance,
             // nothing to point at a road.
             'cost' => 45,
@@ -729,6 +734,41 @@ return [
         ['id' => 'level3_1', 'chain' => 'upgrading', 'title' => 'Raise a building to level 3 (Town)', 'kind' => 'level', 'level' => 3, 'target' => 1, 'reward' => ['coins' => 500]],
         ['id' => 'level3_5', 'chain' => 'upgrading', 'title' => 'Have 5 buildings at level 3 (Town)', 'kind' => 'level', 'level' => 3, 'target' => 5, 'reward' => ['coins' => 900]],
     ],
+
+    /*
+     * Events: robbers and sandstorms, taking turns, from the rank `rank`. All of
+     * it is worked out in the browser from the town's id and the day
+     * (resources/js/game/events.js); the server only sets `state.events_from`,
+     * the earliest day of the first one.
+     *
+     *   calm_days    - days from the first save at `rank` to the first event
+     *   every_days   - days between events, plus 0..spread_days
+     *   warning_days - how long before the strike it is announced
+     *   board_share  - boarding up against a storm, as a share of each exposed
+     *                  house's building price
+     *   loot_days    - days of a house's tax the robbers take from it
+     *   wreck_one_in - of the exposed houses, rounded up, become rubble (never
+     *                  the last house standing)
+     *   damage       - decay a storm adds, never enough to collapse a house
+     *   slow_days    - how long newcomers hang back, by up to `slow_max`, by the
+     *                  share of houses still exposed
+     */
+    'events' => [
+        'rank' => 'village',
+        'calm_days' => 30,
+        'every_days' => 30,
+        'spread_days' => 9,
+        'warning_days' => 3,
+        'board_share' => 0.25,
+        'loot_days' => 3,
+        'wreck_one_in' => 5,
+        'damage' => 140,
+        'slow_days' => 5,
+        'slow_max' => 0.5,
+    ],
+
+    // One day and night, for the look only (resources/js/game/sky.js).
+    'days_per_cycle' => 6,
 
     /*
      * The research tech tree. Schools and the library make points (`points` on

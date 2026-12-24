@@ -818,6 +818,14 @@ export class Grid {
         return mask;
     }
 
+    /** Mask of cells inside the reach of a building that `protects` against this kind of event. */
+    shelter(kind) {
+        const mask = new Uint8Array(this.w * this.h);
+        for (const s of this._sources((p) => p.protects === kind)) this._stamp(mask, s);
+
+        return mask;
+    }
+
     /**
      * How far each demand in `needs` (the `meets` ids) is answered: of the
      * served houses still standing, how many are inside the radius of a building
