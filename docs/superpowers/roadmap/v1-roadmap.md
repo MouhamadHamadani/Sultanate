@@ -135,7 +135,12 @@ is merged by Mouhamad.
    `specs/2026-12-24-v1-batch-8-events-day-night-design.md`. Built.
 9. **Tutorial and launch hardening.** Scripted tutorial town built on the goals
    engine; launch checklist (hosting, accounts, error reporting, touch input
-   check).
+   check). Settled with Mouhamad on 2026-12-24: the tutorial is its own small
+   town; hosting starts on a Google Cloud free trial and may move to Hetzner.
+   Spec: `specs/2026-12-24-v1-batch-9-tutorial-launch-design.md`. Built; the
+   browser judges the steps, not the server. Still his: the server, domain and
+   mail account, and a try on a real tablet (`docs/deploy.md`, `REPORT.md` §11
+   9a-9i).
 
 ## Rules for every batch
 

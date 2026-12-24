@@ -505,3 +505,20 @@ day/night"), figures in §7, open items in §11 (8a–8k); design in
   glows after dark.
 - `scripts/pacing.mjs [seed ...]` plays events; it takes one map per run, so
   three can run side by side.
+
+## Batch 9: tutorial and launch (2026-12-24)
+
+Branch `v1-batch-9-tutorial-launch`. Rules in `REPORT.md` §6 ("The tutorial town
+and one city" to "Accounts and error reports"), open items in §11 (9a-9i); design
+in `docs/superpowers/specs/2026-12-24-v1-batch-9-tutorial-launch-design.md`.
+
+- **The practice town is a mode with `tutorial => true`.** Ask
+  `Town::isTutorial()` / `tutorialModes()`, never the mode name. A new system
+  must say what it does there (goals and events are off).
+- **Steps are config** (`config('sultanate.tutorial.steps')`), judged by
+  `tutorial.js`. A new `kind` is a new entry there.
+- **One standing city per account** (`User::standingCity()`).
+- **Taps go through `gesture.js`**; the game page is unplayable under 1000 px.
+- `window.sultanateReport` logs browser faults via `/api/client-error`.
+- **Putting it online:** `docs/deploy.md` and `scripts/deploy/`, not yet run on a
+  real server.
