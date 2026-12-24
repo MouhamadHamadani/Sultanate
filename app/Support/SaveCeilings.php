@@ -19,9 +19,10 @@ class SaveCeilings
     /**
      * Best-case tax per day from watered, souk-covered homes: every home earning,
      * each at the best trade bonus of any souk in the layout, and at the highest
-     * tax setting if the layout holds a city hall to choose it.
+     * tax setting if the layout holds a city hall to choose it. `$tax` is what
+     * research adds to every house (Research::bonus).
      */
-    public static function maxDailyTax(array $tiles): int
+    public static function maxDailyTax(array $tiles, float $tax = 0): int
     {
         $perHome = config('sultanate.tick.tax_per_watered_home');
 
@@ -31,7 +32,7 @@ class SaveCeilings
         $total = 0;
         foreach (self::homes($tiles) as [$size, $level]) {
             // Same order of multiplication as taxOf() in tick.js.
-            $total += (int) round($perHome * (self::households($size) * $level['tax']) * $trade * $rate);
+            $total += (int) round($perHome * (self::households($size) * $level['tax'] * (1 + $tax)) * $trade * $rate);
         }
 
         return $total;
@@ -46,14 +47,14 @@ class SaveCeilings
         return (int) ceil($homes * $bonus) * config('sultanate.tick.growth_per_tick');
     }
 
-    /** Residents the homes can hold in total. */
-    public static function capacity(array $tiles): int
+    /** Residents the homes can hold in total, with research's `$residents` bonus. */
+    public static function capacity(array $tiles, float $residents = 0): int
     {
         $perHome = config('sultanate.tick.residents_per_home');
 
         $total = 0;
         foreach (self::homes($tiles) as [$size, $level]) {
-            $total += (int) round($perHome * (self::households($size) * $level['households']));
+            $total += (int) round($perHome * (self::households($size) * $level['households'] * (1 + $residents)));
         }
 
         return $total;
@@ -77,11 +78,12 @@ class SaveCeilings
      * the buildings standing in either save plus those bought between them
      * (SaveSpend::stood, given `$added` = SaveSpend::added): homes built before
      * the old ones are demolished pay tax and hold people alongside them, which
-     * neither end layout shows.
+     * neither end layout shows. `$bonus` is Research::bonus of the projects
+     * finished or running.
      *
      * @return array{treasury:int, population:int, tick_count:int, clamped:list<string>}
      */
-    public static function clamp(array $posted, array $stored, array $storedTiles, array $postedTiles, int $elapsedSeconds, int $spend = 0, array $added = []): array
+    public static function clamp(array $posted, array $stored, array $storedTiles, array $postedTiles, int $elapsedSeconds, int $spend = 0, array $added = [], array $bonus = []): array
     {
         $limits = config('sultanate.save_limits');
         $clamped = [];
@@ -104,7 +106,7 @@ class SaveCeilings
         // The posted layout still counts for a caller that passes no `$added`.
         $best = fn (callable $of) => max($of($postedTiles), $of($stood));
 
-        $maxTax = $best(self::maxDailyTax(...));
+        $maxTax = $best(fn (array $tiles) => self::maxDailyTax($tiles, $bonus['tax'] ?? 0));
         $treasuryCeiling = (int) $stored['treasury']
             + (int) floor($dTicks * $maxTax * $limits['treasury_slack'])
             - $spend;
@@ -118,7 +120,7 @@ class SaveCeilings
         $storedPop = (int) $stored['population'];
         $popCeiling = min(
             $storedPop + $dTicks * $best(self::growthPerTick(...)),
-            max($storedPop, $best(self::capacity(...))),
+            max($storedPop, $best(fn (array $tiles) => self::capacity($tiles, $bonus['residents'] ?? 0))),
         );
 
         $population = (int) $posted['population'];

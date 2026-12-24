@@ -1492,4 +1492,94 @@ class TownSaveTest extends TestCase
                 && $context['tiles'] === [['kind' => 'limit', 'x' => 3, 'y' => 3]])
             ->once();
     }
+
+    private function school(): array
+    {
+        return ['x' => 1, 'y' => 1, 'type' => 'service', 'connected_to_water' => false, 'building' => 'school',
+            'size' => 'small', 'level' => 1];
+    }
+
+    /** A town with a school standing and paid for, holding `$state`. */
+    private function schooledTown(array $state): Town
+    {
+        $town = $this->townSavedAgo(15, ['treasury' => 3400, 'peak_population' => 100]);
+        $this->paused($town, 3000, [$this->school()]);
+        $town->forceFill(['state' => $state, 'state_version' => 1])->save();
+
+        return $town->fresh();
+    }
+
+    public function test_a_save_can_start_a_project(): void
+    {
+        $town = $this->schooledTown(['research_points' => 100]);
+
+        // The price is still in the posted treasury, as with land.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), ['research' => 'deep_wells'] + $this->payload([$this->school()], [
+                'treasury' => 3000, 'population' => 0, 'tick_count' => 43,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('research.now', 'deep_wells')
+            ->assertJsonPath('research.asked', 'deep_wells')
+            ->assertJsonPath('research.points', 22)
+            ->assertJsonPath('research.ends', 51)
+            ->assertJsonPath('research.at', 43)
+            ->assertJsonPath('research.done', []);
+
+        $this->assertSame(2200, $town->fresh()->treasury);
+    }
+
+    public function test_a_refused_project_takes_nothing(): void
+    {
+        $town = $this->schooledTown(['research_points' => 10]);
+
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), ['research' => 'deep_wells'] + $this->payload([$this->school()], [
+                'treasury' => 3000, 'population' => 0, 'tick_count' => 41,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('research.now', null)
+            ->assertJsonPath('research.asked', 'deep_wells');
+
+        $this->assertSame(3000, $town->fresh()->treasury);
+    }
+
+    public function test_a_save_without_research_keeps_it(): void
+    {
+        $town = $this->schooledTown(['research_done' => ['deep_wells'], 'research_points' => 7]);
+
+        // A page opened before research shipped posts only what it knows.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload([$this->school()], [
+                'treasury' => 3000, 'population' => 0, 'tick_count' => 41, 'state' => ['tax_level' => 'high'],
+            ]))
+            ->assertOk()
+            ->assertJsonPath('research.done', ['deep_wells']);
+
+        $this->assertSame(['deep_wells'], $town->fresh()->state['research_done']);
+        $this->assertSame(7, $town->fresh()->state['research_points']);
+    }
+
+    public function test_research_bonuses_are_not_clamped(): void
+    {
+        $houses = array_map(fn ($x) => $this->smallHouse($x), range(0, 9));
+        $town = $this->townSavedAgo(15, ['treasury' => 3000, 'peak_population' => 100]);
+        $this->paused($town, 2400, $houses);
+        $town->forceFill([
+            'treasury' => 0, 'population' => 120, 'peak_population' => 140, 'last_saved_at' => now()->subSeconds(15),
+            'state' => ['research_done' => ['market_scales', 'courtyard_houses']], 'state_version' => 1,
+        ])->save();
+        Log::spy();
+
+        // One day: ten houses at 11 each with the slack, and room for 140.
+        $this->actingAs($town->user)
+            ->postJson(route('towns.save', $town), $this->payload($houses, [
+                'treasury' => 137, 'population' => 135, 'tick_count' => 42,
+            ]))
+            ->assertOk();
+
+        $this->assertSame(137, $town->fresh()->treasury);
+        $this->assertSame(135, $town->fresh()->population);
+        Log::shouldNotHaveReceived('warning');
+    }
 }

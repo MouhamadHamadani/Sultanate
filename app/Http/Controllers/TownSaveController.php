@@ -7,6 +7,7 @@ use App\Models\Tile;
 use App\Models\Town;
 use App\Support\Goals;
 use App\Support\Land;
+use App\Support\Research;
 use App\Support\SaveCeilings;
 use App\Support\SaveSpend;
 use App\Support\TownState;
@@ -107,12 +108,16 @@ class TownSaveController extends Controller
         // what the town cannot have. The posted treasury still holds the price
         // of a block the client has had no answer for.
         $buy = $request->input('buy');
+        // The id of the research project asked for, waiting like a block: the
+        // posted treasury still holds its price. Unvalidated; Research::advance
+        // starts only what the town can start.
+        $ask = $request->input('research');
 
         $conflict = null;
         $fallenMeanwhile = null;
         $reply = null;
 
-        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, $buy, &$conflict, &$fallenMeanwhile, &$reply) {
+        DB::transaction(function () use ($town, $data, $tiles, $placeables, $state, $claimed, $buy, $ask, &$conflict, &$fallenMeanwhile, &$reply) {
             // Lock the row first. Checking the version outside the transaction
             // would let two simultaneous saves both read the same value, both
             // pass, and both write.
@@ -162,8 +167,12 @@ class TownSaveController extends Controller
             // stored treasury exactly when it is no longer pending.
             [$kept, $bonus] = Goals::claim($before, $claimed);
 
+            // The running project counts too: the client may finish it and earn
+            // from it before this save records it.
+            $studied = Research::bonus([...(array) ($before['research_done'] ?? []), $before['research_now'] ?? null]);
+
             // Ceilings for a given layout: the stats, then the posted peak.
-            $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed, $bonus) {
+            $limit = function ($layout) use ($data, $current, $stored, $storedTiles, $elapsed, $bonus, $studied) {
                 $old = $storedTiles->values()->all();
                 $new = $layout->values()->all();
                 $added = SaveSpend::added($old, $new);
@@ -171,7 +180,7 @@ class TownSaveController extends Controller
                 $safe = SaveCeilings::clamp(
                     ['treasury' => $data['treasury'], 'population' => $data['population'], 'tick_count' => $data['tick_count']],
                     $stored, $old, $new, $elapsed,
-                    SaveSpend::spend($old, $new) - $bonus, $added,
+                    SaveSpend::spend($old, $new) - $bonus, $added, $studied,
                 );
 
                 // The posted peak gets the population ceiling too: run it
@@ -188,7 +197,7 @@ class TownSaveController extends Controller
                 if (isset($data['peak_population']) && $data['peak_population'] > $current->peak_population) {
                     $peak = SaveCeilings::clamp(
                         ['treasury' => $safe['treasury'], 'population' => $data['peak_population'], 'tick_count' => $safe['tick_count']],
-                        $stored, $old, $new, $elapsed, 0, $added,
+                        $stored, $old, $new, $elapsed, 0, $added, $studied,
                     )['population'];
 
                     if ($peak !== (int) $data['peak_population']) {
@@ -246,6 +255,16 @@ class TownSaveController extends Controller
                     [$safe, $peak] = $limit($tiles);
                     $safe['treasury'] -= $paid;
                 }
+            }
+
+            // Research runs on the layout being stored and on what land left
+            // of the treasury. A newer state is left alone, as goals leave it.
+            if (! $newer) {
+                ['state' => $kept, 'coins' => $coins] = Research::advance(
+                    $kept, $ask, max(0, $safe['tick_count'] - $current->tick_count),
+                    $tiles->values()->all(), $safe['tick_count'], $safe['treasury'],
+                );
+                $safe['treasury'] -= $coins;
             }
 
             if ($safe['clamped']) {
@@ -364,7 +383,7 @@ class TownSaveController extends Controller
             // Read while the row is still locked: after the commit another
             // page's claim could slip in, and this page would never be told of a
             // reward. Every successful save must reach this line.
-            $reply = $this->savedResponse($town->refresh(), $asked);
+            $reply = $this->savedResponse($town->refresh(), $asked, is_string($ask) ? $ask : null);
         });
 
         if ($fallenMeanwhile) {
@@ -386,17 +405,32 @@ class TownSaveController extends Controller
         return $reply;
     }
 
-    /** @param list<int> $asked the block ids this request asked to buy */
-    private function savedResponse(Town $town, array $asked = [])
+    /**
+     * @param list<int> $asked the block ids this request asked to buy
+     * @param ?string $project the research project it asked to start
+     */
+    private function savedResponse(Town $town, array $asked = [], ?string $project = null)
     {
+        $state = TownState::sanitize(TownState::upgrade($town->state, $town->state_version));
+
         return response()->json([
             // An id in `asked` and not in `owned` was refused: the client gives
             // itself the price back.
             'land' => $town->map === null ? null : ['owned' => $town->map['owned'], 'asked' => $asked],
             'saved_at' => $town->last_saved_at?->toIso8601String(),
             'save_version' => $town->save_version,
+            // `at` is the day the points are counted to. `asked` not in `done`
+            // and not `now` was refused: the client gives itself the price back.
+            'research' => [
+                'points' => $state['research_points'] ?? 0,
+                'done' => $state['research_done'] ?? [],
+                'now' => $state['research_now'] ?? null,
+                'ends' => $state['research_ends'] ?? null,
+                'at' => $town->tick_count,
+                'asked' => $project,
+            ],
             'goals' => Goals::view(
-                TownState::sanitize(TownState::upgrade($town->state, $town->state_version)),
+                $state,
                 $town->layout()->all(),
                 $town->peak_population,
             ),

@@ -75,6 +75,7 @@ Route::middleware('auth')->group(function () {
                 'sizes' => Words::catalog(config('sultanate.sizes')),
                 'defaultSize' => config('sultanate.default_size'),
                 'levels' => config('sultanate.levels'),
+                'research' => Words::catalog(config('sultanate.research')),
                 'tick' => [
                     ...config('sultanate.tick'),
                     'tax_levels' => Words::catalog(config('sultanate.tick.tax_levels')),

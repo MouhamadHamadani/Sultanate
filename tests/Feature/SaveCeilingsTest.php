@@ -220,4 +220,14 @@ class SaveCeilingsTest extends TestCase
         $this->assertSame(85, SaveCeilings::maxDailyTax($layout));
         $this->assertSame(100, SaveCeilings::maxDailyTax([...$layout, $hall]));
     }
+
+    public function test_finished_research_raises_the_tax_and_room_ceilings(): void
+    {
+        $tiles = $this->houses(10);
+
+        $this->assertSame(100, SaveCeilings::maxDailyTax($tiles));
+        $this->assertSame(120, SaveCeilings::maxDailyTax($tiles, 0.2));
+        $this->assertSame(120, SaveCeilings::capacity($tiles));
+        $this->assertSame(140, SaveCeilings::capacity($tiles, 0.15));
+    }
 }

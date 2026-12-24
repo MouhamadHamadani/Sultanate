@@ -40,6 +40,14 @@ class PlayBootTest extends TestCase
         $this->assertArrayHasKey('peak_population', $boot['town']);
     }
 
+    public function test_boot_carries_the_research_tree(): void
+    {
+        $boot = $this->boot('survival');
+
+        $this->assertSame(80, $boot['research']['deep_wells']['points']);
+        $this->assertSame('Deep wells', $boot['research']['deep_wells']['label']);
+    }
+
     public function test_a_survival_town_boots_with_survival_rules(): void
     {
         $boot = $this->boot('survival');

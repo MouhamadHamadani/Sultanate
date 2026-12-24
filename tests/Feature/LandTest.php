@@ -298,4 +298,25 @@ class LandTest extends TestCase
 
         $this->assertNull(Land::open(null, 50));
     }
+
+    public function test_a_block_and_a_project_in_one_save_are_both_paid(): void
+    {
+        $school = ['x' => 12, 'y' => 12, 'type' => 'service', 'connected_to_water' => false, 'building' => 'school',
+            'size' => 'small', 'level' => 1];
+        $both = ['buy' => [1], 'research' => 'deep_wells'];
+        $with = fn (int $treasury) => tap($this->town($treasury), function (Town $town) use ($school, $treasury) {
+            $this->save($town, $treasury - 400, [], [$school])->assertOk();
+            $town->fresh()->forceFill(['state' => ['research_points' => 100], 'state_version' => 1])->save();
+        })->fresh();
+
+        $rich = $with(5000);
+        $this->save($rich, 4600, $both, [$school])->assertOk()->assertJsonPath('research.now', 'deep_wells');
+        $this->assertSame(1800, $rich->fresh()->treasury);
+
+        // Coins for the block only: the land is taken first.
+        $short = $with(3000);
+        $this->save($short, 2600, $both, [$school])->assertOk()->assertJsonPath('research.now', null);
+        $this->assertSame(600, $short->fresh()->treasury);
+        $this->assertSame(1, $short->fresh()->map['bought']);
+    }
 }
