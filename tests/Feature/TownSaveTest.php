@@ -16,6 +16,14 @@ class TownSaveTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // These post many days within seconds. 2 s a day keeps that honest,
+        // whatever the game's real day is.
+        config(['sultanate.tick.ms_per_day' => 2000]);
+    }
+
     private function town(): Town
     {
         $town = Town::startFor(User::factory()->create(), 'Qasr al-Malih', 24, 20);

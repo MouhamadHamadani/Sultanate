@@ -15,6 +15,14 @@ class LandTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // These post many days within seconds. 2 s a day keeps that honest,
+        // whatever the game's real day is.
+        config(['sultanate.tick.ms_per_day' => 2000]);
+    }
+
     /**
      * A town on a map with no river or hills but what `$terrain` puts at its
      * offsets. It owns the middle 30x30: blocks 6-8, 11-13 and 16-18.
