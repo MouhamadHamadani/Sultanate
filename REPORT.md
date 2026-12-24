@@ -491,7 +491,7 @@ server-side peak is at least `min_peak`. Otherwise the flag is ignored and the
 save is an ordinary one — a 4xx here would be fatal to the client.
 
 - **An empty town opens paused.** A survival town that is already empty, and has
-  peaked high enough to fall, would be lost within 100 seconds of being
+  peaked high enough to fall, would be lost within 200 seconds of being
   opened at 1×. It opens with the clock stopped and a status line saying so;
   building works while paused, and the player starts the clock. In play, the
   status line gives the days left when a town first empties.
@@ -2194,6 +2194,20 @@ protects, so what an unprepared town loses is pinned only by the node tests.
 
 8f. **On a screen 720 px tall a house's inspector scrolls** to reach Upgrade and
 Demolish when the bottom-corner alert is up: the two new rows take the room.
+
+8g. **A double-click on Board up can reach the map**: the first click hides the
+card. With a tool held and the mouse moving a little, the second could place or
+demolish. Seen in review, not reproduced.
+
+8h. **A selected house stays "Nothing — damaged"** after it mends, until it is
+selected again.
+
+8i. **A souk's upgrade button reads +0 tax** while the houses it serves are damaged.
+
+8j. **`events.test.mjs` carries old figures** (Village, 25%) in its trimmed config.
+
+8k. **The rubble alert says "once water reaches them"**, and a house wrecked by a
+strike usually has water already.
 
 ---
 

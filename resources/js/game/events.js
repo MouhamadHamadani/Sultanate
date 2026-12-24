@@ -4,6 +4,7 @@
  * `state.events_from`, the earliest day of the first one. Pure: no DOM, no
  * Three.js, and only strike() writes to the grid.
  */
+import { num, t } from './i18n.js';
 
 // Mixed, so that the low bits of a draw are as good as the high ones.
 const hash = (...ints) => {
@@ -89,6 +90,21 @@ export function forecast(grid, event, { townId, K, E, treasury = Infinity, board
     }, 0);
 
     return { houses, wrecked, stolen: Math.min(loot, Math.max(0, treasury)) };
+}
+
+/** The warning card's lines. A mode without `ruin` loses nothing: newcomers only slow. */
+export function warningLines(event, { houses, wrecked, stolen }, ruin) {
+    const storm = event.kind === 'sandstorm';
+    const lines = [t('Houses unprotected: :n', { n: num(houses.length) })];
+    if (ruin && storm) {
+        lines.push(t('Houses that would be damaged: :n', { n: num(houses.length - wrecked.length) }));
+        lines.push(t('Damaged houses pay no tax until they mend'));
+    }
+    if (ruin && !storm) lines.push(t('Coins they would take: :coins', { coins: num(stolen) }));
+    if (ruin) lines.push(t('Houses that would be wrecked: :n', { n: num(wrecked.length) }));
+    if (storm || !ruin) lines.push(t('Newcomers will slow'));
+
+    return lines;
 }
 
 /** Let `event` strike: writes the decay. The caller takes `stolen` off the treasury. */

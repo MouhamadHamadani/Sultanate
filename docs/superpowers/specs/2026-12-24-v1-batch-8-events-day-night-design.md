@@ -104,8 +104,8 @@ A town with no exposed house loses nothing in either mode.
 ### On screen
 
 - A warning card: what is coming, days left, how many houses are exposed, what
-  they stand to lose (coins, damage, how many wrecked; in relaxed, that
-  newcomers will slow), and what protects them. The storm card has the board-up
+  they stand to lose (coins, damage and the tax damaged houses will not pay, how
+  many wrecked; in relaxed, that newcomers will slow), and what protects them. The storm card has the board-up
   button.
 - Exposed houses are marked on the map while the warning is up.
 - A house's inspector says whether it is watched and sheltered.

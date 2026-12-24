@@ -19,7 +19,7 @@ import { thumbnails } from './thumbnails.js';
 import { createSaver, resumeSave } from './save.js';
 import { createClaims } from './goals.js';
 import { createPurchase } from './land.js';
-import { boardPrice, boardUp, exposed, forecast, lastEvent, nextEvent, slowFactor, strike } from './events.js';
+import { boardPrice, boardUp, exposed, forecast, lastEvent, nextEvent, slowFactor, strike, warningLines } from './events.js';
 import { skyAt } from './sky.js';
 import { blocker, createResearch, effectsOf, pointsPerDay } from './research.js';
 import { treeHtml } from './tree.js';
@@ -294,16 +294,7 @@ function paintEvent() {
     const days = daysText(event.day - stats.tick_count);
     part('title').textContent = `${EVENTS[event.kind]} · ${t('Coming in :days', { days })}`;
 
-    const lines = [t('Houses unprotected: :n', { n: num(houses.length) })];
-    // A relaxed town loses nothing: newcomers only slow.
-    if (boot.modeRules.ruin) {
-        lines.push(storm
-            ? t('Houses that would be damaged: :n', { n: num(houses.length - coming.wrecked.length) })
-            : t('Coins they would take: :coins', { coins: num(coming.stolen) }));
-        lines.push(t('Houses that would be wrecked: :n', { n: num(coming.wrecked.length) }));
-    }
-    if (storm || !boot.modeRules.ruin) lines.push(t('Newcomers will slow'));
-    part('lines').replaceChildren(...lines.map((text) => {
+    part('lines').replaceChildren(...warningLines(event, coming, boot.modeRules.ruin).map((text) => {
         const row = document.createElement('div');
         row.textContent = text;
 

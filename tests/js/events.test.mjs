@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
 import {
-    eventAt, nextEvent, lastEvent, exposed, boardPrice, boardUp, forecast, strike, slowFactor,
+    eventAt, nextEvent, lastEvent, exposed, boardPrice, boardUp, forecast, strike, slowFactor, warningLines,
 } from '../../resources/js/game/events.js';
 
 // Trimmed mirror of config/sultanate.php.
@@ -155,6 +155,20 @@ const opts = { townId: 7, K, E };
     assert.equal(run(g, 'sandstorm', { boardedFor: eventAt(mine('sandstorm'), 0, 30, E).day }), 1);
     put(g, 'garden', 4, 1); // reaches (2,1), not (0,1)
     assert.equal(run(g, 'sandstorm'), 0.75, 'one of two sheltered');
+}
+
+// The card says what a strike costs, the lost tax included.
+{
+    const coming = { houses: [1, 2, 3, 4, 5, 6], wrecked: [1, 2], stolen: 420 };
+    assert.deepEqual(warningLines({ kind: 'sandstorm' }, coming, true), [
+        'Houses unprotected: 6', 'Houses that would be damaged: 4', 'Damaged houses pay no tax until they mend',
+        'Houses that would be wrecked: 2', 'Newcomers will slow',
+    ]);
+    assert.deepEqual(warningLines({ kind: 'robbers' }, coming, true), [
+        'Houses unprotected: 6', 'Coins they would take: 420', 'Houses that would be wrecked: 2',
+    ]);
+    assert.deepEqual(warningLines({ kind: 'sandstorm' }, coming, false), ['Houses unprotected: 6', 'Newcomers will slow']);
+    assert.deepEqual(warningLines({ kind: 'robbers' }, coming, false), ['Houses unprotected: 6', 'Newcomers will slow']);
 }
 
 console.log('events: all checks passed');

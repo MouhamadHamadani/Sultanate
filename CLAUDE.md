@@ -292,7 +292,7 @@ the §10 decisions log; the numbers themselves are all in `config/sultanate.php`
   flight. The empty-day counter is **not persisted**: reloading during the grace
   days postpones the fall. A town that is **already empty when opened** and could
   fall boots paused with a warning (`emptyAtBoot` in `progression.js`): at 1x the
-  grace days last 100 seconds (ten when this was built, at 2 s a day).
+  grace days last 200 seconds (ten when this was built, at 2 s a day).
 - **`SaveCeilings` clamps; it never rejects — and that is the rule for any new
   save limit.** `save.js` treats every 4xx as fatal and stops autosaving, so a
   rejection on a bad estimate (a throttled tab, a clock skew, a top-speed
@@ -487,7 +487,7 @@ open items in §11 (7a–7i); design in
 ## Batch 8: events and day/night (2026-12-24)
 
 Branch `v1-batch-8-events-day-night`. Rules in `REPORT.md` §6 ("Events and
-day/night"), figures in §7, open items in §11 (8a–8f); design in
+day/night"), figures in §7, open items in §11 (8a–8k); design in
 `docs/superpowers/specs/2026-12-24-v1-batch-8-events-day-night-design.md`.
 
 - **A day is 40 seconds.**
