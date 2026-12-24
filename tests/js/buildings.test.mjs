@@ -6,7 +6,7 @@
  * rendered in a headless environment — so the shapes are asserted as data.
  */
 import assert from 'node:assert/strict';
-import { describe, ghostBox, heightOf, KINDS, PALETTE, rng, seedFor } from '../../resources/js/game/buildings.js';
+import { describe, describeCell, ghostBox, heightOf, KINDS, PALETTE, rng, seedFor } from '../../resources/js/game/buildings.js';
 
 const finite = (n) => Number.isFinite(n);
 
@@ -368,6 +368,26 @@ const finite = (n) => Number.isFinite(n);
         assert.ok(v >= 0 && v < 1, 'rng must stay in [0,1)');
     }
     assert.notEqual(seedFor(4, 8), seedFor(8, 4), 'seed must not be symmetric in x/y');
+}
+
+/* ── lamps: only a house with people in it ────────────────────────────── */
+{
+    const house = (cell) => describe('housing', { x: 3, y: 4, watered: true, ...cell });
+    assert.ok(house({ lit: true }).filter((p) => p.lamp).length >= 2, 'a window and a door lantern');
+    for (const cell of [{}, { lit: true, watered: false }, { lit: true, ruined: true }]) {
+        assert.equal(house(cell).filter((p) => p.lamp).length, 0, `dark for ${JSON.stringify(cell)}`);
+    }
+    // Lighting a house does not change the house.
+    assert.deepEqual(house({ lit: true }).map(({ lamp, ...p }) => p), house({}));
+
+    const lamps = (roaded) => {
+        const cell = { type: 'residential', watered: true, roaded, decay: 0, rotation: 0 };
+        const grid = { ox: 0, oy: 0, at: () => cell, levelOf: () => 1, placeableAt: () => null };
+
+        return describeCell(grid, 1, 1, 240).filter((p) => p.lamp).length;
+    };
+    assert.ok(lamps(true) > 0, 'water and a road: somebody is home');
+    assert.equal(lamps(false), 0, 'no road: nobody lives there');
 }
 
 console.log('buildings self-check passed');

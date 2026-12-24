@@ -159,7 +159,8 @@ const FOOTPRINT_BLOCKED = new THREE.MeshBasicMaterial({
 const FOOTPRINT_PLATE = new THREE.PlaneGeometry(0.94, 0.94);
 
 // The sky while sand is in the air, top to ground.
-const HAZE_SKY = ['#c2a87e', '#c8ae84', '#cfb58a', '#c8a878'];
+// Lamplight: unlit, so it stays bright when the town is dark.
+const GLOW = new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0 });
 
 // The mark over a house that a coming robbery or storm would reach.
 const MARK = new THREE.OctahedronGeometry(0.18);
@@ -321,6 +322,10 @@ export class Scene {
 
         this.structures = new THREE.Group();
         this.scene.add(this.structures);
+        // The glow of lived-in houses; setSky() shows it after dark.
+        this.lamps = new THREE.Group();
+        this.lamps.visible = false;
+        this.scene.add(this.lamps);
 
         this.preview = new THREE.Group();
         this.scene.add(this.preview);
@@ -515,6 +520,7 @@ export class Scene {
         // so disposing them here only forced a re-upload of the whole town on
         // the very next frame.
         this.structures.clear();
+        this.lamps.clear();
 
         for (let y = 0; y < this.grid.h; y++) {
             for (let x = 0; x < this.grid.w; x++) {
@@ -533,6 +539,14 @@ export class Scene {
 
                 for (const p of shape) {
                     this.structures.add(this._mesh(p, x, y, turn, scale, lift, n));
+                    if (!p.lamp) continue;
+
+                    // Drawn over the dark window, a little proud of it.
+                    const glow = this._mesh(p, x, y, turn, scale, lift, n);
+                    glow.material = GLOW;
+                    glow.scale.multiplyScalar(1.35);
+                    glow.castShadow = glow.receiveShadow = false;
+                    this.lamps.add(glow);
                 }
             }
         }
@@ -654,13 +668,18 @@ export class Scene {
         this.sun.intensity = sky.sunPower;
         this.sun.position.set(w / 2 + 31 * Math.cos(sky.azimuth), sky.height, h / 2 + 31 * Math.sin(sky.azimuth));
         this.hemi.intensity = sky.hemiPower;
+        this.hemi.color.set(sky.skyLight);
+        this.hemi.groundColor.set(sky.groundLight);
+
+        GLOW.opacity = sky.lamps;
+        this.lamps.visible = sky.lamps > 0;
 
         const { fog } = this.scene;
-        fog.color.set(haze ? 0xc8a878 : sky.fog);
+        fog.color.set(sky.fog);
         fog.near = haze ? this.worldRing * 0.2 : this.worldRing;
         fog.far = haze ? this.worldRing * 1.2 : this.fogFar;
 
-        const [a, b, c, d] = haze ? HAZE_SKY : sky.sky;
+        const [a, b, c, d] = sky.sky;
         const background = `linear-gradient(${a} 0%, ${b} 34%, ${c} 62%, ${d} 100%)`;
         // Most frames are full day or night: no style write then.
         if (background !== this.background) {

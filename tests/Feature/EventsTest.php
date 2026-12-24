@@ -100,7 +100,6 @@ class EventsTest extends TestCase
         $boot = $this->boot($this->town(0, 0));
 
         $this->assertSame(30, $boot['events']['calm_days'] ?? null);
-        $this->assertSame(6, $boot['daysPerCycle'] ?? null);
         $this->assertSame('robbers', $boot['placeables']['watchtower']['protects'] ?? null);
         $this->assertSame('sandstorm', $boot['placeables']['garden']['protects'] ?? null);
         $this->assertSame('village', $boot['placeables']['garden']['rank']);

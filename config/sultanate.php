@@ -768,9 +768,6 @@ return [
         'slow_max' => 0.5,
     ],
 
-    // One day and night, for the look only (resources/js/game/sky.js).
-    'days_per_cycle' => 6,
-
     /*
      * The research tech tree. Schools and the library make points (`points` on
      * the placeable); a project costs points and coins, takes `days`, and its

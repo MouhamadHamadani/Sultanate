@@ -903,11 +903,16 @@ by the save that first reaches Town, sent in the boot JSON and the save reply)
 and `boarded_for` (client-owned, the storm day paid for, posted with every save).
 The strike and the day count are saved together, so each strike happens once.
 
-**Day and night** is look only: one cycle is `days_per_cycle` (6) game days,
-read off the day count by `sky.js`, so it stops when paused and runs faster at
-higher speeds. Night is about a third and stays light enough to build in.
-Nothing is stored and no rule reads it. After a sandstorm the view is hazed for
-that day.
+**Day and night** is look only, and one cycle is one game day (changed
+2026-12-24: it was six, which left the sky out of step with the day number). The
+day starts at midnight; a clock under the town's name shows the hour, from the
+part of the day that has passed (`sky.js`). Night runs from about 19:30 to 05:00,
+dark and blue, and lighter while the game runs at 8x, where a day lasts five
+seconds. Houses with water and a road light their windows and a door lantern;
+dry, roadless and ruined ones stay dark. The time of day is not saved with the
+town: the browser keeps it (`localStorage`), and a new browser starts the day at
+midnight. No rule reads any of it. After a sandstorm the view is hazed for that
+day, as dark as the hour.
 
 ### What was built: spend accounting and shadow checks
 On every autosave the server diffs the posted tiles against the stored ones

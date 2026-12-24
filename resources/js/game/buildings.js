@@ -102,9 +102,12 @@ function ruin(r) {
  * @param {number} wear 0..1 — how far through its decay the house is. Losing
  *        water bleaches it at once (that is the alarm), but the cracks arrive
  *        gradually, so decline reads as a process rather than a state flip.
+ * @param {boolean} [lit] somebody lives here: its windows and door lantern are
+ *        marked `lamp`, for the glow the scene gives them after dark
  */
-function house(r, dry, wear = 0) {
+function house(r, dry, wear = 0, lit = false) {
     const out = [];
+    const lamp = (part) => (lit && !dry ? { ...part, lamp: true } : part);
     const pal = dry ? FADED : PLASTER;
     const w = 0.86;
     const d = 0.86;
@@ -131,10 +134,12 @@ function house(r, dry, wear = 0) {
 
     // Door and windows as shallow dark insets on the outward faces.
     out.push(box(0, 0, d / 2, w * 0.24, 0.5, 0.04, PALETTE.dark));
-    out.push(box(w / 2, 0.55, (r() - 0.5) * (d - 0.4), 0.04, 0.22, 0.18, PALETTE.dark));
+    out.push(lamp(box(w / 2, 0.55, (r() - 0.5) * (d - 0.4), 0.04, 0.22, 0.18, PALETTE.dark)));
     if (r() < 0.6) {
-        out.push(box((r() - 0.5) * (w - 0.4), 0.55, -d / 2, 0.18, 0.22, 0.04, PALETTE.dark));
+        out.push(lamp(box((r() - 0.5) * (w - 0.4), 0.55, -d / 2, 0.18, 0.22, 0.04, PALETTE.dark)));
     }
+    // A lantern by the door, left unlit where nobody is.
+    if (!dry) out.push(lamp(box(w * 0.22, 0.46, d / 2 + 0.03, 0.07, 0.11, 0.05, PALETTE.wood)));
 
     // Past halfway the render starts to fail visibly: render falls off the
     // walls in patches, and the parapet loses teeth. Not a number in a panel —
@@ -476,7 +481,7 @@ function stall(cloth) {
 const BUILDERS = {
     road: () => road(),
     channel: (r, c) => channel(c.watered, c.mask),
-    housing: (r, c) => (c.ruined ? ruin(r) : house(r, !c.watered, c.wear)),
+    housing: (r, c) => (c.ruined ? ruin(r) : house(r, !c.watered, c.wear, c.lit)),
     well: () => well(),
     // One stall, four awnings. Keyed by building type, which is what a saved
     // service tile carries back.
@@ -502,15 +507,15 @@ const BUILDERS = {
  *
  * @param {string} kind  a key of BUILDERS
  * @param {{x:number, y:number, watered:boolean, ruined:boolean, wear:number, mask:number, level:number,
- *          starved:boolean}} cell
+ *          starved:boolean, lit:boolean}} cell
  * @returns {Array<object>} primitives in cell-local space, empty if unknown
  */
 export function describe(kind, cell = {}) {
     const builder = BUILDERS[kind];
     if (!builder) return [];
 
-    const { x = 0, y = 0, watered = true, ruined = false, wear = 0, mask = 0, level = 1, starved = false } = cell;
-    const prims = builder(rng(seedFor(x, y)), { watered, ruined, wear, mask, starved });
+    const { x = 0, y = 0, watered = true, ruined = false, wear = 0, mask = 0, level = 1, starved = false, lit = false } = cell;
+    const prims = builder(rng(seedFor(x, y)), { watered, ruined, wear, mask, starved, lit });
 
     return ruined ? prims : addFloors(kind, prims, level, starved);
 }
@@ -539,6 +544,8 @@ export function describeCell(grid, x, y, ruinedAt, starves = false) {
         x: x - grid.ox,
         y: y - grid.oy,
         watered: cell.watered,
+        // Water and a road: somebody lives there.
+        lit: cell.type === 'residential' && cell.watered && cell.roaded,
         ruined: cell.decay >= ruinedAt,
         wear: Math.min(1, cell.decay / ruinedAt),
         // Channels merge with their neighbours. The mask is a pure neighbour

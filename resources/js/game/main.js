@@ -20,7 +20,7 @@ import { createSaver, resumeSave } from './save.js';
 import { createClaims } from './goals.js';
 import { createPurchase } from './land.js';
 import { boardPrice, boardUp, exposed, forecast, lastEvent, nextEvent, slowFactor, strike, warningLines } from './events.js';
-import { skyAt } from './sky.js';
+import { hourAt, resumeAt, skyAt } from './sky.js';
 import { blocker, createResearch, effectsOf, pointsPerDay } from './research.js';
 import { treeHtml } from './tree.js';
 import { num, setWords, t } from './i18n.js';
@@ -241,8 +241,31 @@ function delta(name, value, goodWhenPositive = true) {
     el.style.color = good ? '#7f9b6a' : 'var(--color-rust)';
 }
 
+// The time of day is the browser's to keep: the save holds only whole days.
+const TIME_KEY = `sultanate.time.${townId}`;
+const storedTime = () => {
+    try { return JSON.parse(localStorage.getItem(TIME_KEY)); } catch { return null; }
+};
+let accumulator = resumeAt(storedTime(), stats.tick_count, MS_PER_TICK);
+let shownHour = null;
+// The night is lighter at the fastest speed, also once it is paused.
+let softNight = false;
+
+const keepTime = () => {
+    try {
+        localStorage.setItem(TIME_KEY, JSON.stringify({ day: stats.tick_count, at: accumulator }));
+    } catch { /* storage is full or switched off: the day starts again at midnight */ }
+};
+window.addEventListener('pagehide', keepTime);
+
+function paintClock() {
+    shownHour = hourAt(accumulator / MS_PER_TICK);
+    const time = `${String(shownHour).padStart(2, '0')}:00`;
+    hud('clock').textContent = `${t('DAY :n', { n: stats.tick_count })} · ${time}`;
+}
+
 function paint() {
-    hud('clock').textContent = t('DAY :n', { n: stats.tick_count });
+    paintClock();
 
     hud('treasury').textContent = num(stats.treasury);
     delta('treasury', derived.income - derived.upkeep);
@@ -1374,6 +1397,7 @@ scene.onHover = (cell) => {
 
 function setSpeed(rate) {
     speed = rate;
+    if (rate) softNight = rate >= 8;
     hud('speeds').querySelectorAll('[data-speed]').forEach((b) => {
         const on = Number(b.dataset.speed) === speed;
         b.classList.toggle('border-gold', on);
@@ -1493,7 +1517,6 @@ hud('speeds').querySelectorAll('[data-speed]').forEach((btn) => {
 
 /* ── loop ─────────────────────────────────────────────────────────────── */
 
-let accumulator = 0;
 let last = performance.now();
 
 function frame(now) {
@@ -1596,11 +1619,14 @@ function frame(now) {
     }
 
     // The day/night clock runs between days too, and stops with them.
+    const time = accumulator / MS_PER_TICK;
+    if (hourAt(time) !== shownHour) {
+        paintClock();
+        keepTime();
+    }
     const struckLast = lastEvent(townId, eventsFrom, stats.tick_count, E);
-    scene.setSky(
-        skyAt(stats.tick_count + accumulator / MS_PER_TICK, boot.daysPerCycle),
-        struckLast?.kind === 'sandstorm' && struckLast.day === stats.tick_count,
-    );
+    const haze = struckLast?.kind === 'sandstorm' && struckLast.day === stats.tick_count;
+    scene.setSky(skyAt(time, { soft: softNight, haze }), haze);
     scene.render();
 }
 

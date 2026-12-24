@@ -499,6 +499,9 @@ day/night"), figures in §7, open items in §11 (8a–8k); design in
   read through `Grid#shelter`.
 - **State:** `events_from` (server) and `boarded_for` (client, post it every
   save). The server checks no strike.
-- **Day and night** is `sky.js`, look only, from the day count.
+- **Day and night** is `sky.js`, look only: one cycle per game day, from
+  midnight, with a clock in the top bar. The part of the day that has passed is
+  kept by the browser, not the save. A primitive marked `lamp` in `buildings.js`
+  glows after dark.
 - `scripts/pacing.mjs [seed ...]` plays events; it takes one map per run, so
   three can run side by side.

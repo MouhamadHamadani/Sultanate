@@ -15,6 +15,11 @@ run showed that a village earns only 20 to 40 coins a day: it could neither save
 the price of boarding up nor buy a watchtower, and a storm left it in debt.
 Events now start at Town rank and boarding up costs 10%.
 
+After the merge Mouhamad played it and asked for changes to "Day and night"
+below, which they replace: one cycle is one game day, starting at midnight; the
+top bar shows the hour; nights are darker (lighter at 8x); lived-in houses have
+lit windows and a lantern; the browser keeps the time of day.
+
 ## Decided by Mouhamad
 
 - Two events: robbers and sandstorms, announced before they strike.
