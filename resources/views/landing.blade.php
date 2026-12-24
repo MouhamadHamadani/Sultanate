@@ -44,7 +44,7 @@
                 @foreach ([
                     [__('WATER FIRST'), __('Wells, channels and reach. Everything else follows the water.')],
                     [__('VISIBLE DECLINE'), __('Neglected quarters silt, crack and empty. You watch it happen.')],
-                    [__('ONE TOWN'), __('No tech tree. One town, forty seasons, the choices you made.')],
+                    [__('ONE TOWN'), __('One town, one tech tree, forty seasons of the choices you made.')],
                 ] as [$k, $v])
                     <div class="max-w-[210px]">
                         <div class="mb-2 font-mono text-[9px] tracking-[.14em] text-gold">{{ $k }}</div>

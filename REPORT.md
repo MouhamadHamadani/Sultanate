@@ -834,6 +834,40 @@ the account. It changes no rule, in relaxed or survival.
 
 The city hall button now greys out once the town has one.
 
+### Research
+Schools and a library make **research points**. A project costs points and
+coins, takes some game days, and gives the town a lasting upgrade. Everything is
+in `config('sultanate.research')` and `placeables`.
+
+- **Points a day:** 1 for each standing school, at most 10 counted, and 3 for
+  the library. No road or reach needed. Points have no limit.
+- **The library** (`library`, one per town) unlocks at Town rank, costs 1,200
+  and 30 a day. It answers no demand.
+- **One project at a time.** Starting takes coins and points at once: no cancel,
+  refund or queue. A project needs the one above it in its branch, and a school
+  standing, or the library for the bottom row. Once started it finishes even if
+  that building is demolished.
+
+| branch | first (school) | second (school) | third (library) |
+|---|---|---|---|
+| Water | Deep wells: wells reach +3 | Sealed channels: no channel upkeep | Qanats: wells reach +3 |
+| Trade | Market scales: tax +10% | Pack saddles: a producer feeds 4 souks | Tax registers: tax +10% |
+| Homes | Lime plaster: house upkeep halved | Caravan news: arrivals +10% | Courtyard houses: room +15% |
+| Services | Watch beacons: watchtower reach +2 | Herb gardens: hakim reach +2 | Great teachers: school and mosque reach +2 |
+
+**Server.** `App\Support\Research` counts the points from the days passed and the
+buildings in each save, finishes a project whose day has come, then handles a
+start: in that order, so the next project of a branch can start in the same
+save. A start is posted as `research: <id>` with the treasury as it was before
+the click, like buying land; the reply says what was granted, and a refusal is
+never a 4xx. State is `research_points`, `research_done`, `research_now` and
+`research_ends`, all server-owned. `SaveCeilings` counts the tax and capacity
+effects of finished **and running** projects, so an honest save is not cut back.
+
+**Client.** `research.js` holds the effects and the purchase, `tree.js` draws the
+panel. Effects go through the paths that already exist (`Grid#multipliersOf`,
+`upkeepOf`, `_sources`, `_supply`, and the arrivals cap in `tick`).
+
 ### What was built: spend accounting and shadow checks
 On every autosave the server diffs the posted tiles against the stored ones
 (`App\Support\SaveSpend`). A tile counts as bought when its placeable, size or
@@ -1152,6 +1186,24 @@ producers' 2 to 3%. Most of it is hakims and mosques, which were optional before
 they also keep order, and the player needs only 1, 2 and 5 watchtowers where
 batch 4 needed 5, 5 and 6. Money still piles up (§11 4r). The treasuries are
 also lower because the player stops buying houses while it saves for them.
+
+### Research (batch 7)
+
+The twelve projects cost **129,800 coins and 6,665 points**. `scripts/pacing.mjs`
+now plays research on the same run: cheapest first, the library bought at 300
+people, the projects' effects not fed back. It fails if the twelfth finishes
+before day 500 or after day 900.
+
+| seed | first project | twelfth | hours at 1x |
+|---|---|---|---|
+| 1 | day 73 | day 737 | 4.1 |
+| 2 | day 80 | day 756 | 4.2 |
+| 3 | day 50 | day 627 | 3.5 |
+
+The player in the script builds schools only to meet demands, so one who builds
+10 early is faster. Milestone targets and days did not move. Research takes only
+part of a late town's money: at 1,000 people the script's treasury is 164,000 to
+499,000 before research.
 
 ### Where the money shows up
 The economy above was always real; for a long time it was not **legible**. A well
@@ -1627,6 +1679,17 @@ verified", items 5 and 6.
 
 ---
 
+9. **Batch 7 (research), in a browser on 2026-12-24** on a throwaway town,
+   both languages, 1024 and 1280 px: the tree and its states, a start taking
+   coins and points, a reload while running, finishing with its notice (tax 40 to
+   44 a day; house upkeep 2 to 1), building the library by clicking the map, a
+   library project, and 108 residents growing to 126 and kept by the server, with
+   nothing logged. The in-app pane was hidden, so the frame loop was driven from
+   a timer. Found and fixed: at 1024 px the new button squeezed the rank strip to
+   22 px; Ledger and Research now stack below 1100 px. **Not seen in a browser:**
+   a refused start, research together with a land purchase (both covered by
+   tests), and the wider reach rings on the map.
+
 ## 10. Decisions log
 
 | Decision | Rationale |
@@ -1715,6 +1778,10 @@ verified", items 5 and 6.
 | **No translation library** | Laravel's own, plus a 30-line `t()`. |
 | **0–9 digits in Arabic** | Common in the region, and the game is full of figures. |
 | **A day is 20 seconds, not 2** | The owner's choice. The whole climb took 20 minutes; rules count days, so nothing else was retuned. |
+| **Research costs points and coins and takes days** | The owner's choice. Points come from school and library; a tech tree, not a list. |
+| **The server counts research points** | The client counting and the server capping adds a number to cheat with and a limit to get wrong. |
+| **Four straight branches** | Readable at 1024 px; nothing locks out another. |
+| **Research levels nothing** | Building levels stay tied to rank; projects only add. |
 
 ---
 
@@ -1995,6 +2062,20 @@ the same. Older than this batch; visible in both languages.
 6. **One test fails on MySQL only** (not SQLite):
 `TownSaveTest::test_a_save_without_state_leaves_the_stored_state_alone` compares
 the stored JSON as text, and MySQL spaces it differently. It dates from batch 1.
+
+7a. **Points are counted per save**, at the rate of the buildings posted: a
+school built just before a save counts for all the days since the last one
+(about 6 days at top speed).
+
+7b. **The screen can run ahead of the server** on points. A start it then
+refuses hands the coins back and says so.
+
+7c. **The research Arabic needs a reader**, like the rest (6a).
+
+7d. **The pacing script does not apply research effects**, so it does not show
+how much faster a town with them grows.
+
+7e. **No university yet**, and no research goals.
 
 ---
 

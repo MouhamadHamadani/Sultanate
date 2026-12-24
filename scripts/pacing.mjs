@@ -4,7 +4,9 @@
  * off its target day; `tick.arrivals` in config is what to tune. Also fails when
  * the goal rewards add up to 15% or more of the tax taken on the way to 1,000.
  * Then reports, without judging them, the same days for a player who ignores
- * every demand and for one who sets Low tax.
+ * every demand and for one who sets Low tax. Last, it says when each research
+ * project would finish for the same player and fails when the twelfth falls
+ * outside `RESEARCH_DAYS`.
  *
  *     node scripts/pacing.mjs
  *
@@ -64,6 +66,7 @@ const TARGETS = { 100: 30, 300: 120, 600: 300, 1000: 600 };
 const TOLERANCE = 0.25;
 const MILESTONES = Object.keys(TARGETS).map(Number);
 const MAX_DAYS = 5000;
+const RESEARCH_DAYS = [500, 900]; // when the last project should finish
 const ORDER_KEPT = 60;
 const BAND = 4; // rows per band: road, houses, channel, houses
 
@@ -287,6 +290,7 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
     }
 
     const reached = {};
+    const days = []; // what research has to work with, day by day
     let taxed = 0; // up to the last milestone, where the loop stops
     let groveUpkeep = 0; // likewise
     let lowest = stats.treasury;
@@ -309,6 +313,9 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
         groveUpkeep += groves * grid.upkeepOf('date_grove');
         civicPaid += civicUpkeep();
         unmetDays += Number(day.demandFactor < 1);
+        days.push({
+            schools: civicCount('school'), population: day.population, treasury: day.treasury, net: day.income - day.upkeep,
+        });
         stats = {
             treasury: day.treasury,
             population: day.population,
@@ -347,10 +354,49 @@ function play({ terrain, owned, square: [x0, y0, x1, y1] }, { meet = true, taxLe
     }
 
     return {
-        grid, stats, reached, taxed, lowest, unmetDays, demolished,
+        grid, stats, reached, taxed, lowest, unmetDays, demolished, days,
         groveSpend: { build: groves * grid.costOf('date_grove'), upkeep: groveUpkeep },
         civicSpend: { build: civicBuilt, upkeep: civicPaid },
     };
+}
+
+/**
+ * When each project would finish: cheapest first (which keeps every branch in
+ * order), the library bought at Town as soon as it is affordable. Coins come out
+ * of the player's treasury; what the projects do is not fed back into the run.
+ * After the run ends the last day's schools and net carry on.
+ */
+function studies(days) {
+    const library = placeables.library;
+    const queue = Object.entries(config.research).sort(([, a], [, b]) => a.points - b.points);
+    const done = [];
+    let points = 0;
+    let spent = 0;
+    let built = false;
+    let free = 0; // the day the running project finishes
+    let last = days[0];
+    for (let d = 0; d < RESEARCH_DAYS[1] && done.length < queue.length; d++) {
+        const now = days[d] ?? { ...last, treasury: last.treasury + last.net };
+        last = now;
+        if (!built && isUnlocked(library, now.population, ranks) && now.treasury - spent >= library.cost) {
+            built = true;
+            spent += library.cost;
+        }
+        if (built) spent += library.upkeep;
+        points += Math.min(now.schools, placeables.school.points_cap) * placeables.school.points
+            + (built ? library.points : 0);
+
+        const [id, p] = queue[done.length];
+        if (d >= free && now.schools && (p.building !== 'library' || built)
+            && points >= p.points && now.treasury - spent >= p.coins) {
+            points -= p.points;
+            spent += p.coins;
+            free = d + p.days;
+            done.push([id, free]);
+        }
+    }
+
+    return done;
 }
 
 const rewards = config.goals.reduce((sum, goal) => sum + goal.reward.coins, 0);
@@ -358,7 +404,7 @@ const rewards = config.goals.reduce((sum, goal) => sum + goal.reward.coins, 0);
 const misses = [];
 for (const seed of SEEDS) {
     const ground = groundFor(seed);
-    const { grid, stats, reached, taxed, lowest, unmetDays, demolished, groveSpend, civicSpend } = play(ground);
+    const { grid, stats, reached, taxed, lowest, unmetDays, demolished, groveSpend, civicSpend, days } = play(ground);
     const [x0, y0, x1, y1] = ground.square;
     let blocked = 0;
     for (let y = y0; y < y1; y++) {
@@ -393,6 +439,12 @@ for (const seed of SEEDS) {
     console.log(`Days with a demand unmet: ${unmetDays}. Houses demolished to make room: ${demolished}.`);
     console.log(`Never in debt: the treasury ends no day below ${lowest}.`);
     console.log(`Goal rewards ${rewards} of ${taxed} tax: ${(100 * rewards / taxed).toFixed(1)}%.`);
+    const studied = studies(days);
+    console.log(`Research finished on day: ${studied.map(([id, day]) => `${id} ${day}`).join(', ')}.`);
+    const twelfth = studied[Object.keys(config.research).length - 1]?.[1];
+    if (!(twelfth >= RESEARCH_DAYS[0] && twelfth <= RESEARCH_DAYS[1])) {
+        misses.push(`seed ${seed}: the last research on day ${twelfth ?? 'never'}, wanted ${RESEARCH_DAYS.join(' to ')}`);
+    }
     assert(rewards < 0.15 * taxed, `seed ${seed}: goal rewards ${rewards} are 15% or more of ${taxed} tax`);
 
     const runs = [

@@ -466,3 +466,20 @@ Checked in a browser on 2026-12-23 on throwaway towns; the boxes left open are i
   buildings and also reports ignored demands and Low tax. On two of three maps
   its Low tax player goes broke (§11 5a). Demand buildings take 32–55% of a late
   town's net.
+
+## Batch 7: research (2026-12-24)
+
+Branch `v1-batch-7-research`. Rules in `REPORT.md` §6 ("Research"), figures in §7,
+open items in §11 (7a–7e); design in
+`docs/superpowers/specs/2026-12-24-v1-batch-7-research-design.md`.
+
+- **Projects are config** (`config('sultanate.research')`). The server's rules are
+  `App\Support\Research`; the client's are `research.js` (effects, the purchase)
+  and `tree.js` (the panel, a string builder tested under node).
+- **A new effect** goes in `effectsOf` and through an existing `Grid` / `tick`
+  path. If it raises tax or capacity, add it to `Research::bonus` too, or the
+  server cuts honest saves back.
+- **A start is bought like land:** `research.fields()` adds the price back onto
+  the posted treasury, after `purchase.fields()`. Keep that order.
+- **State is server-owned** (`research_points`, `_done`, `_now`, `_ends`).
+- Under 1100 px the Ledger and Research buttons stack, or the rank is crushed.
