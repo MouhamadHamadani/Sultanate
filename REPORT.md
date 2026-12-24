@@ -1751,6 +1751,21 @@ verified", items 5 and 6.
    a refused start, research together with a land purchase (both covered by
    tests), and the wider reach rings on the map.
 
+10. **Batch 8 (events, day and night), in a browser on 2026-12-24** on six
+    throwaway towns in a throwaway database, both modes, the frame loop driven
+    from a timer. Seen: the warning 3 days out dropping 8× to 1×; marks and card
+    agreeing; a second watchtower taking the card from 30 houses and 900 coins to
+    14 and 420; Watched and Sheltered in the inspector; boarding up for 144, still
+    held after a reload, and the storm then taking nothing; an unprepared storm
+    (19 damaged, 5 wrecked) and robbery (720 coins, 5 wrecked) matching their
+    cards; "damaged, paying nothing" in the ledger and inspector, mending 20 a
+    day; relaxed losing nothing; the haze; night readable and buildable, holding
+    still while paused. In Arabic at 1024 px: the card, the inspector rows, the
+    ledger and the strike lines. No save was clamped or logged as invalid. One
+    save returned 409 on a reload set off by the language switch, which looks
+    like 4q. **Not checked:** the ledger's damaged line in Arabic (covered by
+    `WordsTest`), widths under 1024 px, and whether the Arabic reads well (8e).
+
 ## 10. Decisions log
 
 | Decision | Rationale |
@@ -2176,6 +2191,9 @@ player on map 2 ends 701,000 in debt, against 14,700 before events (see 5a).
 protects, so what an unprepared town loses is pinned only by the node tests.
 
 8e. **The events Arabic needs a reader**, like the rest (6a).
+
+8f. **On a screen 720 px tall a house's inspector scrolls** to reach Upgrade and
+Demolish when the bottom-corner alert is up: the two new rows take the room.
 
 ---
 

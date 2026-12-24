@@ -487,7 +487,7 @@ open items in §11 (7a–7i); design in
 ## Batch 8: events and day/night (2026-12-24)
 
 Branch `v1-batch-8-events-day-night`. Rules in `REPORT.md` §6 ("Events and
-day/night"), figures in §7, open items in §11 (8a–8e); design in
+day/night"), figures in §7, open items in §11 (8a–8f); design in
 `docs/superpowers/specs/2026-12-24-v1-batch-8-events-day-night-design.md`.
 
 - **A day is 40 seconds.**
