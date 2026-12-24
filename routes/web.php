@@ -76,6 +76,8 @@ Route::middleware('auth')->group(function () {
                 'defaultSize' => config('sultanate.default_size'),
                 'levels' => config('sultanate.levels'),
                 'research' => Words::catalog(config('sultanate.research')),
+                'events' => config('sultanate.events'),
+                'daysPerCycle' => config('sultanate.days_per_cycle'),
                 'tick' => [
                     ...config('sultanate.tick'),
                     'tax_levels' => Words::catalog(config('sultanate.tick.tax_levels')),

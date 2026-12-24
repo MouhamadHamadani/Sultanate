@@ -13,7 +13,9 @@ namespace App\Support;
  * and `demands_from` are the first days the supply rule and residents' demands
  * apply to a town, written by migrations. `tax_level` is the player's setting;
  * the client reads a value it does not know as Normal. The `research_` keys are
- * the tech tree (App\Support\Research).
+ * the tech tree (App\Support\Research). `events_from` is the earliest day of a
+ * town's first robbery or sandstorm and `boarded_for` the day of the storm the
+ * player has boarded up for (resources/js/game/events.js).
  *
  * Three things a key has to live with:
  *   - the save payload passes through Laravel's TrimStrings and
@@ -46,6 +48,8 @@ class TownState
             'research_done' => ['type' => 'list', 'owner' => 'server', 'max_items' => 100],
             'research_now' => ['type' => 'string', 'owner' => 'server', 'max_length' => 40],
             'research_ends' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'events_from' => ['type' => 'int', 'owner' => 'server', 'min' => 0],
+            'boarded_for' => ['type' => 'int', 'owner' => 'client', 'min' => 0],
         ];
     }
 

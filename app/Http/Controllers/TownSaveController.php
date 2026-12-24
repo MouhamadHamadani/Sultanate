@@ -293,6 +293,14 @@ class TownSaveController extends Controller
             // only its claim is written, or the reward would pay again on every
             // load.
             $judged = $newer || $falls ? $kept : Goals::award($kept, $tiles->all(), $storedPeak);
+
+            // Events begin `calm_days` after the first save at their rank, so a
+            // town that was already grown gets the same warning as a new one.
+            $events = config('sultanate.events');
+            if (! $newer && ! $falls && ! isset($judged['events_from'])
+                && $storedPeak >= collect(config('sultanate.ranks'))->firstWhere('id', $events['rank'])['min_pop']) {
+                $judged['events_from'] = $safe['tick_count'] + $events['calm_days'];
+            }
             $merge = ! $newer && is_array($state);
 
             // A save without a state still has goal progress to keep. It must
@@ -419,6 +427,7 @@ class TownSaveController extends Controller
             'land' => $town->map === null ? null : ['owned' => $town->map['owned'], 'asked' => $asked],
             'saved_at' => $town->last_saved_at?->toIso8601String(),
             'save_version' => $town->save_version,
+            'events_from' => $state['events_from'] ?? null,
             // `at` is the day the points are counted to. `asked` not in `done`
             // and not `now` was refused: the client gives itself the price back.
             'research' => [
