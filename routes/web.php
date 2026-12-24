@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\SetLocale;
 use App\Http\Controllers\TownSaveController;
 use App\Livewire\Auth\Login;
 use App\Livewire\Auth\Register;
@@ -8,10 +9,15 @@ use App\Livewire\TownDashboard;
 use App\Models\Town;
 use App\Support\Goals;
 use App\Support\TownState;
+use App\Support\Words;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'landing')->name('landing');
+
+Route::get('/locale/{locale}', fn (string $locale) => back()->withCookie(cookie()->forever('locale', $locale)))
+    ->whereIn('locale', SetLocale::LOCALES)
+    ->name('locale');
 
 Route::middleware('guest')->group(function () {
     Route::get('/login', Login::class)->name('login');
@@ -47,7 +53,9 @@ Route::middleware('auth')->group(function () {
                 // Cast so that an empty state reaches the client as `{}`, not `[]`.
                 'state' => (object) $state,
                 'goals' => Goals::view($state, $tiles->all(), $town->peak_population),
-                'ranks' => config('sultanate.ranks'),
+                // The game's words in the chosen language; `{}` in English.
+                'words' => (object) Words::list(),
+                'ranks' => Words::catalog(config('sultanate.ranks')),
                 'fall' => config('sultanate.fall'),
                 // `connected_to_*` are sent for completeness; the client recomputes
                 // both from the grid on boot rather than trusting stored ones.
@@ -63,11 +71,14 @@ Route::middleware('auth')->group(function () {
                     // map.was is [w, h, ox, oy]: a town moved onto its map.
                     'origin' => array_slice($town->map['was'] ?? [0, 0, 0, 0], 2),
                 ],
-                'placeables' => config('sultanate.placeables'),
-                'sizes' => config('sultanate.sizes'),
+                'placeables' => Words::catalog(config('sultanate.placeables')),
+                'sizes' => Words::catalog(config('sultanate.sizes')),
                 'defaultSize' => config('sultanate.default_size'),
                 'levels' => config('sultanate.levels'),
-                'tick' => config('sultanate.tick'),
+                'tick' => [
+                    ...config('sultanate.tick'),
+                    'tax_levels' => Words::catalog(config('sultanate.tick.tax_levels')),
+                ],
                 // `state.supply_from` less this is the day a town got its grace.
                 'supplyGraceDays' => config('sultanate.supply_grace_days'),
                 'saveUrl' => route('towns.save', $town),

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
 import {
-    tick, supplyShare, previewUpgrade, arrivalsOn, graceLeft, supplyRow, supplyNotice, trimRows, FAULT,
+    tick, supplyShare, previewUpgrade, arrivalsOn, graceLeft, supplyRow, supplyNotice, trimRows,
 } from '../../resources/js/game/tick.js';
 import { newRuleAtBoot } from '../../resources/js/game/progression.js';
 import { describeCell, PALETTE } from '../../resources/js/game/buildings.js';
@@ -369,10 +369,6 @@ for (const [x, y, during, after] of [[3, 1, 5, 3], [5, 1, 4, 2]]) { // the house
     assert.deepEqual(supplyRow(g, 0, 2, 0), ['Feeding', '1 of 3 souks']);
 
     // Rust is for what needs fixing now.
-    assert.equal(FAULT.test(none), true);
-    assert.equal(FAULT.test(`${none} (full tax for 7 days)`), false);
-    assert.equal(FAULT.test('Supplied'), false);
-    assert.equal(FAULT.test('Not connected'), true);
 
     // A grove that is joined but already full: the same words are still true.
     const full = build({ placeables: named });

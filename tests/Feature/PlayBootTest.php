@@ -131,7 +131,7 @@ class PlayBootTest extends TestCase
         $this->assertSame(1, preg_match('/<div[^>]*data-hud="goals"[^>]*>/', $html, $m), 'goals panel not found');
         $this->assertStringContainsString('hidden', $m[0]);
         // It stands in a column beside the build panel, on the status bar.
-        $this->assertSame(1, preg_match('/<div[^>]*left-\[260px\][^>]*>/', $html, $column), 'goals column not found');
+        $this->assertSame(1, preg_match('/<div[^>]*start-\[260px\][^>]*>/', $html, $column), 'goals column not found');
         foreach (['absolute', 'bottom-12', 'w-60', 'flex-col'] as $class) {
             $this->assertStringContainsString($class, $column[0]);
         }
@@ -141,7 +141,7 @@ class PlayBootTest extends TestCase
 
         // The banner and the notice share one top-centre column, so they stack.
         $this->assertMatchesRegularExpression(
-            '/<div[^>]*left-1\/2[^>]*flex-col[^>]*>.*?data-hud="rankup".*?role="status"\s+data-hud="goal-done".*?data-part="list"/s',
+            '/<div[^>]*inset-x-0[^>]*flex-col[^>]*>.*?data-hud="rankup".*?role="status"\s+data-hud="goal-done".*?data-part="list"/s',
             $html,
         );
     }
@@ -224,7 +224,7 @@ class PlayBootTest extends TestCase
 
         // Above the goals in the same column, so the two cannot overlap.
         $this->assertMatchesRegularExpression(
-            '/left-\[260px\].*?data-hud="demands".*?data-hud="collapse-demands".*?data-part="list".*?data-hud="goals"/s',
+            '/start-\[260px\].*?data-hud="demands".*?data-hud="collapse-demands".*?data-part="list".*?data-hud="goals"/s',
             $html,
         );
         $this->assertSame(1, preg_match('/<div[^>]*data-hud="demands"[^>]*>/', $html, $m), 'demands panel not found');

@@ -6,6 +6,8 @@
  * there is only one place to edit them.
  */
 
+import { t } from './i18n.js';
+
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
 /* Quarter order is NW, NE, SW, SE — y=0 is north, +x is east, matching the
@@ -106,7 +108,7 @@ export function taxSetting(grid, K, level) {
     const table = K.tax_levels ?? {};
     const id = Object.hasOwn(table, level) && grid.hall() ? level : 'normal';
 
-    return { id, label: 'Normal', tax: 1, arrivals: 1, ...table[id] };
+    return { id, label: t('Normal'), tax: 1, arrivals: 1, ...table[id] };
 }
 
 /** Days of full tax a town still has before unfed souks collect short; 0 after. */
@@ -121,10 +123,7 @@ export const graceLeft = ({ tick_count, supplyFrom }) => Math.max(0, (supplyFrom
  */
 export const supplyShare = (K, stats) => (graceLeft(stats) ? 1 : (K.unsupplied_tax_share ?? 1));
 
-const daysText = (n) => `${n} day${n === 1 ? '' : 's'}`;
-
-/** Inspector values that mean something needs fixing now; a shortage still in grace does not. */
-export const FAULT = /not connected|not served|outside souk|collapsed|failing|no supplies(?!.*full tax)/i;
+export const daysText = (n) => (n === 1 ? t('1 day') : t(':n days', { n }));
 
 /**
  * The inspector's supply row for the building on (x, y), as `[label, value]`:
@@ -136,14 +135,16 @@ export function supplyRow(grid, x, y, left) {
     const a = grid.anchorOf(x, y);
     const p = a && grid.placeableAt(a.cell);
 
-    if (p?.role === 'supply') return ['Feeding', `${grid.feeding.get(grid.idx(a.x, a.y)) ?? 0} of ${p.feeds} souks`];
+    if (p?.role === 'supply') {
+        return [t('Feeding'), t(':n of :m souks', { n: grid.feeding.get(grid.idx(a.x, a.y)) ?? 0, m: p.feeds })];
+    }
     if (p?.role !== 'tax') return null;
-    if (grid.isFed(a.x, a.y)) return ['Supply', 'Supplied'];
+    if (grid.isFed(a.x, a.y)) return [t('Supply'), t('Supplied')];
 
     const producer = Object.values(grid.placeables).find((q) => q.supplies === p.category);
-    const grace = left ? ` (full tax for ${daysText(left)})` : '';
+    const grace = left ? ` ${t('(full tax for :days)', { days: daysText(left) })}` : '';
 
-    return ['Supply', `No supplies — needs a ${producer.label.toLowerCase()} with room, joined by road${grace}`];
+    return [t('Supply'), t('No supplies — needs a :producer with room, joined by road', { producer: producer.label.toLowerCase() }) + grace];
 }
 
 /**
@@ -161,24 +162,24 @@ export function trimRows(rows) {
 /** The notice an old town carries through its grace, or '' when there is nothing to warn of. */
 export function supplyNotice(left, share) {
     if (!left || !(share < 1)) return '';
-    const short = share === 0.5 ? 'half' : `${Math.round(share * 100)}%`;
+    const short = share === 0.5 ? t('half') : `${Math.round(share * 100)}%`;
 
-    return `Souks with no producer joined by road will collect ${short} tax in ${daysText(left)}.`;
+    return t('Souks with no producer joined by road will collect :short tax in :days.', { short, days: daysText(left) });
 }
 
 /** The demands panel's line for one row of Grid#demands(). */
 export function demandLine({ label, homes, reached }) {
-    if (!homes) return `${label}: no served houses yet`;
+    if (!homes) return `${label}: ${t('no served houses yet')}`;
     const missed = homes - reached;
 
-    return `${label}: ${missed ? `${missed} of ${homes} houses not reached` : 'every house reached'}`;
+    return `${label}: ${missed ? t(':missed of :n houses not reached', { missed, n: homes }) : t('every house reached')}`;
 }
 
 /** The demands panel's last line, or '' when unmet demands slow nothing. */
 export function slowedText(factor) {
     const pct = Math.round((1 - factor) * 100);
 
-    return pct > 0 ? `New arrivals slowed by ${pct}%` : '';
+    return pct > 0 ? t('New arrivals slowed by :pct%', { pct }) : '';
 }
 
 /**
@@ -189,20 +190,21 @@ export function demandNotice(left, labels) {
     if (!left || !labels.length) return '';
     // Mid-sentence, so no capital, except on a day's name (Friday mosque).
     const names = labels.map((label) => label.replace(/^(?!Friday )./, (c) => c.toLowerCase()));
-    const list = [names.slice(0, -1).join(', '), names.at(-1)].filter(Boolean).join(' or ');
+    const list = [names.slice(0, -1).join(t(', ')), names.at(-1)].filter(Boolean).join(t(' or '));
 
-    return `Residents will count a missing ${list} in ${daysText(left)}.`;
+    return t('Residents will count a missing :list in :days.', { list, days: daysText(left) });
 }
 
 /** What a row of `tax_levels` does, as its button says it. */
 export function taxText({ tax, arrivals }) {
-    const change = (rate, what) => {
+    const change = (rate, up, down) => {
         const pct = Math.round((rate - 1) * 100);
 
-        return pct ? `${pct > 0 ? '+' : '−'}${Math.abs(pct)}% ${what}` : '';
+        return pct ? (pct > 0 ? up : down).replace(':n', Math.abs(pct)) : '';
     };
 
-    return [change(tax, 'tax'), change(arrivals, 'arrivals')].filter(Boolean).join(', ') || 'no change';
+    return [change(tax, t('+:n% tax'), t('−:n% tax')), change(arrivals, t('+:n% arrivals'), t('−:n% arrivals'))]
+        .filter(Boolean).join(t(', ')) || t('no change');
 }
 
 /**
@@ -243,12 +245,12 @@ export function homelessAlert(grid, K, { population, peak, canFall, fall }) {
     const n = population - roomIn(homes, K);
     if (n <= 0) return null;
 
-    let message = n === 1 ? '1 person has no home and is leaving.' : `${n} people have no home and are leaving.`;
+    let message = n === 1 ? t('1 person has no home and is leaving.') : t(':n people have no home and are leaving.', { n });
     if (!homes.length && canFall && peak >= fall.min_peak) {
-        message += ` The town falls after ${fall.grace_days} days without people.`;
+        message += ` ${t('The town falls after :days without people.', { days: daysText(fall.grace_days) })}`;
     }
 
-    return { title: 'homeless', message };
+    return { title: t('homeless'), message };
 }
 
 /**
@@ -489,16 +491,21 @@ export function diagnose(grid, K) {
     let message;
 
     if (ruined) {
-        message = `${ruined} of ${homes} houses have collapsed. Rubble does not mend — clear the plots and build again, once water reaches them.`;
+        message = t(':ruined of :n houses have collapsed. Rubble does not mend — clear the plots and build again, once water reaches them.', { ruined, n: homes });
     } else if (stranded && !dry) {
-        message = `${stranded} of ${homes} houses have water but no road on any side. Nothing reaches them to collect tax and nobody moves in. One road tile alongside is the whole fix.`;
+        message = t(':stranded of :n houses have water but no road on any side. Nothing reaches them to collect tax and nobody moves in. One road tile alongside is the whole fix.', { stranded, n: homes });
     } else if (dry && unpatrolled) {
-        message = `${dry} of ${homes} households sit beyond the channels, and no watchtower, mosque or hakim reaches them. It will not recover on its own.`;
+        message = t(':dry of :n households sit beyond the channels, and no watchtower, mosque or hakim reaches them. It will not recover on its own.', { dry, n: homes });
     } else if (dry) {
-        message = `${dry} of ${homes} households have no channel within reach. They are packing.`;
+        message = t(':dry of :n households have no channel within reach. They are packing.', { dry, n: homes });
     } else {
-        message = `${unpatrolled} of ${homes} households sit outside every patrol. Order is bleeding here first.`;
+        message = t(':unpatrolled of :n households sit outside every patrol. Order is bleeding here first.', { unpatrolled, n: homes });
     }
 
-    return { ...worst, message };
+    const names = {
+        'north-west': t('north-west'), 'north-east': t('north-east'),
+        'south-west': t('south-west'), 'south-east': t('south-east'),
+    };
+
+    return { ...worst, quarter: names[worst.quarter], message };
 }

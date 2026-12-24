@@ -352,6 +352,13 @@ export class Grid {
         return { x: ax, y: ay, cell: this.at(ax, ay) };
     }
 
+    /** Whether the town has as many of this building as it may (`limit` in config). */
+    atLimit(tool) {
+        const p = this.placeables[tool];
+
+        return Boolean(p?.limit) && this.cells.filter((c) => this.placeableAt(c) === p).length >= p.limit;
+    }
+
     /**
      * Why this spot refuses this placeable whatever is cleared off it: the
      * ground itself (see blockedReason), `'not on the river'`, or `'river not
@@ -365,7 +372,7 @@ export class Grid {
         if (ground) return ground;
 
         const p = this.placeables[toolId];
-        if (p?.limit && this.cells.filter((c) => this.placeableAt(c) === p).length >= p.limit) return 'one only';
+        if (this.atLimit(toolId)) return 'one only';
 
         if (!p?.needs_river) return null;
 

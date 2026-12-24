@@ -7,6 +7,7 @@
  * either: shapes come from buildings.js as plain descriptors.
  */
 import * as THREE from 'three';
+import { num } from './i18n.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PALETTE, describeCell, ghostBox } from './buildings.js';
 
@@ -98,7 +99,7 @@ function priceTag(price, affordable) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = affordable ? '#e6c479' : '#c96a52';
-    ctx.fillText(price.toLocaleString(), 128, 50);
+    ctx.fillText(num(price), 128, 50);
 
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;

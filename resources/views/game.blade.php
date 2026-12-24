@@ -6,13 +6,17 @@
     Everything dynamic below is driven by resources/js/game/*.js via plain DOM.
 --}}
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<html lang="{{ app()->getLocale() }}" dir="{{ app()->isLocale('ar') ? 'rtl' : 'ltr' }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ $town->name }} — Sultanate</title>
+    <title>{{ $town->name }} — {{ __('Sultanate') }}</title>
     @vite(['resources/css/app.css'])
+    {{-- The declared fonts, which carry the Arabic letters. --}}
+    @if (app()->isLocale('ar'))
+        @fonts
+    @endif
 
     {{-- Three.js from a CDN, not npm. Vite marks `three` external so the game
          bundle keeps the bare specifier and this map resolves it. --}}
@@ -42,27 +46,27 @@
 
         {{-- ── top resource bar ───────────────────────────────────────── --}}
         <div class="absolute inset-x-0 top-0 flex h-14 items-stretch border-b border-edge bg-panel/95 backdrop-blur">
-            <div class="flex items-center gap-2.5 border-r border-hairline px-4">
+            <div class="flex items-center gap-2.5 border-e border-hairline px-4">
                 <a href="{{ route('dashboard') }}"
                    class="flex size-6.5 items-center justify-center rounded-full border border-gold font-display text-[13px] text-gold">S</a>
                 <div>
                     <div class="font-display text-sm leading-tight text-parchment">{{ $town->name }}</div>
-                    <div class="label-mono" data-hud="clock">DAY {{ $town->tick_count }}</div>
+                    <div class="label-mono whitespace-nowrap" data-hud="clock">{{ __('DAY :n', ['n' => $town->tick_count]) }}</div>
                 </div>
             </div>
 
             <div class="flex flex-1 items-center gap-7 px-6">
                 @foreach ([
-                    ['treasury', 'TREASURY', 'var(--color-gold)'],
-                    ['water', 'WATER', 'var(--color-nile)'],
-                    ['order', 'ORDER', '#c2a37e'],
-                    ['population', 'POPULATION', 'var(--color-parchment)'],
+                    ['treasury', __('TREASURY'), 'var(--color-gold)'],
+                    ['water', __('WATER'), 'var(--color-nile)'],
+                    ['order', __('ORDER'), '#c2a37e'],
+                    ['population', __('POPULATION'), 'var(--color-parchment)'],
                 ] as [$key, $label, $color])
                     <div class="flex min-w-22 flex-col gap-1">
                         <div class="label-mono">{{ $label }}</div>
                         <div class="flex items-baseline gap-2">
                             <span class="font-mono text-[17px]" style="color:{{ $color }}" data-hud="{{ $key }}">—</span>
-                            <span class="text-[10px]" data-hud="{{ $key }}-delta"></span>
+                            <span class="text-[10px] whitespace-nowrap" data-hud="{{ $key }}-delta"></span>
                         </div>
                         <div class="h-0.5 overflow-hidden rounded-sm bg-hairline">
                             <div class="h-full w-0" style="background:{{ $color }}" data-hud="{{ $key }}-bar"></div>
@@ -74,9 +78,9 @@
             {{-- Rank, a bar to the next one, and what it brings. Filled by
                  main.js from the ladder in the boot JSON; the last line goes
                  empty on the top rung. --}}
-            <div class="flex w-52 min-w-0 min-[1100px]:flex-none flex-col justify-center gap-1 border-l border-hairline px-2.5">
+            <div class="flex w-52 min-w-0 min-[1100px]:flex-none flex-col justify-center gap-1 border-s border-hairline px-2.5">
                 <div class="flex items-baseline justify-between gap-2">
-                    <span class="label-mono">Rank</span>
+                    <span class="label-mono">{{ __('Rank') }}</span>
                     <span class="font-display text-sm leading-tight text-gold" data-hud="rank">—</span>
                 </div>
                 <div class="h-0.5 overflow-hidden rounded-sm bg-hairline">
@@ -85,18 +89,21 @@
                 <div class="truncate text-[10px] leading-tight text-muted" data-hud="rank-next"></div>
             </div>
 
-            <div class="flex items-center gap-1.5 border-l border-hairline px-4" data-hud="speeds">
-                @foreach (['⏸' => 0, '▶' => 1, '▶▶' => 3, '▶▶▶' => 8] as $glyph => $rate)
-                    <button data-speed="{{ $rate }}"
-                            class="border border-edge px-2 py-1 text-[10px] text-dim hover:border-gold">{{ $glyph }}</button>
-                @endforeach
+            <div class="flex items-center border-s border-hairline px-4" data-hud="speeds">
+                {{-- Media controls keep their order right to left. --}}
+                <div class="flex items-center gap-1.5" dir="ltr">
+                    @foreach (['⏸' => 0, '▶' => 1, '▶▶' => 3, '▶▶▶' => 8] as $glyph => $rate)
+                        <button data-speed="{{ $rate }}"
+                                class="border border-edge px-2 py-1 text-[10px] text-dim hover:border-gold">{{ $glyph }}</button>
+                    @endforeach
+                </div>
             </div>
 
             {{-- The arithmetic behind the treasury delta. Its own section, same
                  treatment as the speed group beside it. --}}
-            <div class="flex items-center border-l border-hairline px-4">
-                <button data-hud="ledger-toggle" title="What is standing, and what it costs to keep"
-                        class="label-mono border border-edge px-2.5 py-1.5 hover:border-gold hover:text-gold">Ledger</button>
+            <div class="flex items-center border-s border-hairline px-4">
+                <button data-hud="ledger-toggle" title="{{ __('What is standing, and what it costs to keep') }}"
+                        class="label-mono border border-edge px-2.5 py-1.5 hover:border-gold hover:text-gold">{{ __('Ledger') }}</button>
             </div>
         </div>
 
@@ -104,15 +111,15 @@
         {{-- max-h rather than bottom-N: the panel has to shrink to its header
              when collapsed, which a pinned bottom edge would not let it do.
              70px clears the resource bar, 44px the status bar and a margin. --}}
-        <div class="absolute left-3.5 top-[70px] flex max-h-[calc(100vh-114px)] w-58 flex-col border border-edge bg-panel/95 backdrop-blur"
+        <div class="absolute start-3.5 top-[70px] flex max-h-[calc(100vh-114px)] w-58 flex-col border border-edge bg-panel/95 backdrop-blur"
              data-hud="build-panel">
             <div class="flex flex-none items-center justify-between border-b border-hairline px-3.5 py-2.5">
-                <span class="label-mono">Build</span>
+                <span class="label-mono">{{ __('Build') }}</span>
                 <span class="flex items-center gap-3">
-                    <button data-hud="clear-tool" class="text-[11px] text-[#4a3d29] hover:text-parchment">clear</button>
+                    <button data-hud="clear-tool" class="text-[11px] text-[#4a3d29] hover:text-parchment">{{ __('clear') }}</button>
                     {{-- Stays visible when the body below is hidden: it is the
                          only way back. main.js swaps the glyph. --}}
-                    <button data-hud="collapse-panel" title="Hide the build panel"
+                    <button data-hud="collapse-panel" title="{{ __('Hide the build panel') }}"
                             class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
                 </span>
             </div>
@@ -133,17 +140,17 @@
                      stays on a machine that cannot draw them. --}}
                 @foreach (collect(config('sultanate.placeables'))->groupBy('group', true) as $group => $items)
                     <div class="sticky top-0 border-b border-[#1a150e] bg-[#150f0a] px-3.5 py-1.5">
-                        <span class="label-mono">{{ ucfirst($group) }}</span>
+                        <span class="label-mono">{{ __(ucfirst($group)) }}</span>
                     </div>
 
                     @foreach ($items as $id => $p)
                         <button data-tool="{{ $id }}"
-                                class="flex w-full items-center gap-3 border-b border-[#1a150e] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
+                                class="flex w-full items-center gap-3 border-b border-[#1a150e] border-s-2 border-s-transparent px-3.5 py-2.5 text-start hover:bg-[#1a140d]">
                             <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
                                   data-part="glyph">{{ $p['glyph'] }}</span>
                             <span class="flex-1">
-                                <span class="block text-[13px] leading-tight font-medium text-parchment">{{ $p['label'] }}</span>
-                                <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ $p['desc'] }}</span>
+                                <span class="block text-[13px] leading-tight font-medium text-parchment">{{ __($p['label']) }}</span>
+                                <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ __($p['desc']) }}</span>
                             </span>
                             {{-- What it costs once, and what it costs every day
                                  after. The second figure is the one players were
@@ -152,10 +159,10 @@
                                  keep, and both belong on the button. Prices are
                                  catalog, i.e. the default (1×1) tier; the size
                                  buttons below carry the scaled pair. --}}
-                            <span class="text-right whitespace-nowrap">
+                            <span class="text-end whitespace-nowrap">
                                 <span class="block font-mono text-[11px] leading-tight text-gold">{{ $p['cost'] }}</span>
                                 @if ($p['upkeep'] > 0)
-                                    <span class="block font-mono text-[10px] leading-tight text-rust">−{{ $p['upkeep'] }}/day</span>
+                                    <span class="block font-mono text-[10px] leading-tight text-rust">{{ __('−:n/day', ['n' => $p['upkeep']]) }}</span>
                                 @endif
                             </span>
                         </button>
@@ -166,35 +173,35 @@
                      `tool` slot as the list above so selecting it drops
                      whatever was held. Set apart by the rule and the rust. --}}
                 <button data-tool="demolish"
-                        class="flex w-full items-center gap-3 border-b border-[#1a150e] border-t-2 border-t-[#241d14] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
+                        class="flex w-full items-center gap-3 border-b border-[#1a150e] border-t-2 border-t-[#241d14] border-s-2 border-s-transparent px-3.5 py-2.5 text-start hover:bg-[#1a140d]">
                     <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
                           data-part="glyph">✕</span>
                     <span class="flex-1">
-                        <span class="block text-[13px] leading-tight font-medium text-parchment">Demolish</span>
-                        <span class="mt-0.5 block text-[11px] leading-snug text-muted">Clears tiles, one after another</span>
+                        <span class="block text-[13px] leading-tight font-medium text-parchment">{{ __('Demolish') }}</span>
+                        <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ __('Clears tiles, one after another') }}</span>
                     </span>
-                    <span class="font-mono text-[11px] whitespace-nowrap text-[#4a3d29]">no refund</span>
+                    <span class="font-mono text-[11px] whitespace-nowrap text-[#4a3d29]">{{ __('no refund') }}</span>
                 </button>
 
                 {{-- Not a placeable either: the blocks and their prices are
                      drawn on the map. An open-grid town has no land to buy. --}}
                 @if ($boot['world'])
                     <button data-tool="land"
-                            class="flex w-full items-center gap-3 border-b border-[#1a150e] border-l-2 border-l-transparent px-3.5 py-2.5 text-left hover:bg-[#1a140d]">
+                            class="flex w-full items-center gap-3 border-b border-[#1a150e] border-s-2 border-s-transparent px-3.5 py-2.5 text-start hover:bg-[#1a140d]">
                         <span class="flex size-7.5 flex-none items-center justify-center border border-edge text-[15px] text-muted"
                               data-part="glyph">▦</span>
                         <span class="flex-1">
-                            <span class="block text-[13px] leading-tight font-medium text-parchment">Buy land</span>
-                            <span class="mt-0.5 block text-[11px] leading-snug text-muted">Grow the town, a block at a time</span>
+                            <span class="block text-[13px] leading-tight font-medium text-parchment">{{ __('Buy land') }}</span>
+                            <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ __('Grow the town, a block at a time') }}</span>
                         </span>
-                        <span class="font-mono text-[11px] whitespace-nowrap text-[#4a3d29]">no refund</span>
+                        <span class="font-mono text-[11px] whitespace-nowrap text-[#4a3d29]">{{ __('no refund') }}</span>
                     </button>
                 @endif
 
                 {{-- Shown only while a placeable with size variants is selected;
                      main.js fills in each tier's price and greys the locked ones. --}}
                 <div class="hidden border-t border-hairline px-3.5 py-2.5" data-hud="sizes">
-                    <div class="label-mono mb-2">Size</div>
+                    <div class="label-mono mb-2">{{ __('Size') }}</div>
                     <div class="flex gap-1.5">
                         {{-- The span is on the button because every tier now
                              commits different ground, and there is no refund:
@@ -205,7 +212,7 @@
                         @foreach (config('sultanate.sizes') as $id => $s)
                             <button data-size="{{ $id }}"
                                     class="flex-1 border border-edge px-1.5 py-1 text-center text-dim hover:border-gold">
-                                <span class="block text-[11px] leading-tight">{{ $s['label'] }}</span>
+                                <span class="block text-[11px] leading-tight">{{ __($s['label']) }}</span>
                                 <span class="block text-[9px] leading-tight opacity-55">{{ $s['footprint'] }}×{{ $s['footprint'] }}</span>
                                 <span class="block font-mono text-[10px] leading-tight" data-part="price"></span>
                                 {{-- Both figures scale with the tier, so both
@@ -220,7 +227,7 @@
                 </div>
 
                 <div class="border-t border-hairline px-3.5 py-2.5 text-[11px] leading-snug text-muted" data-hud="hint">
-                    Pick a structure to preview it on the map.
+                    {{ __('Pick a structure to preview it on the map.') }}
                 </div>
             </div>
         </div>
@@ -229,13 +236,13 @@
         {{-- Beside the build panel, standing on the status bar, in one column so
              the two cannot overlap. No z-index, so the ledger and the takeover
              card cover them. --}}
-        <div class="pointer-events-none absolute bottom-12 left-[260px] flex w-60 flex-col gap-3">
+        <div class="pointer-events-none absolute bottom-12 start-[260px] flex w-60 flex-col gap-3">
             {{-- Filled by main.js from Grid#demands(); hidden while residents ask
                  for nothing. --}}
             <div class="pointer-events-auto hidden border border-edge bg-panel/95 backdrop-blur" data-hud="demands">
                 <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
-                    <span class="label-mono">Demands</span>
-                    <button data-hud="collapse-demands" title="Hide the demands"
+                    <span class="label-mono">{{ __('Demands') }}</span>
+                    <button data-hud="collapse-demands" title="{{ __('Hide the demands') }}"
                             class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
                 </div>
                 <div data-part="list"></div>
@@ -245,8 +252,8 @@
                  while there is none. --}}
             <div class="pointer-events-auto hidden border border-edge bg-panel/95 backdrop-blur" data-hud="goals">
                 <div class="flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
-                    <span class="label-mono">Goals</span>
-                    <button data-hud="collapse-goals" title="Hide the goals"
+                    <span class="label-mono">{{ __('Goals') }}</span>
+                    <button data-hud="collapse-goals" title="{{ __('Hide the goals') }}"
                             class="text-[11px] leading-none text-[#4a3d29] hover:text-parchment">▾</button>
                 </div>
                 <div data-part="list"></div>
@@ -254,20 +261,18 @@
         </div>
 
         {{-- ── inspector, with the decline alert pinned below it ──────── --}}
-        <div class="pointer-events-none absolute right-3.5 top-[70px] bottom-12 flex w-72 flex-col gap-3">
+        <div class="pointer-events-none absolute end-3.5 top-[70px] bottom-12 flex w-72 flex-col gap-3">
             <div class="pointer-events-auto min-h-0 overflow-y-auto border border-edge bg-panel/95 backdrop-blur" data-hud="inspector">
                 <div class="p-4">
-                    <div class="label-mono mb-2">Nothing selected</div>
+                    <div class="label-mono mb-2">{{ __('Nothing selected') }}</div>
                     <p class="text-xs leading-relaxed text-muted">
-                        Click any tile to read its water, order and tax figures.
-                        Coverage radius is drawn on the ground. Shift-click to demolish
-                        a single tile — nothing is refunded.
+                        {{ __('Click any tile to read its water, order and tax figures. Coverage radius is drawn on the ground. Shift-click to demolish a single tile — nothing is refunded.') }}
                     </p>
                 </div>
             </div>
 
             {{-- Filled by main.js from diagnose(); hidden while the town is well. --}}
-            <div class="pointer-events-auto mt-auto hidden border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-[#1a0f0a]/95 backdrop-blur"
+            <div class="pointer-events-auto mt-auto hidden border border-[#5a2f22] border-s-2 border-s-[#a8574a] bg-[#1a0f0a]/95 backdrop-blur"
                  data-hud="alert"></div>
         </div>
 
@@ -282,36 +287,36 @@
              panels (which end 500px in) and the inspector (which starts 302px
              from the right edge), so it is narrower than w-80 on a small
              window. --}}
-        <div class="pointer-events-none absolute top-[70px] left-1/2 z-10 flex w-80 -translate-x-1/2 flex-col gap-3
-                    lg:left-[510px] lg:right-[312px] lg:mx-auto lg:w-auto lg:max-w-80 lg:translate-x-0">
-            <div class="pointer-events-auto hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
+        <div class="pointer-events-none absolute inset-x-0 top-[70px] z-10 mx-auto flex w-80 flex-col gap-3
+                    lg:start-[510px] lg:end-[312px] lg:w-auto lg:max-w-80">
+            <div class="pointer-events-auto hidden border border-edge border-s-2 border-s-gold bg-panel p-6"
                  data-hud="buy-land">
-                <div class="label-mono mb-3 text-gold">Buy this block</div>
+                <div class="label-mono mb-3 text-gold">{{ __('Buy this block') }}</div>
                 <div class="font-display text-xl text-parchment" data-part="price"></div>
-                <p class="mt-2 mb-4 text-xs leading-relaxed text-muted">Nothing is refunded.</p>
+                <p class="mt-2 mb-4 text-xs leading-relaxed text-muted">{{ __('Nothing is refunded.') }}</p>
                 <div class="flex flex-wrap gap-3">
                     <button data-part="buy"
-                            class="bg-gold px-5 py-2.5 text-sm font-semibold text-ink enabled:hover:bg-gold-bright disabled:cursor-default disabled:opacity-35">Buy</button>
+                            class="bg-gold px-5 py-2.5 text-sm font-semibold text-ink enabled:hover:bg-gold-bright disabled:cursor-default disabled:opacity-35">{{ __('Buy') }}</button>
                     <button data-part="cancel"
-                            class="border border-edge px-4 py-2.5 text-sm text-muted hover:border-gold hover:text-gold">Cancel</button>
+                            class="border border-edge px-4 py-2.5 text-sm text-muted hover:border-gold hover:text-gold">{{ __('Cancel') }}</button>
                 </div>
             </div>
             {{-- An older town's days of full tax, filled and hidden by main.js.
                  Small, as it stays up for the whole grace. --}}
-            <div class="hidden border border-edge border-l-2 border-l-gold bg-panel px-4 py-2.5 text-xs leading-relaxed text-parchment"
+            <div class="hidden border border-edge border-s-2 border-s-gold bg-panel px-4 py-2.5 text-xs leading-relaxed text-parchment"
                  data-hud="supply-grace"></div>
             {{-- The same for residents' demands. --}}
-            <div class="hidden border border-edge border-l-2 border-l-gold bg-panel px-4 py-2.5 text-xs leading-relaxed text-parchment"
+            <div class="hidden border border-edge border-s-2 border-s-gold bg-panel px-4 py-2.5 text-xs leading-relaxed text-parchment"
                  data-hud="demand-grace"></div>
-            <div class="hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
+            <div class="hidden border border-edge border-s-2 border-s-gold bg-panel p-6"
                  role="status" data-hud="rankup">
-                <div class="label-mono mb-3 text-gold">New rank</div>
+                <div class="label-mono mb-3 text-gold">{{ __('New rank') }}</div>
                 <div class="font-display text-xl text-parchment" data-part="rank"></div>
                 <p class="mt-2 text-xs leading-relaxed text-muted" data-part="unlocks"></p>
             </div>
-            <div class="hidden border border-edge border-l-2 border-l-gold bg-panel p-6"
+            <div class="hidden border border-edge border-s-2 border-s-gold bg-panel p-6"
                  role="status" data-hud="goal-done">
-                <div class="label-mono mb-3 text-gold">Goal reached</div>
+                <div class="label-mono mb-3 text-gold">{{ __('Goal reached') }}</div>
                 <div class="flex flex-col gap-1 text-xs leading-relaxed text-parchment" data-part="list"></div>
             </div>
         </div>
@@ -334,48 +339,49 @@
              town stays open to look round, so the map, the inspector and the
              ledger must all stay reachable. It stands where the build panel
              was, which main.js hides at the same moment. --}}
-        <div class="absolute left-3.5 top-[70px] z-5 hidden w-80 border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-panel p-6"
+        <div class="absolute start-3.5 top-[70px] z-5 hidden w-80 border border-[#5a2f22] border-s-2 border-s-[#a8574a] bg-panel p-6"
              role="status" data-hud="fallen">
-            <div class="label-mono mb-3 text-rust">The end</div>
-            <div class="mb-5 font-display text-xl text-parchment">Your town has fallen</div>
+            <div class="label-mono mb-3 text-rust">{{ __('The end') }}</div>
+            <div class="mb-5 font-display text-xl text-parchment">{{ __('Your town has fallen') }}</div>
             <div class="mb-5 grid grid-cols-2 gap-px bg-hairline">
                 <div class="bg-panel py-2">
-                    <div class="label-mono mb-1">Days survived</div>
+                    <div class="label-mono mb-1">{{ __('Days survived') }}</div>
                     <div class="font-mono text-[17px] text-parchment" data-part="days"></div>
                 </div>
-                <div class="bg-panel py-2 pl-3.5">
-                    <div class="label-mono mb-1">Peak population</div>
+                <div class="bg-panel py-2 ps-3.5">
+                    <div class="label-mono mb-1">{{ __('Peak population') }}</div>
                     <div class="font-mono text-[17px] text-parchment" data-part="peak"></div>
                 </div>
             </div>
             <a href="{{ route('dashboard') }}"
-               class="inline-block bg-gold px-5 py-2.5 text-sm font-semibold text-ink hover:bg-gold-bright">Found a new town</a>
+               class="inline-block bg-gold px-5 py-2.5 text-sm font-semibold text-ink hover:bg-gold-bright">{{ __('Found a new town') }}</a>
         </div>
 
         {{-- ── another session took this town over ────────────────────── --}}
         <div class="absolute inset-0 z-10 hidden items-center justify-center bg-ink/80 backdrop-blur-sm"
              data-hud="takeover">
-            <div class="max-w-md border border-[#5a2f22] border-l-2 border-l-[#a8574a] bg-panel p-6">
-                <div class="label-mono mb-3 text-rust">Saving stopped</div>
+            <div class="max-w-md border border-[#5a2f22] border-s-2 border-s-[#a8574a] bg-panel p-6">
+                <div class="label-mono mb-3 text-rust">{{ __('Saving stopped') }}</div>
                 <p class="mb-5 text-sm leading-relaxed text-parchment" data-part="message"></p>
                 <p class="mb-5 text-xs leading-relaxed text-muted">
-                    Nothing has been lost in the other session. This one has been paused so it
-                    cannot write over it.
+                    {{ __('Nothing has been lost in the other session. This one has been paused so it cannot write over it.') }}
                 </p>
                 <button onclick="location.reload()"
                         class="bg-gold px-5 py-2.5 text-sm font-semibold text-ink hover:bg-gold-bright">
-                    Reload the town
+                    {{ __('Reload the town') }}
                 </button>
             </div>
         </div>
 
         {{-- ── status bar ─────────────────────────────────────────────── --}}
         <div class="absolute inset-x-0 bottom-0 flex h-9 items-center gap-5 border-t border-hairline bg-panel/95 px-4 backdrop-blur">
-            <span class="font-mono text-[10px] tracking-[.12em] text-dim" data-hud="status">READY</span>
+            <span class="font-mono text-[10px] tracking-[.12em] text-dim" data-hud="status">{{ __('READY') }}</span>
             <span class="font-mono text-[10px] tracking-[.12em] text-dim" data-hud="save">—</span>
-            <span class="ml-auto flex gap-4 text-[11px] text-[#6a5c46]">
-                <span>Drag — orbit</span><span>Scroll — zoom</span><span>Click — place / select</span>
-                <span>Right-click / Esc — cancel</span>
+            @php $other = app()->isLocale('ar') ? 'en' : 'ar'; @endphp
+            <span class="ms-auto flex gap-4 text-[11px] text-[#6a5c46]">
+                <span class="hidden lg:inline">{{ __('Drag — orbit') }}</span><span class="hidden lg:inline">{{ __('Scroll — zoom') }}</span><span class="hidden lg:inline">{{ __('Click — place / select') }}</span>
+                <span class="hidden lg:inline">{{ __('Right-click / Esc — cancel') }}</span>
+                <a href="{{ route('locale', $other) }}" lang="{{ $other }}" class="text-dim hover:text-gold">{{ $other === 'ar' ? 'عربي' : 'English' }}</a>
             </span>
         </div>
     </div>

@@ -13,6 +13,8 @@
  * starts.
  */
 
+import { t } from './i18n.js';
+
 const unloadKey = (url) => `sultanate:unload:${url}`;
 
 function post(url, body, keepalive = false) {
@@ -86,7 +88,7 @@ export function createSaver({ url, payload, version, intervalMs = 15000, onStatu
                 // A rejected payload will be rejected identically next time —
                 // retrying just hides it. Surface it and stand down.
                 stop();
-                onStatus({ ok: false, error: `rejected (${res.status})`, fatal: true });
+                onStatus({ ok: false, error: t('rejected (:status)', { status: res.status }), fatal: true });
                 return;
             }
 

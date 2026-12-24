@@ -423,6 +423,23 @@ throwaway towns; the one box left open is in §9 item 7.
 - `scripts/pacing.mjs` buys date groves and fails on an unfed souk or a debt.
   Producers take 2–3% of a late town's net, so the late surplus still has no sink.
 
+## Batch 6: Arabic and English (2026-12-24)
+
+Branch `v1-batch-6-arabic-english`. See `REPORT.md` §6 "Languages"; open items
+in §11 (6a–6d).
+
+- **Every text a player can read exists in both languages.** Write the English in
+  `__()` / `trans_choice()` (PHP) or `t()` (JS, `i18n.js`) and add the Arabic to
+  `lang/ar.json` under that sentence. Config `label`, `desc` and goal `title`
+  need an entry too. `WordsTest` enforces this, but only sees literal text.
+- Word Arabic so it agrees with any number and either gender, or give the six
+  plural forms (`|` separated; picked by `n`).
+- Use `start`/`end` classes, never `left`/`right`. Wrap signed numbers and
+  `a / b` or `x, y` pairs so they stay left to right.
+- The game's `t()` needs `setWords` first: `main.js` calls it before any
+  module-level sentence is built.
+- A town has one city hall; `Grid#atLimit` greys the button.
+
 ## Batch 5: civic life (2026-12-23)
 
 Branch `v1-batch-5-civic`. Rules and figures are in `REPORT.md` §6 ("Demands",

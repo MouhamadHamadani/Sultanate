@@ -180,7 +180,11 @@ const factor = (g, needs) => tick(g, stats({ needs }), K).demandFactor;
     const g = build();
     assert.equal(g.hall(), false);
     assert.equal(g.refusalReason(5, 5, 'city_hall'), null);
+    assert.equal(g.atLimit('city_hall'), false);
     put(g, 'city_hall', 5, 5);
+    assert.equal(g.atLimit('city_hall'), true);
+    assert.equal(g.atLimit('school'), false, 'no limit, never full');
+    assert.equal(g.atLimit('demolish'), false, 'no catalog entry');
     assert.equal(g.hall(), true);
 
     assert.equal(g.refusalReason(8, 5, 'city_hall'), 'one only');

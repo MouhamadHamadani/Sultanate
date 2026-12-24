@@ -133,7 +133,7 @@ class Goals
                 ->map(fn ($g) => [
                     'id' => $g['id'],
                     'chain' => $g['chain'],
-                    'title' => $g['title'],
+                    'title' => __($g['title']),
                     'progress' => min($progress[$g['id']], $g['target']),
                     'target' => $g['target'],
                     'reward' => $g['reward']['coins'],
@@ -142,7 +142,7 @@ class Goals
                 ->filter(fn ($g) => isset($state['goals_pending'][$g['id']]))
                 ->map(fn ($g) => [
                     'id' => $g['id'],
-                    'title' => $g['title'],
+                    'title' => __($g['title']),
                     'reward' => (int) $state['goals_pending'][$g['id']],
                 ])->values()->all(),
         ];
