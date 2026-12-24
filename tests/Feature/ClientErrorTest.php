@@ -37,6 +37,17 @@ class ClientErrorTest extends TestCase
             ->assertNoContent();
     }
 
+    /** A report cannot write a second line into the log, or pose as one. */
+    public function test_line_breaks_are_flattened(): void
+    {
+        Log::shouldReceive('error')->once()->withArgs(fn ($message, $context) => $context['message'] === 'a [fake] b'
+            && $context['where'] === 'at x at y');
+
+        $this->actingAs(User::factory()->create())
+            ->postJson(route('client-error'), ['message' => "a\n[fake]\r\nb", 'where' => "at x\n    at y"])
+            ->assertNoContent();
+    }
+
     public function test_a_guest_cannot_report(): void
     {
         $this->postJson(route('client-error'), ['message' => 'x'])->assertUnauthorized();
