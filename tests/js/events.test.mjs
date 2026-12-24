@@ -5,7 +5,9 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import { eventAt, nextEvent, lastEvent, exposed } from '../../resources/js/game/events.js';
+import {
+    eventAt, nextEvent, lastEvent, exposed, boardPrice, boardUp, forecast, strike, slowFactor,
+} from '../../resources/js/game/events.js';
 
 // Trimmed mirror of config/sultanate.php.
 const P = {
@@ -23,6 +25,7 @@ const E = {
     rank: 'village', calm_days: 30, every_days: 30, spread_days: 9, warning_days: 3,
     board_share: 0.25, loot_days: 3, wreck_one_in: 5, damage: 140, slow_days: 5, slow_max: 0.5,
 };
+const K = { tax_per_watered_home: 10, residents_per_home: 12, ruined_at: 240 };
 
 const build = () => new Grid({ w: 30, h: 12, placeables: P, sizes: SIZES, levels: LEVELS });
 const put = (g, tool, x, y, size) => assert.equal(g.place(x, y, tool, size), true, `${tool} at ${x},${y}`);
@@ -73,6 +76,85 @@ assert.equal(lastEvent(7, 30, first.day, E).n, 0);
     assert.equal(exposed(g, rob, 240).length, 1);
     g.setEffects({ radius: { watchtower: 2 }, upkeep: {}, feeds: 0, tax: 0, residents: 0, arrivals: 0 });
     assert.equal(exposed(g, rob, 240).length, 0);
+}
+
+const row = (n) => { const g = build(); for (let i = 0; i < n; i++) put(g, 'housing', i * 2, 1); return g; };
+const decays = (g) => g.homes().map((h) => h.decay);
+const opts = { townId: 7, K, E };
+
+// Boarding: a quarter of each house's price, paid once.
+{
+    const g = row(10);
+    assert.equal(boardPrice(g, exposed(g, storm, 240), E), 150);
+    const stats = { treasury: 200 };
+    assert.equal(boardUp(stats, 150, 30, null), 30);
+    assert.equal(stats.treasury, 50);
+    assert.equal(boardUp(stats, 150, 30, 30), 30);
+    assert.equal(stats.treasury, 50, 'a second click costs nothing');
+    assert.equal(boardUp({ treasury: 10 }, 150, 60, 30), 30, 'too dear');
+}
+
+// Robbers take three days' tax from each and wreck one in five, rounded up.
+{
+    const g = row(10);
+    const f = forecast(g, rob, { ...opts, treasury: 10000 });
+    assert.equal(f.stolen, 300);
+    assert.equal(f.wrecked.length, 2);
+    assert.equal(forecast(g, rob, { ...opts, treasury: 100 }).stolen, 100);
+    assert.equal(forecast(g, rob, { ...opts, treasury: -50 }).stolen, 0);
+    assert.deepEqual(decays(g), Array(10).fill(0), 'a forecast touches nothing');
+    assert.deepEqual(strike(g, rob, opts).wrecked, f.wrecked, 'the same houses every time');
+    assert.equal(decays(g).filter((d) => d === 240).length, 2);
+    assert.equal(decays(g).filter((d) => d === 0).length, 8);
+    const sets = new Set(Array.from({ length: 11 }, (_, d) => JSON.stringify(forecast(row(10), { ...rob, day: 30 + d }, opts).wrecked)));
+    assert.ok(sets.size > 1, 'another day, other houses');
+}
+
+// Loot grows with size and level.
+{
+    const g = build();
+    put(g, 'housing', 0, 1, 'medium');
+    put(g, 'housing', 4, 1);
+    g.at(4, 1).level = 2;
+    assert.equal(forecast(g, rob, opts).stolen, 150 + 45);
+}
+
+// A sandstorm damages every exposed house and wrecks one in five.
+{
+    const g = row(10);
+    const hit = strike(g, storm, opts);
+    assert.deepEqual([hit.wrecked.length, hit.damaged, hit.stolen], [2, 8, 0]);
+    assert.equal(decays(g).filter((d) => d === 140).length, 8);
+}
+
+// The last standing house is never wrecked, and damage never collapses one.
+{
+    const g = row(1);
+    g.at(0, 1).decay = 200;
+    assert.deepEqual(strike(g, storm, opts).wrecked, []);
+    assert.equal(g.at(0, 1).decay, 239);
+    assert.equal(forecast(row(2), rob, opts).wrecked.length, 1);
+    assert.equal(forecast(row(6), rob, opts).wrecked.length, 2);
+}
+
+// Newcomers slow for 5 days, by the share still exposed.
+{
+    const mine = (kind) => (eventAt(7, 0, 30, E).kind === kind ? 7 : 8);
+    const run = (g, kind, more = {}, offset = 0) => {
+        const townId = mine(kind);
+        const day = eventAt(townId, 0, 30, E).day;
+        return slowFactor(g, { townId, from: 30, tickCount: day - 1 + offset, harm: true, K, E, ...more });
+    };
+    const g = row(2);
+    assert.equal(run(g, 'sandstorm'), 0.5);
+    assert.equal(run(g, 'sandstorm', {}, -1), 1, 'not before it strikes');
+    assert.equal(run(g, 'sandstorm', {}, 4), 0.5);
+    assert.equal(run(g, 'sandstorm', {}, 5), 1);
+    assert.equal(run(g, 'robbers'), 1, 'in survival robbers only take and wreck');
+    assert.equal(run(g, 'robbers', { harm: false }), 0.5, 'in relaxed both kinds slow');
+    assert.equal(run(g, 'sandstorm', { boardedFor: eventAt(mine('sandstorm'), 0, 30, E).day }), 1);
+    put(g, 'garden', 4, 1); // reaches (2,1), not (0,1)
+    assert.equal(run(g, 'sandstorm'), 0.75, 'one of two sheltered');
 }
 
 console.log('events: all checks passed');

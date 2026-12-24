@@ -54,3 +54,73 @@ export function exposed(grid, event, ruinedAt, boardedFor = null) {
         .filter((h) => !h.ruined && !safe[grid.idx(h.x, h.y)])
         .map(({ x, y }) => ({ x, y }));
 }
+
+/** What boarding up those houses against a storm costs. */
+export const boardPrice = (grid, houses, E) => houses.reduce(
+    (sum, h) => sum + Math.round(grid.costOf('housing', grid.at(h.x, h.y).size) * E.board_share),
+    0,
+);
+
+/**
+ * Board up for the storm striking on `day`, paid once. Returns the day the town
+ * is boarded up for: unchanged when it already is, or cannot pay.
+ */
+export function boardUp(stats, price, day, boardedFor) {
+    if (boardedFor === day || stats.treasury < price) return boardedFor;
+    stats.treasury -= price;
+
+    return day;
+}
+
+/**
+ * What `event` would take if it struck now. Pure. Which houses it wrecks is
+ * fixed by the town, the event's day and where they stand (from the town's own
+ * origin), and it never takes the last one.
+ */
+export function forecast(grid, event, { townId, K, E, treasury = Infinity, boardedFor = null }) {
+    const houses = exposed(grid, event, K.ruined_at, boardedFor);
+    const standing = grid.homes(K.ruined_at).filter((h) => !h.ruined).length;
+    const count = Math.max(0, Math.min(Math.ceil(houses.length / E.wreck_one_in), standing - 1));
+    const draw = (h) => hash(townId, event.day, h.x - grid.ox, h.y - grid.oy);
+    const wrecked = [...houses].sort((a, b) => draw(a) - draw(b)).slice(0, count);
+    const loot = event.kind !== 'robbers' ? 0 : houses.reduce((sum, h) => {
+        const { tax } = grid.multipliersOf(grid.at(h.x, h.y));
+        return sum + E.loot_days * Math.round(K.tax_per_watered_home * tax);
+    }, 0);
+
+    return { houses, wrecked, stolen: Math.min(loot, Math.max(0, treasury)) };
+}
+
+/** Let `event` strike: writes the decay. The caller takes `stolen` off the treasury. */
+export function strike(grid, event, options) {
+    const { K, E } = options;
+    const hit = forecast(grid, event, options);
+    let damaged = 0;
+
+    for (const h of hit.houses) {
+        const cell = grid.at(h.x, h.y);
+        if (hit.wrecked.includes(h)) {
+            cell.decay = K.ruined_at;
+        } else if (event.kind === 'sandstorm') {
+            cell.decay = Math.max(cell.decay, Math.min(K.ruined_at - 1, cell.decay + E.damage));
+            damaged++;
+        }
+    }
+
+    return { ...hit, damaged };
+}
+
+/**
+ * The share of the newcomers' cap still arriving on the day `tickCount + 1`:
+ * for `slow_days` after a strike, less by up to `slow_max` with the share of
+ * houses still exposed. In a mode with harm only a sandstorm slows.
+ */
+export function slowFactor(grid, { townId, from, tickCount, harm, K, E, boardedFor = null }) {
+    const day = tickCount + 1;
+    const last = lastEvent(townId, from, day, E);
+    if (!last || day >= last.day + E.slow_days || (harm && last.kind !== 'sandstorm')) return 1;
+
+    const standing = grid.homes(K.ruined_at).filter((h) => !h.ruined).length;
+
+    return standing ? 1 - E.slow_max * exposed(grid, last, K.ruined_at, boardedFor).length / standing : 1;
+}
