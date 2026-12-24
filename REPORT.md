@@ -2077,6 +2077,19 @@ how much faster a town with them grows.
 
 7e. **No university yet**, and no research goals.
 
+7f. **Lime plaster does not quite halve level 2 houses.** Each house is rounded
+on its own: a small one goes from 3 a day to 2, medium from 15 to 8, large from
+33 to 17. Levels 1 and 3 halve exactly. Seen in review.
+
+7g. **Nothing on screen says how points are earned**, beyond "Build a school"
+at none: not the library's 3 a day, nor that an eleventh school adds nothing.
+
+7h. **A click in the tree can be missed** when the panel is redrawn under it
+(each game day and each save). Clicking again works; nothing is charged. Seen in
+review, not reproduced.
+
+7i. **A fallen town with a project running** shows its days left for good.
+
 ---
 
 ## 12. File inventory

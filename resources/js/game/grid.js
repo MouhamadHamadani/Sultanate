@@ -226,6 +226,17 @@ export class Grid {
         return Math.round((p.upkeep ?? 0) * (p.sizes ? (this.sizes[size] ?? SIZE_DEFAULT).upkeep : 1) * factor);
     }
 
+    /**
+     * The number a build button's description quotes: the souks a producer
+     * feeds, or else the cells a building reaches. Default tier, like upkeepOf.
+     */
+    figureOf(toolId) {
+        const p = this.placeables[toolId];
+        if (p.feeds) return p.feeds + this.effects.feeds;
+
+        return p.radius + (this.effects.radius[toolId] ?? 0);
+    }
+
     /** Daily running cost of one placed cell — 0 for empty ground. */
     upkeepAt(cell) {
         const p = this.placeableAt(cell);

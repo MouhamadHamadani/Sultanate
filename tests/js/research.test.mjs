@@ -68,6 +68,14 @@ const street = (n, more) => {
     assert.ok(Math.abs(effectsOf(R, ['market_scales', 'tax_registers', 'gone']).tax - 0.2) < 1e-9);
 }
 
+/* ── the figure a build button quotes ─────────────────────────────────── */
+{
+    const g = build();
+    assert.deepEqual(['well', 'school', 'date_grove'].map((id) => g.figureOf(id)), [9, 7, 3]);
+    g.setEffects(effectsOf(R, ['deep_wells', 'qanats', 'market_scales', 'pack_saddles']));
+    assert.deepEqual(['well', 'school', 'date_grove'].map((id) => g.figureOf(id)), [15, 7, 4]);
+}
+
 /* ── each effect changes its figure ───────────────────────────────────── */
 {
     const g = street(1);

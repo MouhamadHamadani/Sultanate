@@ -470,7 +470,7 @@ Checked in a browser on 2026-12-23 on throwaway towns; the boxes left open are i
 ## Batch 7: research (2026-12-24)
 
 Branch `v1-batch-7-research`. Rules in `REPORT.md` §6 ("Research"), figures in §7,
-open items in §11 (7a–7e); design in
+open items in §11 (7a–7i); design in
 `docs/superpowers/specs/2026-12-24-v1-batch-7-research-design.md`.
 
 - **Projects are config** (`config('sultanate.research')`). The server's rules are

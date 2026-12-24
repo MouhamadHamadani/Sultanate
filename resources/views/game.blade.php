@@ -153,7 +153,7 @@
                                   data-part="glyph">{{ $p['glyph'] }}</span>
                             <span class="flex-1">
                                 <span class="block text-[13px] leading-tight font-medium text-parchment">{{ __($p['label']) }}</span>
-                                <span class="mt-0.5 block text-[11px] leading-snug text-muted">{{ __($p['desc']) }}</span>
+                                <span class="mt-0.5 block text-[11px] leading-snug text-muted" data-part="desc">{{ __($p['desc'], ['n' => $p['feeds'] ?? $p['radius'] ?? '']) }}</span>
                             </span>
                             {{-- What it costs once, and what it costs every day
                                  after. The second figure is the one players were

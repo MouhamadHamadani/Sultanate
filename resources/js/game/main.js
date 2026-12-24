@@ -845,11 +845,16 @@ function settleResearch(reply) {
     paintUpgrade();
 }
 
-/** The build buttons' daily bill, which research can cut. */
-function paintUpkeep() {
+/** The build buttons' figures that research changes: the daily bill and the reach. */
+function paintToolFigures() {
     document.querySelectorAll('[data-tool] [data-part="upkeep"]').forEach((el) => {
         const daily = grid.upkeepOf(el.closest('[data-tool]').dataset.tool);
         el.textContent = daily ? t('−:n/day', { n: daily }) : '';
+    });
+    document.querySelectorAll('[data-tool] [data-part="desc"]').forEach((el) => {
+        const tool = el.closest('[data-tool]').dataset.tool;
+        // boot's words are already translated, with the number still to fill in.
+        el.textContent = placeables[tool].desc.replace(':n', () => grid.figureOf(tool));
     });
 }
 
@@ -857,7 +862,7 @@ function paintUpkeep() {
 function finishResearch(id) {
     grid.setEffects(effectsOf(projects, research.view(0, 0).done));
     refreshAfterEdit(); // the day's figures, the meshes, the HUD and a save
-    paintUpkeep();
+    paintToolFigures();
     paintInspector(); // new figures, and the ring at the new reach
     if (ledgerOpen()) paintLedger();
 
@@ -1432,7 +1437,7 @@ function frame(now) {
 selectTool(null);
 paintSizes();
 paintLocks();
-paintUpkeep();
+paintToolFigures();
 if (fallen) {
     // Already lost before this visit: nothing runs and nothing is ever saved.
     saver.stop();

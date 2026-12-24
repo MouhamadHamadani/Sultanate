@@ -274,7 +274,7 @@ return [
             'cost' => 350,
             'upkeep' => 10,
             'glyph' => '◎',
-            'desc' => 'Nine cells of water reach',
+            'desc' => 'Water reaches :n cells',
         ],
         /*
          * Four souks, one per trade good. Identical economically — same cost,
@@ -377,7 +377,7 @@ return [
             'cost' => 250,
             'upkeep' => 4,
             'glyph' => '♣',
-            'desc' => 'Supplies three date souks by road',
+            'desc' => 'Supplies :n date souks by road',
         ],
         'livestock_farm' => [
             'label' => 'Livestock farm',
@@ -392,7 +392,7 @@ return [
             'cost' => 250,
             'upkeep' => 4,
             'glyph' => '⊞',
-            'desc' => 'Sheep and goats for three meat souks',
+            'desc' => 'Sheep and goats for :n meat souks',
         ],
         'camel_yard' => [
             'label' => 'Camel yard',
@@ -407,7 +407,7 @@ return [
             'cost' => 250,
             'upkeep' => 4,
             'glyph' => '⋒',
-            'desc' => 'Camel hair for three wool souks',
+            'desc' => 'Camel hair for :n wool souks',
         ],
         'fishing_dock' => [
             'label' => 'Fishing dock',
@@ -423,7 +423,7 @@ return [
             'cost' => 250,
             'upkeep' => 4,
             'glyph' => '⊥',
-            'desc' => 'On the river; supplies three fish souks',
+            'desc' => 'On the river; supplies :n fish souks',
         ],
         'watchtower' => [
             'label' => 'Watchtower',
@@ -442,7 +442,7 @@ return [
             'upkeep' => 24,
             'sizes' => true,
             'glyph' => '▲',
-            'desc' => 'Order across eight cells',
+            'desc' => 'Order across :n cells',
         ],
         'hakim' => [
             'label' => "Hakim's house",
@@ -460,7 +460,7 @@ return [
             'upkeep' => 16,
             'sizes' => true,
             'glyph' => '☾',
-            'desc' => 'Health across six cells',
+            'desc' => 'Health across :n cells',
         ],
         'mosque' => [
             'label' => 'Friday mosque',
@@ -476,7 +476,7 @@ return [
             'upkeep' => 38,
             'sizes' => true,
             'glyph' => '☪',
-            'desc' => 'Order across eleven cells',
+            'desc' => 'Order across :n cells',
         ],
         // Civic buildings keep no order: the school answers a demand and the
         // city hall is the town's seat. School upkeep was 18 in the design:
@@ -499,7 +499,7 @@ return [
             'points' => 1,
             'points_cap' => 10,
             'glyph' => '✎',
-            'desc' => 'Learning across seven cells',
+            'desc' => 'Learning across :n cells',
         ],
         // Answers no demand: it is there for the research it opens and makes.
         'library' => [

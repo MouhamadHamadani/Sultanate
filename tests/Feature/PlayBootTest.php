@@ -61,6 +61,9 @@ class PlayBootTest extends TestCase
         // The upkeep on a build button is repainted when research cuts it.
         $this->assertMatchesRegularExpression('/data-tool="housing"(?:(?!data-tool=).)*data-part="upkeep"/s', $html);
         $this->assertMatchesRegularExpression('/data-hud="goal-done".*?data-hud="research-done"/s', $html);
+        // So is the reach or supply its description quotes.
+        $this->assertMatchesRegularExpression('/data-tool="well"(?:(?!data-tool=).)*data-part="desc">Water reaches 9 cells</s', $html);
+        $page->assertSee('Supplies 3 date souks by road')->assertSee('Order across 11 cells');
     }
 
     public function test_a_survival_town_boots_with_survival_rules(): void
