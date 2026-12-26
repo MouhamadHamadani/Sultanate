@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { num } from './i18n.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PALETTE, describeCell, ghostBox } from './buildings.js';
+import { createTap } from './gesture.js';
 
 // One geometry per primitive type, scaled per mesh. Keeps allocation flat as
 // the town grows instead of one geometry per box.
@@ -731,14 +732,18 @@ export class Scene {
         if (this.hero) return;
 
         const el = this.renderer.domElement;
-        let downAt = null;
-
-        el.addEventListener('pointermove', (e) => {
+        const tap = createTap();
+        let touching = false;
+        const aim = (e) => {
             const r = el.getBoundingClientRect();
             this.pointer.x = ((e.clientX - r.left) / r.width) * 2 - 1;
             this.pointer.y = -((e.clientY - r.top) / r.height) * 2 + 1;
             this._updateHover();
-        });
+        };
+
+        el.addEventListener('pointermove', aim);
+        el.addEventListener('pointerdown', (e) => { touching = e.pointerType === 'touch'; });
+        el.addEventListener('pointercancel', (e) => tap.cancel(e.pointerId));
 
         /*
          * Left button only, on both ends of the gesture.
@@ -752,14 +757,15 @@ export class Scene {
          */
         const leftOnly = (fn) => (e) => { if (e.button === 0) fn(e); };
 
-        el.addEventListener('pointerdown', leftOnly((e) => { downAt = [e.clientX, e.clientY]; }));
+        el.addEventListener('pointerdown', leftOnly((e) => {
+            tap.down(e.pointerId, e.clientX, e.clientY, e.pointerType, e.isPrimary);
+        }));
 
         el.addEventListener('pointerup', leftOnly((e) => {
-            if (!downAt) return;
-            const moved = Math.abs(e.clientX - downAt[0]) + Math.abs(e.clientY - downAt[1]);
-            downAt = null;
-            // Anything past a few pixels was an orbit drag, not a click.
-            if (moved < 6 && this.hover) this.onPick(this.hover, e.shiftKey);
+            if (!tap.up(e.pointerId, e.clientX, e.clientY)) return;
+            // A finger never hovers, so the cell is found where it lifted.
+            aim(e);
+            if (this.hover) this.onPick(this.hover, e.shiftKey);
         }));
 
         // Right-click drops whatever tool is held, and is now the *only* thing
@@ -768,7 +774,8 @@ export class Scene {
         // already has in their fingers.
         el.addEventListener('contextmenu', (e) => {
             e.preventDefault();
-            this.onCancel();
+            // A long press also lands here; on a touch screen it cancels nothing.
+            if (!touching) this.onCancel();
         });
 
         el.addEventListener('pointerleave', () => {

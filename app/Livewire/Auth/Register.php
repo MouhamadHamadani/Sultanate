@@ -4,7 +4,9 @@ namespace App\Livewire\Auth;
 
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -30,7 +32,16 @@ class Register extends Component
 
     public function register()
     {
-        $user = User::create($this->validate());
+        $data = $this->validate();
+
+        $key = 'register:'.request()->ip();
+        if (! RateLimiter::attempt($key, 5, fn () => true, 60)) {
+            throw ValidationException::withMessages([
+                'email' => __('Too many attempts. Try again in :seconds seconds.', ['seconds' => RateLimiter::availableIn($key)]),
+            ]);
+        }
+
+        $user = User::create($data);
 
         Auth::login($user);
         session()->regenerate();

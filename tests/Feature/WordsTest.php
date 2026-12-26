@@ -42,6 +42,8 @@ class WordsTest extends TestCase
             }
         }
         array_push($keys, ...array_column($config['goals'], 'title'));
+        array_push($keys, ...array_column($config['tutorial']['steps'], 'title'));
+        array_push($keys, ...array_column($config['tutorial']['steps'], 'hint'));
         foreach ($config['placeables'] as $placeable) {
             $keys[] = ucfirst($placeable['group']);
         }

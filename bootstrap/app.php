@@ -14,6 +14,11 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: SetLocale::class);
+        // Only APP_URL's host is answered (not locally or in tests), so an
+        // emailed reset link cannot be pointed at someone else's site.
+        $middleware->trustHosts();
+        // A changed password ends every session signed in with the old one.
+        $middleware->authenticateSessions();
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

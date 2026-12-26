@@ -78,7 +78,8 @@ class TownSaveTest extends TestCase
                 ->assertOk();
 
             $row = DB::table('towns')->where('id', $town->id)->first();
-            $this->assertSame('{"kept":1}', $row->state);
+            // Decoded: MySQL stores JSON as its own type and re-spaces it.
+            $this->assertSame(['kept' => 1], json_decode($row->state, true));
             $this->assertEquals(0, $row->state_version);
         }
     }

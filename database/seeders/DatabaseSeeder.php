@@ -9,6 +9,7 @@ use App\Support\Goals;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use RuntimeException;
 
 class DatabaseSeeder extends Seeder
 {
@@ -43,6 +44,11 @@ class DatabaseSeeder extends Seeder
 
     public function run(): void
     {
+        // The account below has a known password: never on a real server.
+        if (app()->isProduction()) {
+            throw new RuntimeException('The seeder creates a test account with a known password. It does not run in production.');
+        }
+
         // Local dev login. Password: password
         $user = User::firstOrCreate(
             ['email' => 'test@example.com'],

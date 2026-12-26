@@ -7,7 +7,7 @@
  */
 import { Grid } from './grid.js';
 import {
-    tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare, taxSetting,
+    tick, diagnose, homelessAlert, advanceDecay, residentsOf, taxOf, previewUpgrade, supplyShare, taxSetting, lowTaxLoss,
     graceLeft, supplyRow, supplyNotice, trimRows, demandLine, demandNotice, slowedText, taxText, daysText,
 } from './tick.js';
 import {
@@ -22,11 +22,16 @@ import { createPurchase } from './land.js';
 import { boardPrice, boardUp, exposed, forecast, lastEvent, nextEvent, slowFactor, strike, warningLines } from './events.js';
 import { clockAt, resumeAt, skyAt } from './sky.js';
 import { blocker, createResearch, effectsOf, pointsPerDay } from './research.js';
+import { tutorialProgress } from './tutorial.js';
 import { treeHtml } from './tree.js';
 import { num, setWords, t } from './i18n.js';
 
 const boot = JSON.parse(document.getElementById('sultanate-boot').textContent);
 const { placeables, sizes, defaultSize, ranks, research: projects, tick: K } = boot;
+// The practice town's steps and buildings, or null in a real town.
+const tutorial = boot.tutorial;
+// Set once the city-ready card has been closed, so it does not come back.
+let readyClosed = false;
 
 // Before anything below composes a sentence.
 setWords(boot.words);
@@ -100,7 +105,7 @@ let slowedFor = null;
 
 // The demands the town's size has brought, and the days until they count: an
 // older town gets a grace (`state.demands_from`).
-const asked = () => activeNeeds(placeables, Math.max(peak, stats.population), ranks);
+const asked = () => (tutorial ? [] : activeNeeds(placeables, Math.max(peak, stats.population), ranks));
 const demandGrace = () => Math.max(0, (boot.state.demands_from ?? 0) - stats.tick_count);
 
 // What tick.js prices a day with. None of what is added here goes into `stats`,
@@ -195,7 +200,9 @@ const saver = createSaver({
         // After the land's, which this adds its own price back onto.
         return Object.assign(body, research.fields(body));
     },
-    onStatus: ({ ok, at, error, reply }) => {
+    onStatus: ({ ok, at, error, reply, fatal }) => {
+        // Saving has stopped for good: the server's log should know.
+        if (fatal) window.sultanateReport?.(`autosave stopped: ${error}`, 'save.js');
         // The fall is stored, so this session is done saving: the server refuses
         // any later write to a fallen town. Stopping here, not right after
         // flush(), is what lets a save that failed, or an ordinary one that was
@@ -289,6 +296,7 @@ function paint() {
     paintHall();
     paintResearch();
     paintEvent();
+    if (tutorial) paintTutorial();
 }
 
 /** The event still to come, once it is close enough to be announced. */
@@ -448,6 +456,12 @@ function paintHall() {
         ...grid.demands(asked(), K.ruined_at).map((d) => [d.label, t(':reached of :n houses', { reached: d.reached, n: d.homes })]),
     ]));
 
+    // Said before Low is chosen, as well as once it is.
+    const short = hud('low-tax') && lowTaxLoss(grid, today(), K);
+    if (hud('low-tax')) {
+        hud('low-tax').textContent = short ? t('At Low tax the town would lose :n coins a day.', { n: num(short) }) : '';
+    }
+
     const chosen = taxSetting(grid, K, taxLevel).id;
     document.querySelectorAll('[data-tax]').forEach((btn) => {
         const on = btn.dataset.tax === chosen;
@@ -475,7 +489,7 @@ function paintRank() {
 /** Announce a rung the first time the peak reaches it; hides itself. */
 function announceRankUp() {
     const reached = rankIndex(peak, ranks);
-    if (reached <= announcedRank) return;
+    if (tutorial || reached <= announcedRank) return;
     announcedRank = reached;
 
     const news = unlocksAt(ranks[reached], Object.values(placeables)).join(t(', '));
@@ -556,6 +570,9 @@ function pay(goals) {
 
 /** The open goals, as the server last judged them: nothing is worked out here. */
 function paintGoals(show = []) {
+    // The practice town's panel holds its steps instead; paint() fills it.
+    if (tutorial) return;
+
     const box = hud('goals');
     // A save reply can arrive after the town has fallen.
     box.classList.toggle('hidden', fallen || !show.length);
@@ -571,6 +588,30 @@ function paintGoals(show = []) {
 
         return row;
     }));
+}
+
+/** The practice town's steps in the goals panel, and the card once all are done. */
+function paintTutorial() {
+    const steps = tutorialProgress(grid, tutorial.steps, K.ruined_at);
+    const next = steps.find((step) => !step.done);
+    const box = hud('goals');
+
+    box.classList.remove('hidden');
+    box.querySelector('[data-part="list"]').replaceChildren(...steps.map((step) => {
+        const row = document.createElement('div');
+        row.className = `border-b border-[#1a150e] px-3.5 py-1.5 text-[12px] leading-snug ${step.done ? 'text-muted' : 'text-parchment'}`;
+        row.textContent = `${step.done ? '✓' : '○'} ${step.title}`;
+        // Only the step to do now says how.
+        if (step === next) {
+            const hint = document.createElement('div');
+            hint.className = 'mt-0.5 text-[11px] text-gold';
+            hint.textContent = step.hint;
+            row.append(hint);
+        }
+
+        return row;
+    }));
+    hud('tutorial-done').classList.toggle('hidden', Boolean(next) || readyClosed);
 }
 
 /** Say which goals have just paid, one line each; hides itself. */
@@ -732,6 +773,7 @@ function paintInspector() {
     const seat = !p?.hall ? '' : `${fallen ? '' : `<div class="border-b border-hairline px-4 py-3">
             <div class="label-mono mb-2">${t('Tax')}</div>
             <div class="flex flex-col gap-1.5">${taxButtons()}</div>
+            <p data-hud="low-tax" class="mt-2 h-9 overflow-hidden text-[11px] leading-snug text-rust"></p>
         </div>`}
         <div data-hud="census" class="grid grid-cols-2 gap-px border-b border-hairline bg-hairline"></div>`;
 
@@ -1050,7 +1092,8 @@ function paintLocks() {
 }
 
 function paintSizes() {
-    const sizable = Boolean(tool && placeables[tool]?.sizes);
+    // The practice town builds small only.
+    const sizable = !tutorial && Boolean(tool && placeables[tool]?.sizes);
     hud('sizes').classList.toggle('hidden', !sizable);
 
     hud('sizes').querySelectorAll('[data-size]').forEach((btn) => {
@@ -1456,6 +1499,10 @@ thumbnails(Object.keys(placeables).map(kindOfTool)).then((art) => {
 });
 
 hud('clear-tool').addEventListener('click', () => selectTool(null));
+hud('tutorial-done')?.querySelector('[data-part="stay"]').addEventListener('click', () => {
+    readyClosed = true;
+    hud('tutorial-done').classList.add('hidden');
+});
 
 /*
  * Collapse a panel to its header. Purely a view state — nothing is persisted
@@ -1518,13 +1565,17 @@ hud('speeds').querySelectorAll('[data-speed]').forEach((btn) => {
 
 let last = performance.now();
 
+/** True while game.blade.php covers a screen too narrow to play on. */
+const narrow = window.matchMedia('(max-width: 999.98px)');
+
 function frame(now) {
     requestAnimationFrame(frame);
 
     const dt = Math.min(100, now - last);
     last = now;
 
-    if (speed > 0) {
+    // Behind the turn-your-tablet card no day passes.
+    if (speed > 0 && !narrow.matches) {
         accumulator += dt * speed;
         // `speed` again: a fall part-way through a batch of days ends it there.
         while (speed > 0 && accumulator >= MS_PER_TICK) {

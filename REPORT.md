@@ -11,8 +11,8 @@ Generated 2026-08-12 against the working tree and the live dev database.
 ## 1. Verify it yourself
 
 ```bash
-php artisan test        # 265 passing, 12,104 assertions (2026-12-23); see §9
-npm test                # 9 self-checks (grid/tick, geometry, thumbnails, progression, save, goals, land, supply, civic)
+php artisan test        # 334 passing on SQLite (2026-12-26); see §9
+npm test                # 15 self-check scripts
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
 ```
@@ -73,6 +73,9 @@ State crosses the boundary exactly twice, both one-way:
 | GET | `/` | `landing` view | guest ok |
 | GET | `/login` | `App\Livewire\Auth\Login` | guest only |
 | GET | `/register` | `App\Livewire\Auth\Register` | guest only |
+| GET | `/forgot-password` | `App\Livewire\Auth\ForgotPassword` | guest only |
+| GET | `/reset-password/{token}` | `App\Livewire\Auth\ResetPassword` | guest only |
+| POST | `/api/client-error` | `ClientErrorController` | auth, 10 a minute |
 | GET | `/dashboard` | `App\Livewire\TownDashboard` | auth |
 | GET | `/leaderboard` | `App\Livewire\Leaderboard` | auth |
 | GET | `/play/{town}` | closure → `game` view | auth + owner |
@@ -915,6 +918,40 @@ dry, roadless and ruined ones stay dark. The time of day is not saved with the
 town: the browser keeps it (`localStorage`), and a new browser starts the day at
 midnight. No rule reads any of it. After a sandstorm the view is hazed for that
 day, as dark as the hour.
+
+### The tutorial town and one city
+A new player is offered a **practice town** on the dashboard, above the founding
+form; using the form instead skips it.
+
+- It is a third mode (`tutorial`): no ruin, no fall, not ranked, no goals, events
+  or demands, and not in the mode picker. A 14x14 open grid, 6,000 coins, only
+  the small size, and seven buildings. Figures are in
+  `config('sultanate.tutorial')`.
+- **Seven steps**, in order: a road, a well, a channel from it, two houses with
+  water and road, a date souk that reaches one, a date grove that feeds it, a
+  watchtower over two. `tutorial.js` judges them from what stands, so demolishing
+  unticks a step and a reload loses nothing. All seven show "Found your city".
+- **One standing city per account.** Fallen towns and the practice town do not
+  count. Accounts that already held several keep them all.
+
+### Touch and screen size
+A tap places, selects and buys land (`gesture.js`: one finger, under 12 px of
+drift; 6 px for a mouse). Two fingers only move the camera. A long press does not
+cancel the held tool; tapping the tool again does. **Under 1000 px wide** the game
+page asks for a bigger screen or a tablet held sideways, and no day passes.
+
+### Accounts and error reports
+- **Forgot password** sends a link, good for 60 minutes, in the language of the
+  request. The answer is the same whether or not the address has an account. The form takes two seconds either way, and a mail that
+  cannot be sent is only logged.
+- A reset signs out every session still open with the old password; an open game
+  there stops saving.
+- Sign-in, reset requests and registration each allow 5 a minute.
+- In production the app answers only to `APP_URL`'s host.
+- The game page sends script errors and a stopped autosave to the server log, at
+  most 5 a page. `docs/deploy.md` says how to be messaged about them.
+- **Low tax warning:** the city hall panel says how much a day the town would
+  lose at Low, whenever that is more than nothing.
 
 ### What was built: spend accounting and shadow checks
 On every autosave the server diffs the posted tiles against the stored ones
@@ -1773,6 +1810,24 @@ verified", items 5 and 6.
     like 4q. **Not checked:** the ledger's damaged line in Arabic (covered by
     `WordsTest`), widths under 1024 px, and whether the Arabic reads well (8e).
 
+11. **Batch 9 (tutorial and launch), in a browser on 2026-12-24** on one
+    throwaway account in a throwaway SQLite database, map cells clicked with
+    synthetic pointer events. Seen: the dashboard offer; all seven steps ticking
+    and the card; ticks back after a reload; demolishing the well unticking the
+    water steps; a touch tap with no hover, a 10 px drift, two fingers placing
+    nothing, a long press keeping the tool; the narrow card at 820 px with the
+    clock stopped; founding the city, the form then gone; the Low tax warning; a
+    thrown error, a rejected promise and a stopped autosave in the log; the
+    tutorial, dashboard and password reset in Arabic. **Not checked:** a real
+    tablet, real email, the deploy scripts, land bought by touch.
+
+12. **Batch 9 code review, 2026-12-26.** A second reader of the whole branch found
+    nothing critical and seven important faults, all in the password reset and
+    the deploy scripts. All seven are fixed. `setup.sh`, `update.sh` and
+    `backup.sh` were run before and after with stand-in commands: a rerun after
+    a failed install, a rollback, a failed certificate step and two dumps in a
+    row. That is still not a server (9a). MySQL was not rerun.
+
 ## 10. Decisions log
 
 | Decision | Rationale |
@@ -1877,6 +1932,13 @@ verified", items 5 and 6.
 | **Relaxed events only slow newcomers** | Relaxed is survival with the pressure off. |
 | **A warning drops the game to normal speed** | At 8× it would last 15 seconds. |
 | **Day/night has its own 6-day clock, look only** | No rule reads it, so nothing is stored and there is no switch. |
+| **The tutorial is its own small town** | The owner's choice. A checklist on the real city would teach on the map a mistake costs most. |
+| **The browser judges the tutorial steps** | Nothing is paid for them, so there is nothing to protect, and no column or state key to keep. The roadmap had said the server would judge. |
+| **One standing city, older extras kept** | The roadmap's rule, without taking anything from anyone. |
+| **Phones and late money wait for v2** | Phone layouts are a redesign of the whole HUD. |
+| **Low tax warns, it is not forbidden** | My call, in the batch 9 design the owner approved; it answers §11 5a. |
+| **One Linux server, not Cloud Run** | The owner has a Google Cloud trial and may move to Hetzner; a plain server moves as it is. |
+| **Spend shadow checks stay off** | There are no logs from real players to decide from yet (4n). |
 
 ---
 
@@ -2119,7 +2181,7 @@ batch.
 5a. **Low tax can bankrupt a small town** (§7 "Civic life"). With about 25
 houses and schools to run, 8 coins a house does not cover the upkeep, and nothing
 warns before the net turns negative. Choices: warn, start Low at a later rank, or
-accept it. Owner's call.
+accept it. Owner's call. *Batch 9 warns, in the city hall panel.*
 
 5b. **Demands count houses, not people.** An empty served house must be reached
 like a full one, so a town that lays houses far ahead pays to cover them all.
@@ -2154,9 +2216,8 @@ languages, to make room for the language switch.
 6d. **A house is headed "residential"** in the inspector, above a field that says
 the same. Older than this batch; visible in both languages.
 
-6. **One test fails on MySQL only** (not SQLite):
-`TownSaveTest::test_a_save_without_state_leaves_the_stored_state_alone` compares
-the stored JSON as text, and MySQL spaces it differently. It dates from batch 1.
+6. **One test failed on MySQL only.** *Fixed in batch 9:* it now compares the
+decoded JSON, and the whole suite passes on MySQL.
 
 7a. **Points are counted per save**, at the rate of the buildings posted: a
 school built just before a save counts for all the days since the last one
@@ -2215,6 +2276,55 @@ selected again.
 
 8k. **The rubble alert says "once water reaches them"**, and a house wrecked by a
 strike usually has water already.
+
+9a. **The deploy scripts have never run on a server.** Only their syntax is
+checked.
+
+9b. **Touch is checked with simulated events only.** Try a real tablet once the
+game is online.
+
+9c. **Under 1000 px cannot play**, which includes phones and some small tablets
+held sideways (960 px).
+
+9d. **No real email has been sent.** It needs a mail account in `.env`.
+
+9e. **The new Arabic needs a reader**, like the rest (6a).
+
+9f. **The practice town keeps the name of the language it was started in.**
+
+9g. **A save refused because the session ended** cannot be reported: the report
+needs the same session.
+
+9h. **No account deletion, email verification or privacy page.**
+
+9i. **A practice town left running loses money** (about 30 a day with two
+houses), so its 6,000 coins last a few hours of play. Nothing can be lost.
+
+9j. **Two requests at the same instant can found two cities** (or two practice
+towns): the check is not locked. The gain is one more leaderboard entry.
+
+9k. **Registration says "already taken" without limit:** the unique-email check
+runs before the rate limit.
+
+9l. **`docs/deploy.md` is wrong that reset links are logged before mail is set
+up:** the log mailer writes at debug level and production logs from info.
+
+9m. **If Slack is unreachable, logging an error throws** (`ignore_exceptions` is
+false), so error reports and a reset with broken mail answer 500. Signed-in
+users can also post 10 messages a minute to the channel.
+
+9n. **`/reset-password/x?email[]=a` answers 500.** Log noise only.
+
+9o. **`setup.sh` passes the database password and app key to `sed`,** so they
+show in the process list for a moment.
+
+9p. **Let's Encrypt no longer emails about expiry** (June 2025), though the
+script's prompt says it does. `sudo certbot renew --dry-run` checks renewal.
+
+9q. **Hetzner usually gives a root login,** and the guide has no step to make a
+sudo user, which `setup.sh` expects.
+
+9r. **A failed backup tells nobody.**
 
 ---
 

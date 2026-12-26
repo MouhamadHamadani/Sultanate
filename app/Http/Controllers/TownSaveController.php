@@ -292,12 +292,14 @@ class TownSaveController extends Controller
             // has keys this code would drop, so it is neither judged nor merged;
             // only its claim is written, or the reward would pay again on every
             // load.
-            $judged = $newer || $falls ? $kept : Goals::award($kept, $tiles->all(), $storedPeak);
+            // The practice town earns no goals, and no events come to it.
+            $tutorial = $current->isTutorial();
+            $judged = $newer || $falls || $tutorial ? $kept : Goals::award($kept, $tiles->all(), $storedPeak);
 
             // Events begin `calm_days` after the first save at their rank, so a
             // town that was already grown gets the same warning as a new one.
             $events = config('sultanate.events');
-            if (! $newer && ! $falls && ! isset($judged['events_from'])
+            if (! $newer && ! $falls && ! $tutorial && ! isset($judged['events_from'])
                 && $storedPeak >= collect(config('sultanate.ranks'))->firstWhere('id', $events['rank'])['min_pop']) {
                 $judged['events_from'] = $safe['tick_count'] + $events['calm_days'];
             }
@@ -438,11 +440,7 @@ class TownSaveController extends Controller
                 'at' => $town->tick_count,
                 'asked' => $project,
             ],
-            'goals' => Goals::view(
-                $state,
-                $town->layout()->all(),
-                $town->peak_population,
-            ),
+            'goals' => $town->goalsView($state, $town->layout()->all()),
         ]);
     }
 

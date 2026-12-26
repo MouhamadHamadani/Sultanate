@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { Grid } from '../../resources/js/game/grid.js';
-import {
+import { lowTaxLoss,
     tick, arrivalsOn, taxSetting, previewUpgrade, demandLine, demandNotice, slowedText, taxText,
 } from '../../resources/js/game/tick.js';
 import { activeNeeds } from '../../resources/js/game/progression.js';
@@ -236,6 +236,14 @@ const factor = (g, needs) => tick(g, stats({ needs }), K).demandFactor;
     assert.deepEqual(taxSetting(taxed(), T, 'high'), { id: 'high', ...tax_levels.high });
     assert.deepEqual(taxSetting(taxed({ hall: false }), T, 'high'), { id: 'normal', ...tax_levels.normal });
     assert.deepEqual(taxSetting(taxed(), K, 'high'), { id: 'normal', ...tax_levels.normal });
+
+    // What Low would lose a day, whatever is chosen: nothing for a town that
+    // pays its way, the gap between upkeep and Low tax otherwise.
+    const losing = taxed();
+    const low = tick(losing, stats({ taxLevel: 'low' }), T);
+    assert.ok(low.upkeep > low.income, 'this town loses at Low');
+    assert.equal(lowTaxLoss(losing, stats({ taxLevel: 'high' }), T), low.upkeep - low.income);
+    assert.equal(lowTaxLoss(losing, stats(), { ...T, tax_levels: { ...tax_levels, low: { label: 'Low', tax: 1000, arrivals: 1 } } }), 0);
 
     const g = taxed();
     assert.equal(income(g, 'high'), 12);

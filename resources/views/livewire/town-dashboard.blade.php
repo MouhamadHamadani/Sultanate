@@ -44,6 +44,18 @@
         </ul>
     @endif
 
+    @if ($city)
+        <p class="mb-3 border border-edge bg-panel px-5 py-4 text-sm text-muted">{{ __('You have a city. Abandon it to found another.') }}</p>
+        <button wire:click="startTutorial" class="text-xs text-dim hover:text-gold">{{ __('Play the tutorial') }}</button>
+    @else
+    <div class="mb-4 flex flex-wrap items-center gap-4 border border-edge border-s-2 border-s-gold bg-panel p-5">
+        <div class="min-w-60 flex-1">
+            <div class="font-display text-lg text-parchment">{{ __('Learn with a practice town') }}</div>
+            <p class="mt-1 text-[11px] leading-relaxed text-muted">{{ __('A small town that teaches water, roads, houses and souks. To skip it, found your city below.') }}</p>
+        </div>
+        <button wire:click="startTutorial" class="bg-gold px-6 py-3 text-sm font-semibold text-ink hover:bg-gold-bright">{{ __('Start the tutorial') }}</button>
+    </div>
+
     <form wire:submit="found" class="border border-edge bg-panel p-5">
         <label class="mb-4 flex flex-col gap-2">
             <span class="label-mono">{{ __('Found a new town') }}</span>
@@ -55,7 +67,7 @@
         <div class="mb-4">
             <span class="label-mono mb-2 block">{{ __('Mode') }}</span>
             <div class="flex gap-1.5">
-                @foreach ($modes as $id => $m)
+                @foreach ($cityModes as $id => $m)
                     <button type="button" wire:click="selectMode('{{ $id }}')"
                             class="flex-1 border px-3 py-2 text-start {{ $mode === $id ? 'border-gold text-gold' : 'border-edge text-dim hover:border-gold' }}">
                         <span class="block text-[13px] font-medium">{{ __($m['label']) }}</span>
@@ -65,8 +77,8 @@
 
             {{-- isset: $mode is client-supplied, and a bogus one has to survive
                  long enough to render its own validation error. --}}
-            @if (isset($modes[$mode]))
-                <p class="mt-2.5 text-[11px] leading-relaxed text-muted">{{ __($modes[$mode]['desc']) }}</p>
+            @if (isset($cityModes[$mode]))
+                <p class="mt-2.5 text-[11px] leading-relaxed text-muted">{{ __($cityModes[$mode]['desc']) }}</p>
             @endif
 
             @error('mode') <p class="mt-2.5 text-xs text-rust">{{ $message }}</p> @enderror
@@ -76,4 +88,5 @@
 
         <button class="bg-gold px-6 py-3 text-sm font-semibold text-ink hover:bg-gold-bright">{{ __('Found') }}</button>
     </form>
+    @endif
 </div>

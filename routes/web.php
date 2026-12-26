@@ -1,13 +1,15 @@
 <?php
 
 use App\Http\Middleware\SetLocale;
+use App\Http\Controllers\ClientErrorController;
 use App\Http\Controllers\TownSaveController;
+use App\Livewire\Auth\ForgotPassword;
 use App\Livewire\Auth\Login;
 use App\Livewire\Auth\Register;
+use App\Livewire\Auth\ResetPassword;
 use App\Livewire\Leaderboard;
 use App\Livewire\TownDashboard;
 use App\Models\Town;
-use App\Support\Goals;
 use App\Support\TownState;
 use App\Support\Words;
 use Illuminate\Support\Facades\Auth;
@@ -22,10 +24,13 @@ Route::get('/locale/{locale}', fn (string $locale) => back()->withCookie(cookie(
 Route::middleware('guest')->group(function () {
     Route::get('/login', Login::class)->name('login');
     Route::get('/register', Register::class)->name('register');
+    Route::get('/forgot-password', ForgotPassword::class)->name('password.request');
+    Route::get('/reset-password/{token}', ResetPassword::class)->name('password.reset');
 });
 
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', TownDashboard::class)->name('dashboard');
+    Route::post('/api/client-error', ClientErrorController::class)->middleware('throttle:10,1')->name('client-error');
     Route::get('/leaderboard', Leaderboard::class)->name('leaderboard');
 
     // The only non-Livewire authenticated page. Everything inside it is the
@@ -52,7 +57,12 @@ Route::middleware('auth')->group(function () {
                 'fallen' => $town->fallen_at !== null,
                 // Cast so that an empty state reaches the client as `{}`, not `[]`.
                 'state' => (object) $state,
-                'goals' => Goals::view($state, $tiles->all(), $town->peak_population),
+                'goals' => $town->goalsView($state, $tiles->all()),
+                // Only the practice town has steps; tutorial.js judges them.
+                'tutorial' => $town->isTutorial() ? [
+                    'buildings' => config('sultanate.tutorial.buildings'),
+                    'steps' => Words::catalog(config('sultanate.tutorial.steps')),
+                ] : null,
                 // The game's words in the chosen language; `{}` in English.
                 'words' => (object) Words::list(),
                 'ranks' => Words::catalog(config('sultanate.ranks')),
