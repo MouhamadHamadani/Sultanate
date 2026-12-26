@@ -4,6 +4,7 @@ namespace App\Livewire\Auth;
 
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Timebox;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -26,8 +27,11 @@ class ForgotPassword extends Component
             ]);
         }
 
-        // The answer is the same whether or not the address has an account.
-        Password::sendResetLink(['email' => $this->email]);
+        // The answer is the same whether or not the address has an account: a
+        // mail that cannot go is only reported, and every answer waits as long.
+        // ponytail: a send slower than this still shows; queue the mail once
+        // the server runs a queue worker.
+        (new Timebox)->call(fn () => rescue(fn () => Password::sendResetLink(['email' => $this->email])), 2_000_000);
         $this->sent = true;
     }
 

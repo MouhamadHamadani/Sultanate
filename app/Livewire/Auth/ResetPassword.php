@@ -37,7 +37,8 @@ class ResetPassword extends Component
 
         $status = Password::reset(
             $this->only('email', 'password', 'password_confirmation', 'token'),
-            // A new remember token signs every other device out.
+            // A new remember token voids "remember me" elsewhere; open sessions
+            // end on their next request (authenticateSessions, bootstrap/app.php).
             fn (User $user, string $password) => $user->forceFill([
                 'password' => $password,
                 'remember_token' => Str::random(60),

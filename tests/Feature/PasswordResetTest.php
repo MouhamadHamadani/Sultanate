@@ -8,9 +8,11 @@ use App\Livewire\Auth\ResetPassword;
 use App\Models\User;
 use Illuminate\Auth\Notifications\ResetPassword as ResetNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Sleep;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -19,6 +21,13 @@ class PasswordResetTest extends TestCase
     use RefreshDatabase;
 
     private const SENT = 'If that address has an account, a link is on its way.';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The reset form pads every answer; no need to really wait here.
+        Sleep::fake();
+    }
 
     private function ask(string $email): \Livewire\Features\SupportTesting\Testable
     {
@@ -63,6 +72,39 @@ class PasswordResetTest extends TestCase
 
         $this->assertTrue(Hash::check('a-new-password', $user->refresh()->password));
         $this->assertGuest();
+    }
+
+    public function test_a_broken_mail_setup_gives_the_same_answer(): void
+    {
+        config(['mail.from.address' => '']);
+        Exceptions::fake();
+        $user = User::factory()->create();
+
+        $this->ask($user->email)->assertSee(self::SENT);
+
+        Exceptions::assertReportedCount(1);
+    }
+
+    public function test_every_answer_waits_longer_than_a_mail_takes(): void
+    {
+        $this->ask('nobody@example.com');
+
+        Sleep::assertSlept(fn ($slept) => $slept->totalMilliseconds > 1500);
+    }
+
+    public function test_a_reset_signs_out_a_session_already_open(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+
+        Livewire::test(ResetPassword::class, ['token' => Password::createToken($user)])
+            ->set('email', $user->email)
+            ->set('password', 'a-new-password')
+            ->set('password_confirmation', 'a-new-password')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->actingAs($user->fresh())->get(route('dashboard'))->assertRedirect(route('login'));
     }
 
     public function test_a_wrong_link_changes_nothing(): void
