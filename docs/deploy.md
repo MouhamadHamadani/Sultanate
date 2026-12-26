@@ -55,7 +55,9 @@ Afterwards save a copy of `/var/www/sultanate/.env` somewhere safe.
 ## Email
 
 In `.env` set `MAIL_MAILER=smtp`, `MAIL_HOST`, `MAIL_PORT=587`,
-`MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_FROM_ADDRESS`, then:
+`MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_FROM_ADDRESS` (the first install
+puts `no-reply@your.domain` there; use an address your provider lets you send
+from), then:
 
 ```bash
 cd /var/www/sultanate && sudo -u www-data php artisan optimize
@@ -84,32 +86,59 @@ cd /var/www/sultanate && bash scripts/deploy/update.sh
 ```
 
 The site shows a maintenance page while it runs. An open game keeps playing but
-its autosave fails until the update is done, then continues.
+its autosave fails until the update is done, then continues. A dump of the
+database is taken before the update changes it.
 
 ## Backups
 
-A dump is written to `/var/backups/sultanate/` every night and kept 14 days. It
-is on the same server, so copy one to your computer now and then:
+A dump is written to `/var/backups/sultanate/` every night, and before every
+update, and kept 14 days. It is on the same server, so copy one to your computer
+now and then (`ls /var/backups/sultanate/` for the names):
 
 ```powershell
-gcloud compute scp "VM_NAME:/var/backups/sultanate/sultanate-2027-01-01.sql.gz" .
+gcloud compute scp "VM_NAME:/var/backups/sultanate/sultanate-2027-01-01-030000.sql.gz" .
 ```
 
-To restore one (this replaces what is in the database):
+To restore one, take a fresh dump, then empty the database, load the old one and
+bring it up to the code. **This throws away everything newer than the dump.**
 
 ```bash
 cd /var/www/sultanate
 sudo -u www-data php artisan down
-gunzip -c /var/backups/sultanate/sultanate-2027-01-01.sql.gz | sudo mysql sultanate
+sudo bash scripts/deploy/backup.sh
+sudo mysql -e "DROP DATABASE sultanate; CREATE DATABASE sultanate CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+gunzip -c /var/backups/sultanate/sultanate-2027-01-01-030000.sql.gz | sudo mysql sultanate
+sudo -u www-data php artisan migrate --force
+sudo -u www-data php artisan optimize
 sudo -u www-data php artisan up
 ```
 
+## Going back after a bad update
+
+Note the commit you were on before the update (`git log --oneline`). Then check
+it out, restore the dump the update took if it changed the database, and run the
+update script, which builds what is checked out without pulling:
+
+```bash
+cd /var/www/sultanate
+sudo -u www-data php artisan down
+git checkout COMMIT
+sudo mysql -e "DROP DATABASE sultanate; CREATE DATABASE sultanate CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+gunzip -c /var/backups/sultanate/sultanate-DATE-TIME.sql.gz | sudo mysql sultanate
+bash scripts/deploy/update.sh
+```
+
+Once the fix is pushed: `git checkout main && bash scripts/deploy/update.sh`.
+
 ## Moving to another server
 
-Run the first install there with the same domain, but before pointing DNS at it:
-copy a fresh dump over and restore it, and put the old `APP_KEY` in `.env`. The
-certificate step fails until DNS points at the new server; run
-`sudo certbot --apache -d your.domain` after the move.
+Run the first install there with the same domain, but before pointing DNS at it.
+It ends with an error at the certificate step, which cannot work until DNS points
+there; everything else is in place. Put the old `APP_KEY` in its `.env`, then
+copy a fresh dump over and restore it as above. After the move run
+`sudo certbot --apache -d your.domain`, check that
+`/etc/cron.d/sultanate-backup` exists and run
+`sudo bash scripts/deploy/backup.sh` once.
 
 ## To check once it is up
 

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# A dump of the database, kept for 14 days. cron runs it as root each night.
+# A dump of the database, kept for 14 days. cron runs it as root each night, and
+# update.sh before it migrates.
 set -euo pipefail
 dir=/var/backups/sultanate
 owner=$(stat -c %U /var/www/sultanate)
-file="$dir/sultanate-$(date +%F).sql.gz"
+# The time is in the name, so a second dump never overwrites a good one.
+file="$dir/sultanate-$(date +%F-%H%M%S).sql.gz"
 
 install -d -m 750 -g "$(id -gn "$owner")" "$dir"
 umask 027

@@ -35,6 +35,7 @@ GRANT ALL PRIVILEGES ON sultanate.* TO 'sultanate'@'localhost';
 SQL
     install -m 600 scripts/deploy/.env.production.example .env
     sed -i "s|^APP_URL=.*|APP_URL=https://$DOMAIN|; s|^DB_PASSWORD=.*|DB_PASSWORD=$password|; s|^APP_KEY=.*|APP_KEY=base64:$(openssl rand -base64 32)|" .env
+    sed -i "s|^MAIL_FROM_ADDRESS=.*|MAIL_FROM_ADDRESS=no-reply@$DOMAIN|" .env
     sudo chown "$USER":www-data .env
     chmod 640 .env
 fi
@@ -63,8 +64,9 @@ sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
 sudo ufw --force enable
 
-sudo certbot --apache -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --redirect
-
+# Before the certificate, which fails until DNS points here.
 echo "0 3 * * * root bash $APP/scripts/deploy/backup.sh" | sudo tee /etc/cron.d/sultanate-backup >/dev/null
+
+sudo certbot --apache -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --redirect
 
 echo "Done: https://$DOMAIN"
