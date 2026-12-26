@@ -11,7 +11,7 @@ Generated 2026-08-12 against the working tree and the live dev database.
 ## 1. Verify it yourself
 
 ```bash
-php artisan test        # 327 passing (2026-12-24, on SQLite and on MySQL); see §9
+php artisan test        # 334 passing on SQLite (2026-12-26); see §9
 npm test                # 15 self-check scripts
 npm run build           # Vite bundle
 php artisan serve       # then log in as test@example.com / password
@@ -942,7 +942,10 @@ page asks for a bigger screen or a tablet held sideways, and no day passes.
 
 ### Accounts and error reports
 - **Forgot password** sends a link, good for 60 minutes, in the language of the
-  request. The answer is the same whether or not the address has an account.
+  request. The answer is the same whether or not the address has an account. The form takes two seconds either way, and a mail that
+  cannot be sent is only logged.
+- A reset signs out every session still open with the old password; an open game
+  there stops saving.
 - Sign-in, reset requests and registration each allow 5 a minute.
 - In production the app answers only to `APP_URL`'s host.
 - The game page sends script errors and a stopped autosave to the server log, at
@@ -1818,6 +1821,13 @@ verified", items 5 and 6.
     tutorial, dashboard and password reset in Arabic. **Not checked:** a real
     tablet, real email, the deploy scripts, land bought by touch.
 
+12. **Batch 9 code review, 2026-12-26.** A second reader of the whole branch found
+    nothing critical and seven important faults, all in the password reset and
+    the deploy scripts. All seven are fixed. `setup.sh`, `update.sh` and
+    `backup.sh` were run before and after with stand-in commands: a rerun after
+    a failed install, a rollback, a failed certificate step and two dumps in a
+    row. That is still not a server (9a). MySQL was not rerun.
+
 ## 10. Decisions log
 
 | Decision | Rationale |
@@ -2289,6 +2299,32 @@ needs the same session.
 
 9i. **A practice town left running loses money** (about 30 a day with two
 houses), so its 6,000 coins last a few hours of play. Nothing can be lost.
+
+9j. **Two requests at the same instant can found two cities** (or two practice
+towns): the check is not locked. The gain is one more leaderboard entry.
+
+9k. **Registration says "already taken" without limit:** the unique-email check
+runs before the rate limit.
+
+9l. **`docs/deploy.md` is wrong that reset links are logged before mail is set
+up:** the log mailer writes at debug level and production logs from info.
+
+9m. **If Slack is unreachable, logging an error throws** (`ignore_exceptions` is
+false), so error reports and a reset with broken mail answer 500. Signed-in
+users can also post 10 messages a minute to the channel.
+
+9n. **`/reset-password/x?email[]=a` answers 500.** Log noise only.
+
+9o. **`setup.sh` passes the database password and app key to `sed`,** so they
+show in the process list for a moment.
+
+9p. **Let's Encrypt no longer emails about expiry** (June 2025), though the
+script's prompt says it does. `sudo certbot renew --dry-run` checks renewal.
+
+9q. **Hetzner usually gives a root login,** and the guide has no step to make a
+sudo user, which `setup.sh` expects.
+
+9r. **A failed backup tells nobody.**
 
 ---
 
